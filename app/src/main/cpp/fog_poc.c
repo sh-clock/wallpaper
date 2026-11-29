@@ -13603,8 +13603,26 @@ static void sh1x_water_fx_draw(Frame *fb, const Renderer *R,
                     /* grid corners (engine coords -> glTF)             */
                     float wx[4] = { -93.5f + mj * 0.75f, -93.5f + (mj + 1) * 0.75f,
                                     -93.5f + mj * 0.75f, -93.5f + (mj + 1) * 0.75f };
-                    float wzE[4] = { 9.6f - mi * 0.75f, 9.6f - mi * 0.75f,
-                                     9.6f - (mi + 1) * 0.75f, 9.6f - (mi + 1) * 0.75f };
+                    /* v45 (audit D-1): the engine z base — map5_s00.c:179
+                     *   z_Q8 = Q12_TO_Q8(Q8(153.6f) - row*(Q12(1.5f)>>1))
+                     *       = (39321 - row*3072) >> 4
+                     * (Q8(153.6f) = (s32)(float32(153.6)*256) =
+                     * (s32)39321.6015625 = 39321 — a raw value the engine
+                     * then subtracts the Q12 row term from and re-shifts
+                     * >>4; rows 0..4 -> 2457,2265,2073,1881,1689 Q8 =
+                     * 9.59765625, 8.84765625, 8.09765625, 7.34765625,
+                     * 6.59765625 m — the DOUBLE-TRUNCATED lattice, not the
+                     * decimal 9.6 - row*0.75 (each row was +2.34 mm).
+                     * Cross-check: the center corner Q8(6.6f) = 1689 = the
+                     * row-4 value — the same lattice.                      */
+                    int zq8r0 = (39321 - mi * 3072) >> 4;
+                    int zq8r1 = (39321 - (mi + 1) * 3072) >> 4;
+                    float wzE[4] = {
+                        (float)zq8r0 * (1.0f / 256.0f),
+                        (float)zq8r0 * (1.0f / 256.0f),
+                        (float)zq8r1 * (1.0f / 256.0f),
+                        (float)zq8r1 * (1.0f / 256.0f)
+                    };
                     for (int k = 0; k < 4; k++) {
                         /* engine (x, y-down 0.5, z) -> glTF (x, -y, -z) */
                         float gx = wx[k], gy = -0.5f, gz = -wzE[k];
