@@ -26,7 +26,10 @@
  * the view depth; UV varyings then interpolate perspective-correctly
  * (the engine's persp branch) while col/ocol/z are recovered AFFINE
  * (the engine interpolates them with screen-space barycentrics in BOTH
- * modes) via the (attr*w, w) varying pair — attr_affine = attrw * w_fs.
+ * modes) via the (attr*w, w) varying pair — the fragment recovers the
+ * affine value by DIVIDING: attr_affine = attrw / w_fs (w10 fix #62 —
+ * the old attrw * w_fs form multiplied by w a second time and scaled
+ * the recovered color by ~depth^2 in --modern).
  * In PS1 mode w == 1 and every varying is affine directly.
  *
  * Vulkan flavor: hw_mesh_vk.vert / hw_mesh_vk.frag are compiled to

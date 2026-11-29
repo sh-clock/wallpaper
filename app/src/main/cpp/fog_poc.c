@@ -2177,7 +2177,7 @@ static void sh1x_load(Sh1x *sx, const JValue *json) {
         a->restAngle = (float)jnum(e, "rest", jnum(e, "restAngle", 0.0));
         a->angVelMax = (float)jnum(e, "angVelMax", 0.0);
         /* v27 raw-unit swing params (engine Q12 angle ints, 4096=360deg) */
-        a->rawVyFloor  = jint(e, "vyFloorRaw", 0);
+        a->rawVyFloor  = jint(e, "vyFloorRaw", -91);
         a->rawAngAccel = jint(e, "angAccelRaw", -113);
         a->rawAngVelFloor = jint(e, "angVelFloorRaw", -56);
         a->rawKickVel  = jint(e, "kickVelRaw", -128);
@@ -8315,13 +8315,41 @@ static void raster_tri(Frame *fb, const RVert *vA, const RVert *vB, const RVert 
 
     for (int y = miny; y <= maxy; y++) {
         for (int x = minx; x <= maxx; x++) {
-            float px = (float)x + 0.5f, py = (float)y + 0.5f;
-            /* barycentric */
+            /* v43 E-10-1: GPU-verbatim sample position — the PS1 GPU walks
+             * INTEGER pixel coordinates (swanstation gpu_sw_backend.cpp
+             * DrawSpan: x from x_start to x_bound at row y — no +0.5 center
+             * offset anywhere; the UV DDA below already used this lattice).
+             * The old +0.5f center sampling overfilled every near-horizontal
+             * edge by ~0.5*(dx/dy) px per row (the (0,10),(100,11),(45,30)
+             * wedge: +49 px on row 10 alone, GPU row 10 = 0 px).           */
+            float px = (float)x, py = (float)y;
+            /* barycentric — w2 from its own edge cross product (NOT
+             * 1-w0-w1): the on-edge test below needs w_i == 0 EXACTLY,
+             * and 1-w0-w1 carries an ulp of rounding (area*fl(1/area)
+             * != 1 exactly) that would blur the fill rule.            */
             float w0 = ((x1 - px) * (y2 - py) - (x2 - px) * (y1 - py)) * inv;
             float w1 = ((x2 - px) * (y0 - py) - (x0 - px) * (y2 - py)) * inv;
-            float w2 = 1.0f - w0 - w1;
-            /* top-left-ish fill via edge sign check (area-normalized) */
-            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+            float w2 = ((x0 - px) * (y1 - py) - (x1 - px) * (y0 - py)) * inv;
+            /* v43 E-10-1: the GPU fill rule — top-left INCLUSIVE,
+             * right/bottom EXCLUSIVE (the Mednafen convention swanstation
+             * implements). gpu_sw_backend.cpp:260-263 MakePolyXFP(x) =
+             * (x<<32) + (1 - 2^-21) biases every span boundary, :281-284
+             * GetPolyXFP_Int reads back via >>32, :360-402 DrawSpan draws
+             * x in [x_start, x_bound) over rows [y_top, y_bottom)
+             * (:544-595): an integer point exactly ON the left/top boundary
+             * is drawn, exactly ON the right/bottom boundary is not. In
+             * edge-function terms for the canonicalized positive-area
+             * order (w_i == 0 <-> P on edge V_i->V_j, interior w > 0,
+             * dE/dx = -dy so dy < 0 is the left boundary): accept w == 0
+             * only on TOP (dy == 0 && dx > 0) and LEFT (dy < 0) edges;
+             * reject on RIGHT (dy > 0) and BOTTOM (dy == 0 && dx < 0).
+             * The old all-inclusive test double-drew every shared diagonal
+             * (10 centers on a 10x10 quad split engine-style) — additive
+             * RP_ADD_TEX water double-brightened each one.                    */
+            if (w0 < 0.0f || w1 < 0.0f || w2 < 0.0f) continue;
+            if (w0 == 0.0f && (y2 > y1 || (y2 == y1 && x2 < x1))) continue;
+            if (w1 == 0.0f && (y0 > y2 || (y0 == y2 && x0 < x2))) continue;
+            if (w2 == 0.0f && (y1 > y0 || (y1 == y0 && x1 < x0))) continue;
 
             float z = w0 * z0 + w1 * z1 + w2 * z2;
             size_t pi = (size_t)y * fb->w + x;
@@ -8359,12 +8387,30 @@ static void raster_tri(Frame *fb, const RVert *vA, const RVert *vB, const RVert 
                 u = w0 * V0.u + w1 * V1.u + w2 * V2.u;
                 v = w0 * V0.v + w1 * V1.v + w2 * V2.v;
             }
-            int vr = (int)(w0 * V0.vcol[0] + w1 * V1.vcol[0] + w2 * V2.vcol[0] + 0.5f);
-            int vg = (int)(w0 * V0.vcol[1] + w1 * V1.vcol[1] + w2 * V2.vcol[1] + 0.5f);
-            int vb = (int)(w0 * V0.vcol[2] + w1 * V1.vcol[2] + w2 * V2.vcol[2] + 0.5f);
-            int orr = (int)(w0 * V0.ocol[0] + w1 * V1.ocol[0] + w2 * V2.ocol[0] + 0.5f);
-            int og = (int)(w0 * V0.ocol[1] + w1 * V1.ocol[1] + w2 * V2.ocol[1] + 0.5f);
-            int ob = (int)(w0 * V0.ocol[2] + w1 * V1.ocol[2] + w2 * V2.ocol[2] + 0.5f);
+            /* v43 E-10-3: the GPU gouraud DDA evaluates the color plane at
+             * the span's INTEGER position — gpu_sw_backend.cpp DrawSpan:
+             * x_ig_adjust = x_start; AddIDeltas_DX(ig, idl, x_ig_adjust);
+             * AddIDeltas_DY(ig, idl, y) (:366/384-385), initialized at the
+             * core vertex with the +2048 Q12 (+0.5-unit) rounding bias
+             * (:495-497 — the +0.5f below) and stepped per integer x
+             * (:389-391) — the SAME integer lattice the UV DDA below
+             * already evaluates at, NOT the pixel center (x+0.5, y+0.5).
+             * All six gouraud interpolations (vcol + the folded veil
+             * ocol) move to the integer-position weights; the +0.5f
+             * rounding bias stays (it is the GPU's own init bias).
+             * Coverage keeps the pixel-center test here; E-10-1's
+             * fill-rule fix lands the integer sample position for
+             * coverage and then shares these same weights.             */
+            float gx = (float)x, gy = (float)y;
+            float gw0 = ((x1 - gx) * (y2 - gy) - (x2 - gx) * (y1 - gy)) * inv;
+            float gw1 = ((x2 - gx) * (y0 - gy) - (x0 - gx) * (y2 - gy)) * inv;
+            float gw2 = 1.0f - gw0 - gw1;
+            int vr = (int)(gw0 * V0.vcol[0] + gw1 * V1.vcol[0] + gw2 * V2.vcol[0] + 0.5f);
+            int vg = (int)(gw0 * V0.vcol[1] + gw1 * V1.vcol[1] + gw2 * V2.vcol[1] + 0.5f);
+            int vb = (int)(gw0 * V0.vcol[2] + gw1 * V1.vcol[2] + gw2 * V2.vcol[2] + 0.5f);
+            int orr = (int)(gw0 * V0.ocol[0] + gw1 * V1.ocol[0] + gw2 * V2.ocol[0] + 0.5f);
+            int og = (int)(gw0 * V0.ocol[1] + gw1 * V1.ocol[1] + gw2 * V2.ocol[1] + 0.5f);
+            int ob = (int)(gw0 * V0.ocol[2] + gw1 * V1.ocol[2] + gw2 * V2.ocol[2] + 0.5f);
 
             const uint8_t *tp;
             if (ddaValid) {
@@ -8568,17 +8614,54 @@ static void raster_tri(Frame *fb, const RVert *vA, const RVert *vB, const RVert 
                  * BackgroundMinusForeground, gpu_sw_backend.cpp:182-189:
                  * the blargg per-channel B5-F5 saturating at 0), bits 7-8
                  * = 2 = 15-bit DIRECT COLOR. F = modulate(liveTile T5,
-                 * flat 56) — F8 = (T5*56)>>4, the same pre-dither
-                 * 8-bit-ish domain as the add path; fb_put's quantize8
-                 * clamps the negative at 0 = the 5-bit subtract's
-                 * saturation. All live-tile texels are STP-set -> every
-                 * texel blends (subtracts). No veil, no depth write
-                 * (semi-trans prims never occlude the flakes). */
+                 * flat 56) — F8 = (T5*56)>>4 (the LUT INDEX is exact:
+                 * ((tr>>3)*vr)>>4 == (T5*C8)>>4 bit-for-bit).
+                 * All live-tile texels are STP-set -> every texel blends
+                 * (subtracts). No veil, no depth write (semi-trans prims
+                 * never occlude the flakes).
+                 *
+                 * V45 (audit A-F1): the subtract is the GPU's TWO-STEP
+                 * 5-bit form — swanstation ShadePixel quantizes the
+                 * modulated foreground to 5-bit THROUGH THE DITHER LUT
+                 * FIRST (s_dither_lut[dy][dx][(texture_color.r *
+                 * color_r) >> 4] = clamp5((F8 + D) >> 3),
+                 * gpu_sw_backend.cpp:69-70/136-139 — the dither-off
+                 * entry [2][3] = 0), THEN does the ABR-2 per-5-bit-
+                 * channel saturating subtract (BackgroundMinusForeground,
+                 * :181-189) = max(0, B5 - F5). The old one-step 8-bit
+                 * form subtracted F8 from expand(B5) = 8*B5 + B5>>2
+                 * BEFORE the single >>3, so the background's replication
+                 * low bits leaked through the truncation: one 5-bit level
+                 * too dark whenever (B5>>2) < (F8&7) while B5 > F8>>3
+                 * (e.g. T5=31 -> F8=108, f5=13: B5=14 gives PoC 0 vs
+                 * engine 1); never brighter than the hardware. Same
+                 * two-step pattern as PR #107's RP_ADD_TEX fix;
+                 * expand(B5) >> 3 == B5 losslessly, so the readback is
+                 * exact, and quantize8(+DITHER4)+>>3 is the SAME dither
+                 * chain the opaque path runs through fb_put (with
+                 * --dither the engine dithers the fg LUT only, never the
+                 * subtracted result — the old form did the latter).     */
                 const uint8_t *bg = fb->rgb + pi * 3;
-                int r = (int)bg[0] - (((tr >> 3) * vr) >> 4);
-                int g = (int)bg[1] - (((tg >> 3) * vg) >> 4);
-                int b = (int)bg[2] - (((tb >> 3) * vb) >> 4);
-                fb_put(fb, x, y, r, g, b, quantize, dither);
+                if (quantize) {
+                    int f5r = quantize8(((tr >> 3) * vr) >> 4, dither, x, y) >> 3;
+                    int f5g = quantize8(((tg >> 3) * vg) >> 4, dither, x, y) >> 3;
+                    int f5b = quantize8(((tb >> 3) * vb) >> 4, dither, x, y) >> 3;
+                    int or5 = (bg[0] >> 3) - f5r; if (or5 < 0) or5 = 0;
+                    int og5 = (bg[1] >> 3) - f5g; if (og5 < 0) og5 = 0;
+                    int ob5 = (bg[2] >> 3) - f5b; if (ob5 < 0) ob5 = 0;
+                    uint8_t *dp = fb->rgb + pi * 3;
+                    dp[0] = (uint8_t)((or5 << 3) | (or5 >> 2));
+                    dp[1] = (uint8_t)((og5 << 3) | (og5 >> 2));
+                    dp[2] = (uint8_t)((ob5 << 3) | (ob5 >> 2));
+                } else {
+                    /* modern (non-15-bit-framebuffer) mode: unchanged 8-bit
+                     * one-step subtract — no GPU counterpart to be
+                     * faithful to.                                             */
+                    int r = (int)bg[0] - (((tr >> 3) * vr) >> 4);
+                    int g = (int)bg[1] - (((tg >> 3) * vg) >> 4);
+                    int b = (int)bg[2] - (((tb >> 3) * vb) >> 4);
+                    fb_put(fb, x, y, r, g, b, quantize, dither);
+                }
                 continue;
             }
             /* v28.1 (audit C-M1, unified with the wallpaper engine):
@@ -8918,14 +9001,26 @@ static void fx_blit_gouraud_tri(Frame *fb, int x0, int y0, const int c0[3],
             if (neg && pos) continue;
             double tot = e0 + e1 + e2;
             if (tot == 0) continue;
-            double w0 = e0 / tot, w1 = e1 / tot, w2 = e2 / tot;
+            /* w10 (E-10-3 class — the mesh rasterizer's v43 rule): the
+             * COLOR plane rides the INTEGER pixel position (the GPU's
+             * color accumulator is anchored at integer x/y with its own
+             * +2048 init bias — the +0.5 rounding below stays); the
+             * COVERAGE test keeps the pixel-center edge functions. The
+             * caustic ring's g4 corners (20,18,12 -> 4,4,4) genuinely
+             * gradient, so the half-pixel phase shift gave real +-1
+             * mid-triangle color divergence. */
+            double bx = (double)xx, by = (double)yy;
+            double f0 = (double)(x2 - x1) * (by - y1) - (double)(y2 - y1) * (bx - x1);
+            double f1 = (double)(x0 - x2) * (by - y2) - (double)(y0 - y2) * (bx - x2);
+            double f2 = (double)(x1 - x0) * (by - y0) - (double)(y1 - y0) * (bx - x0);
+            double c0w = f0 / tot, c1w = f1 / tot, c2w = f2 / tot;
             size_t pi = (size_t)yy * fb->w + xx;
             if (depthM > 0.0f && fb->z && fb->z[pi] < depthM)
                 continue;               /* occluded by nearer opaque geometry */
             uint8_t *p = fb->rgb + pi * 3;
             /* per-channel u8 interpolation -> 5-bit store               */
             for (int ch = 0; ch < 3; ch++) {
-                double dv = c0[ch] * w0 + c1[ch] * w1 + c2[ch] * w2;
+                double dv = c0[ch] * c0w + c1[ch] * c1w + c2[ch] * c2w;
                 int ci = (int)(dv < 0 ? dv - 0.5 : dv + 0.5);   /* round */
                 if (ci < 0) ci = 0;
                 if (ci > 255) ci = 255;
@@ -10905,9 +11000,10 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
         case 5: {  /* dampedSwing — map2_s00.c:1937-1943 VERBATIM in raw
                     * Q12 units: angVel += dt*Q12(-0.0277) floored at
                     * Q12(-0.0137) (MAX); vy += dt*angVel; vy floored at
-                    * Q12_ANGLE(-0.02222f) which TRUNCATES TO 0 (the door
-                    * slams shut — the v26 deg reading was 360x slow and
-                    * rested at -0.022deg instead of 0). */
+                    * Q12(-0.02222f) = -91 raw = Q12_ANGLE(-8.0f) — the
+                    * drawbridge rests at -8 deg (map2_s00.c:1942-1946;
+                    * the v26 'truncates to 0' reading was the Q12/Q12_ANGLE
+                    * mixup, fixed with the v27.2 ripper). */
             a->rawVel += (int)(((long long)dtRaw * a->rawAngAccel) >> 12);
             if (a->rawVel < a->rawAngVelFloor) a->rawVel = a->rawAngVelFloor;
             a->rawVy += (int)(((long long)dtRaw * a->rawVel) >> 12);
