@@ -2926,12 +2926,19 @@ static int scene_load_glb_q(Scene *s, const char *path, int quiet) {
     const JValue *sceneDef = jat(jarr(g.json, "scenes"), sceneIdx);
     const JValue *roots = jarr(sceneDef, "nodes");
     int nRoots = jcount(roots);
-    if (nRoots == 0) { fprintf(stderr, "GLB has no scene nodes\n"); glb_close(&g); return 0; }
+    if (nRoots == 0) {
+        if (!quiet) fprintf(stderr, "GLB has no scene nodes\n");
+        glb_close(&g); return 0;
+    }
     mat4 ident = mat4_identity();
     for (int i = 0; i < nRoots; i++)
         glb_walk_node(&g, nodes, (int)jat(roots, i)->num, ident, &sb, meshes, 0);
 
-    if (sb.itn == 0) { fprintf(stderr, "GLB has no drawable meshes\n"); free(sb.v); free(sb.i); free(sb.it); glb_close(&g); return 0; }
+    if (sb.itn == 0) {
+        /* v43 (E-03-3): same quiet contract as above                  */
+        if (!quiet) fprintf(stderr, "GLB has no drawable meshes\n");
+        free(sb.v); free(sb.i); free(sb.it); glb_close(&g); return 0;
+    }
 
     /* ---- materials ---- */
     int nMats = jcount(materials);
@@ -2991,7 +2998,7 @@ static int scene_load_glb_q(Scene *s, const char *path, int quiet) {
         int w = 0, h = 0;
         uint8_t *rgba = png_decode_rgba(g.bin + off, len, &w, &h);
         if (!rgba) {
-            fprintf(stderr, "warning: image %d failed to decode\n", i);
+            if (!quiet) fprintf(stderr, "warning: image %d failed to decode\n", i);
             s->tex[i].w = s->tex[i].h = -1;
             continue;
         }
@@ -16284,6 +16291,22 @@ static CamPose live_advance(LiveApp *A, double dt) {
 
 static void live_render(LiveApp *A) {
     CamPose cp = live_current_pose(A);
+    /* V45 audit (E-3): hold the R2 (self) view pose, mirroring live_advance's
+     * between-tick discipline (`if (!fired && (A->r2.active || A->r2.returning))
+     * cp = r2view_pose(...)`): the session's last presented frame was the
+     * SELF-VIEW camera (the engine renders from the ACTIVE camera every tick
+     * — vcSetDataToVwSystem sets the view matrix from the self-view camera
+     * while VC_MV_SELF_VIEW, 0x80085884), so the final PNG must be that pose
+     * too — with the env light + snow anchored to it (Gfx_EffectsUpdate uses
+     * the same tick's camera), not re-anchored to the track pose. Without
+     * this, `--r2ctrl reverse --save-final` wrote the TRACK pose with a
+     * track-anchored light: neither the last presented frame nor the last
+     * benchmark frame — breaking the documented "bit-identical to the
+     * live/benchmark frames" contract for the R2 feature. r2view_pose is a
+     * pure function of the held R2 state + the held tick body pose, so this
+     * reproduces exactly the last tick's rendered pose (no tick advanced).  */
+    if (A->r2.active || A->r2.returning)
+        cp = r2view_pose(&A->r2, &cp);
     /* advance the 30Hz snow simulation to the current track time (the
      * engine ticks Particle_Update alongside the game camera); the env
      * (Gfx_EffectsUpdate) uses the same 30Hz tick discipline           */
