@@ -185,6 +185,21 @@ static void ensure_dir_simple(const char *d) {
     mkdir(d, 0777);
 #endif
 }
+/* v8-audit (D1-1): the outdir-prefix skip must recognize EVERY absolute
+ * form the CLI can receive — POSIX '/', and on Windows the drive-letter
+ * ('C:\x', 'C:/x') and UNC ('\\\\server\\share\\x') roots too; the
+ * previous '=='/'-only test still prefixed Windows absolutes
+ * ("shots/C:\\x.png") and the write failed. */
+static int cli_path_is_abs(const char *f)
+{
+    if (!f || !f[0]) return 0;
+    if (f[0] == '/') return 1;
+#ifdef _WIN32
+    if (f[0] == '\\') return 1;
+    if (((f[0] >= 'A' && f[0] <= 'Z') || (f[0] >= 'a' && f[0] <= 'z')) && f[1] == ':') return 1;
+#endif
+    return 0;
+}
 static void ensure_parent_dir(const char *path) {
     char buf[512];
     if (strlen(path) >= sizeof buf) return;
@@ -1688,7 +1703,7 @@ static int sh_cos_q12(int angle) {
     return kSineTable[(angle & 0xFFF) + 0x400];
 }
 
-static void sh1x_load(Sh1x *sx, const JValue *json) {
+static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
     memset(sx, 0, sizeof(*sx));
     const JValue *scenes = jarr(json, "scenes");
     const JValue *sceneDef = jat(scenes, jint(json, "scene", 0));
@@ -1806,8 +1821,18 @@ static void sh1x_load(Sh1x *sx, const JValue *json) {
          * the GLB path must too (SH_MAP_EFFECTS_INFOS is a fixed 21). */
         if (p0 >= 0 && p1 >= 0) {
             if (p0 > 20 || p1 > 20) {
-                fprintf(stderr, "[sh1x] env presetIdx {%d,%d} out of range"
-                        " (0..20) — ignored\n", p0, p1);
+                /* W55 (a1q-F2): the mapLink neighbor probe contract is
+                 * SILENT for present-but-invalid files (v27.2 C-D3:
+                 * "parse errors go to stderr only for the MAIN load";
+                 * v43 E-03-3 gated scene_load_glb_q's own messages for
+                 * exactly this reason) — these three sh1x_load warnings
+                 * were the remaining ungated stderr sites on the quiet
+                 * path (a neighbor GLB with out-of-range env presets or a
+                 * short waterTex/waterRefract pixels blob printed during
+                 * the NEIGHBOR load). */
+                if (!quiet)
+                    fprintf(stderr, "[sh1x] env presetIdx {%d,%d} out of range"
+                            " (0..20) — ignored\n", p0, p1);
                 p0 = p1 = -1;
             }
         }
@@ -1867,6 +1892,45 @@ static void sh1x_load(Sh1x *sx, const JValue *json) {
             }
         }
     }
+    /* v39: SH1X.waterTex — the WATER.TIM school sheet (128x128 4bpp +
+     * 2 CLUT rows), the UNBIASED verbatim effect texture. It OVERRIDES
+     * the compiled-in default (water_tim_data.h — the same bytes for
+     * the authentic TIM). Absent (older GLBs / non-Water rooms) = the
+     * compiled-in defaults (sh_watertex_default at first use). */
+    const JValue *wtx = jget(sh, "waterTex");
+    if (wtx && wtx->type == JV_OBJ) {
+        const char *b64 = jstr(wtx, "pixels", "");
+        unsigned char sheet[8192];
+        int nb = sh_b64_decode(b64, sheet, sizeof(sheet));
+        const JValue *cl = jarr(wtx, "clut");
+        int clRows = jcount(cl);
+        if (nb == 8192 && clRows >= 2) {
+            /* 4bpp: 2 texels/byte, low nibble = even u (TimFile layout) */
+            for (int v = 0; v < 128; v++) {
+                const unsigned char *row = sheet + (size_t)v * 64;
+                for (int ub = 0; ub < 64; ub++) {
+                    g_waterTexIdx[v][ub * 2]     = row[ub] & 0xF;
+                    g_waterTexIdx[v][ub * 2 + 1] = row[ub] >> 4;
+                }
+            }
+            for (int r = 0; r < 2; r++) {
+                const JValue *cr = jat(cl, r);
+                for (int k = 0; k < 16 && cr; k++) {
+                    const JValue *cv = jat(cr, k);
+                    if (cv)
+                        g_waterTexClut[r][k] =
+                            (unsigned short)((int)cv->num & 0xFFFF);
+                }
+            }
+            g_waterTexInit = 2;
+            sx->hasWaterTex = 1;
+        } else if (nb >= 0) {
+            if (!quiet)
+                fprintf(stderr, "sh1x: waterTex: decoded %d bytes (expect "
+                                "8192) — using the compiled-in default sheet\n",
+                        nb);
+        }
+    }
     /* v45: SH1X.envEffects.waterRefract — the DR_WAVE payload (the sewer
      * water). The ripper emits the verbatim TIM: "pixels" = the 4096
      * img_data bytes (4bpp, LOW nibble = even u), "clut" = the 2 rows
@@ -1910,49 +1974,12 @@ static void sh1x_load(Sh1x *sx, const JValue *json) {
                                                 the new sheet (see
                                                 fx_water_live_rgba) */
             } else if (nb >= 0) {
-                fprintf(stderr, "sh1x: waterRefract: decoded %d bytes "
-                                "(expect 4096) — the compiled-in DR_WAVE "
-                                "default stands\n",
-                        nb);
+                if (!quiet)
+                    fprintf(stderr, "sh1x: waterRefract: decoded %d bytes "
+                                    "(expect 4096) — the compiled-in DR_WAVE "
+                                    "default stands\n",
+                            nb);
             }
-        }
-    }
-    /* v39: SH1X.waterTex — the WATER.TIM school sheet (128x128 4bpp +
-     * 2 CLUT rows), the UNBIASED verbatim effect texture. It OVERRIDES
-     * the compiled-in default (water_tim_data.h — the same bytes for
-     * the authentic TIM). Absent (older GLBs / non-Water rooms) = the
-     * compiled-in defaults (sh_watertex_default at first use). */
-    const JValue *wtx = jget(sh, "waterTex");
-    if (wtx && wtx->type == JV_OBJ) {
-        const char *b64 = jstr(wtx, "pixels", "");
-        unsigned char sheet[8192];
-        int nb = sh_b64_decode(b64, sheet, sizeof(sheet));
-        const JValue *cl = jarr(wtx, "clut");
-        int clRows = jcount(cl);
-        if (nb == 8192 && clRows >= 2) {
-            /* 4bpp: 2 texels/byte, low nibble = even u (TimFile layout) */
-            for (int v = 0; v < 128; v++) {
-                const unsigned char *row = sheet + (size_t)v * 64;
-                for (int ub = 0; ub < 64; ub++) {
-                    g_waterTexIdx[v][ub * 2]     = row[ub] & 0xF;
-                    g_waterTexIdx[v][ub * 2 + 1] = row[ub] >> 4;
-                }
-            }
-            for (int r = 0; r < 2; r++) {
-                const JValue *cr = jat(cl, r);
-                for (int k = 0; k < 16 && cr; k++) {
-                    const JValue *cv = jat(cr, k);
-                    if (cv)
-                        g_waterTexClut[r][k] =
-                            (unsigned short)((int)cv->num & 0xFFFF);
-                }
-            }
-            g_waterTexInit = 2;
-            sx->hasWaterTex = 1;
-        } else if (nb >= 0) {
-            fprintf(stderr, "sh1x: waterTex: decoded %d bytes (expect "
-                            "8192) — using the compiled-in default sheet\n",
-                    nb);
         }
     }
     const JValue *ml = jget(sh, "mapLink");
@@ -2249,15 +2276,21 @@ static void sh1x_load(Sh1x *sx, const JValue *json) {
         }
         /* v31 rngWalk params (catalog: rotBase 0x800, vzBase 19.7,
          * dirMask 0x1F, dirBias 0x20 — map6_s03.c:375-444 verbatim).
-         * v31.4: the vz base prefers the AUTHORED WorldObject_Init pose
-         * (the ripper emits the exact engine Q12 grid — DRU0100 pos[2]
-         * 19.69921875 = 80690 raw, the binary value of Q12(19.7f)) over
-         * the catalog's rounded "vzBase" double (19.7*4096 = 80691 — one
-         * Q12 unit / 0.24 mm off the engine constant). */
+         * v45 (audit D-2): the vz base is the ENGINE runtime constant
+         * Q12(19.7f) = 80691 — float32(19.7) = 19.700000762939453125,
+         * *4096 = 80691.203125 -> (s32) = 80691 (TO_FIXED truncation).
+         * map6_s03.c:334 overwrites position.vz = D_800DFEF2 + Q12(19.7f)
+         * EVERY in-chunk frame, so the authored WorldObject_Init pose
+         * (itself Q12(19.7f) = 80691, map6_s03.c:202) is never what the
+         * engine renders. The old v31.4 code preferred the AUTHORED pose
+         * and its comment claimed "DRU0100 pos[2] 19.69921875 = 80690
+         * raw, the binary value of Q12(19.7f)" — BOTH FALSE:
+         * 19.69921875*4096 = 80688 (the ripper's Q8-grid quantization
+         * floorf(19.7*4096)>>4<<4 = 80688, i.e. 3 Q12 / 0.73 mm LOW),
+         * and the binary value of Q12(19.7f) is 80691. The catalog's
+         * "vzBase" 19.7 is the decomp literal itself: *4096 = 80691.  */
         a->rwRotBase = jint(e, "rotBase", 0x800);
-        a->rwVzBaseQ12 = (int)((a->pos[2] != 0.0f ? (double)a->pos[2]
-                                                   : jnum(e, "vzBase", 19.7))
-                              * 4096.0);
+        a->rwVzBaseQ12 = (int)(jnum(e, "vzBase", 19.7) * 4096.0);
         a->rwMask = jint(e, "dirMask", 0x1F);
         a->rwBias = jint(e, "dirBias", 0x20);
         /* v31 tvNoise TIM slot list (TV1/2/3.TIM — func_800D7450 loads
@@ -2649,7 +2682,28 @@ static int glb_accessor(Glb *g, int accIdx, AccView *out) {
     if (!out->comps || !compSize) return 0;
     out->byteStride = stride ? stride : out->comps * compSize;
     out->ptr += accOff;
-    if (bvOff + accOff + (size_t)out->count * (size_t)out->byteStride > g->binLen) return 0;
+    /* V45 audit (B-2): the glTF 2.0 spec bound (§5.24.2 + the official
+     * validator rule) — an accessor fits iff
+     *   byteOffset + (count - 1) * byteStride + components*componentSize
+     * fits the bufferView/buffer ("the offset of the element at index i is
+     * byteOffset + i * byteStride" — only the LAST element's DATA, not a
+     * full final stride, must fit). The old count*byteStride form was
+     * over-strict by (stride - elementSize) bytes for every INTERLEAVED
+     * accessor (byteStride > elementSize): a conformant
+     * VEC3-float/count-105/byteStride-16 accessor whose last element ends
+     * exactly at the buffer end (1676 = 104*16+12 bytes) was rejected ->
+     * the primitive was silently skipped -> the mesh dropped. Tightly
+     * packed accessors (byteStride 0 -> elementSize) are UNCHANGED:
+     * (count-1)*elem + elem == count*elem, so every shipped GLB
+     * (all byteStride 0, re-verified) parses identically. count==0 spans
+     * zero bytes. The V42 D-5 negative guards above are untouched.       */
+    {
+        size_t accSpan = out->count > 0
+            ? (size_t)(out->count - 1) * (size_t)out->byteStride +
+              (size_t)out->comps * (size_t)compSize
+            : 0;
+        if (bvOff + accOff + accSpan > g->binLen) return 0;
+    }
     return 1;
 }
 static double acc_get(const AccView *a, int i, int comp) {
@@ -2783,9 +2837,20 @@ static int sh_node_ot_base(const JValue *node) {
 
 /* walk a mesh node (recursive; composes transforms) */
 static void glb_walk_node(Glb *g, const JValue *nodes, int nodeIdx, mat4 parent,
-                          SceneBuild *sb, const JValue *meshes) {
+                          SceneBuild *sb, const JValue *meshes, int depth) {
     const JValue *node = jat(nodes, nodeIdx);
     if (!node) return;
+    /* W55 (a1q-F1): the glTF 2.0 node hierarchy MUST be acyclic (spec §5.24
+     * nodes; the official glTF validator's NODE_CYCLIC) — a malformed
+     * <room>.glb whose children indices close a cycle (A a child of B, B a
+     * child of A) recursed here until the stack exhausted (SEGV), reachable
+     * through BOTH the main --glb load AND the silent mapLink neighbor
+     * probe (sh1x_load_neighbors loads every <room>.glb next to the active
+     * room — the same crafted-neighbor-GLB class as V42 D-5 / v27.2 C-D2,
+     * both fixed for ASan-proven SEGVs). Depth-cap the walk at the same 64
+     * the file's JSON parser uses (jparse_value); every legit rip tree is
+     * <= 4 deep (root -> instance -> mesh), so nothing real is clipped. */
+    if (depth > 64) return;
     mat4 local = node_matrix(node);
     mat4 world = mat4_mul(&parent, &local);
     int meshIdx = jint(node, "mesh", -1);
@@ -2868,7 +2933,8 @@ static void glb_walk_node(Glb *g, const JValue *nodes, int nodeIdx, mat4 parent,
     const JValue *children = jarr(node, "children");
     int nc = jcount(children);
     for (int c = 0; c < nc; c++)
-        glb_walk_node(g, nodes, (int)jat(children, c)->num, world, sb, meshes);
+        glb_walk_node(g, nodes, (int)jat(children, c)->num, world, sb, meshes,
+                      depth + 1);
 }
 
 /* full GLB -> Scene load. Returns 1 on success. */
@@ -2902,12 +2968,19 @@ static int scene_load_glb_q(Scene *s, const char *path, int quiet) {
     const JValue *sceneDef = jat(jarr(g.json, "scenes"), sceneIdx);
     const JValue *roots = jarr(sceneDef, "nodes");
     int nRoots = jcount(roots);
-    if (nRoots == 0) { fprintf(stderr, "GLB has no scene nodes\n"); glb_close(&g); return 0; }
+    if (nRoots == 0) {
+        if (!quiet) fprintf(stderr, "GLB has no scene nodes\n");
+        glb_close(&g); return 0;
+    }
     mat4 ident = mat4_identity();
     for (int i = 0; i < nRoots; i++)
-        glb_walk_node(&g, nodes, (int)jat(roots, i)->num, ident, &sb, meshes);
+        glb_walk_node(&g, nodes, (int)jat(roots, i)->num, ident, &sb, meshes, 0);
 
-    if (sb.itn == 0) { fprintf(stderr, "GLB has no drawable meshes\n"); free(sb.v); free(sb.i); free(sb.it); glb_close(&g); return 0; }
+    if (sb.itn == 0) {
+        /* v43 (E-03-3): same quiet contract as above                  */
+        if (!quiet) fprintf(stderr, "GLB has no drawable meshes\n");
+        free(sb.v); free(sb.i); free(sb.it); glb_close(&g); return 0;
+    }
 
     /* ---- materials ---- */
     int nMats = jcount(materials);
@@ -2967,7 +3040,7 @@ static int scene_load_glb_q(Scene *s, const char *path, int quiet) {
         int w = 0, h = 0;
         uint8_t *rgba = png_decode_rgba(g.bin + off, len, &w, &h);
         if (!rgba) {
-            fprintf(stderr, "warning: image %d failed to decode\n", i);
+            if (!quiet) fprintf(stderr, "warning: image %d failed to decode\n", i);
             s->tex[i].w = s->tex[i].h = -1;
             continue;
         }
@@ -3051,7 +3124,7 @@ static int scene_load_glb_q(Scene *s, const char *path, int quiet) {
     if (s->bounds.diag <= 0.0f) s->bounds.diag = 10.0f;
 
     /* v24: the SH1X container (before glb_close frees the JSON) */
-    sh1x_load(&s->sh1x, g.json);
+    sh1x_load(&s->sh1x, g.json, quiet);
 
     glb_close(&g);
     return 1;
@@ -5126,9 +5199,19 @@ static int load_average_col(int c0, int c1, int aFrom, int aTo) {
     return (int)(mac2 & 0xFF);
 }
 
-/* Math_WeightedAverageGet(a, b, w) — world_effects.c 0x8003F7E4 */
+/* Math_WeightedAverageGet(a, b, w) — world_effects.c 0x8003F7E4:
+ * Math_MulFixed(a, Q12(1.0f) - w, 12) + Math_MulFixed(b, w, 12) —
+ * EACH product is shifted to Q12 on its own (the full-precision 64-bit
+ * mult/mfhi/mflo reassembly of player_control.c:9378 = (a*b)>>12), then
+ * the two s32 results are added. v45 audit C1-4: the old single-shift
+ * form ((a*(4096-w) + b*w)>>12) shifted the SUM — off by 1 whenever the
+ * two discarded fractional parts sum >= 1 (a=1,b=1,w=2048: engine 0+0=0,
+ * old form 1). Consumers: fogDistance, worldLightIntensity, worldTintQ12,
+ * spotLightIntensity, lightLevelMax, flashlightLensFlareIntensity,
+ * brightnessIntensity — every blend tick of every mixed pair.        */
 static int sh_weighted_avg(int a, int b, int w) {
-    return (int)(((int64_t)a * (4096 - w) + (int64_t)b * w) >> 12);
+    return (int)(((int64_t)a * (4096 - w)) >> 12)
+         + (int)(((int64_t)b * w) >> 12);
 }
 
 /* func_8003FEC0 — Y_ARRAY interpolation when fog is disabled        */
@@ -6027,7 +6110,7 @@ static void sh_billboard_colors(const ShEnv *env, const int anchorQ8[3],
         if (var_a1 > 64) var_a1 = 64;             /* dead engine clamp */
         for (int c = 0; c < 3; c++) {
             int sum = env->field_24[c] + ((env->worldTintColor[c] * var_a1) >> 7);
-            bk[c] = (int)(((int64_t)sum * fogAlpha) >> 12);
+            bk[c] = ((int)(((int64_t)sum * fogAlpha) >> 12)) << 4;  /* SetBackColor: BK = arg<<4 */
         }
     } else {
         /* func_8005A838 (enum-2 directional): light source = field_28
@@ -6037,7 +6120,7 @@ static void sh_billboard_colors(const ShEnv *env, const int anchorQ8[3],
             llmRow0[c] = v >> 1;
         }
         for (int c = 0; c < 3; c++)
-            bk[c] = (int)(((int64_t)env->field_24[c] * fogAlpha) >> 12);
+            bk[c] = ((int)(((int64_t)env->field_24[c] * fogAlpha) >> 12)) << 4;
     }
 
     /* ---- Gfx_BillboardDraw:191-239 — fog scale, magnitude rescale,
@@ -6065,12 +6148,15 @@ static void sh_billboard_colors(const ShEnv *env, const int anchorQ8[3],
     int16_t llm[3][3];
     llm[0][0] = (int16_t)lp[0]; llm[0][1] = (int16_t)lp[1];
     llm[0][2] = (int16_t)lp[2];
-    llm[1][0] = (int16_t)(-(lp[2] >> 4));         /* Q12_TO_Q8(-lZ) */
+    llm[1][0] = (int16_t)((-lp[2]) >> 4);         /* Q12_TO_Q8(-lZ): (-x)>>4 —
+                                                   * the negation is INSIDE the macro arg (billboard.c:239,
+                                                   * fixed_point.h:399-400); gcc/MIPS >> is arithmetic
+                                                   * (floor), NOT -(x>>4) */
     llm[1][1] = (int16_t)(lp[1] >> 4);            /* Q12_TO_Q8(lY)  */
     llm[1][2] = (int16_t)(lp[0] >> 4);            /* Q12_TO_Q8(lX)  */
     llm[2][0] = (int16_t)(lp[2] >> 4);            /* Q12_TO_Q8(lZ)  */
     llm[2][1] = (int16_t)(lp[1] >> 4);            /* Q12_TO_Q8(lY)  */
-    llm[2][2] = (int16_t)(-(lp[0] >> 4));         /* Q12_TO_Q8(-lX) */
+    llm[2][2] = (int16_t)((-lp[0]) >> 4);         /* Q12_TO_Q8(-lX): (-x)>>4, as row 1 above */
     /* engine rows 1-2 from the SCALED row0 components (billboard_draw.c:
      * 232-238): row1 = (-lZ>>4, lY>>4, lX>>4); row2 = (lZ>>4, lY>>4, -lX>>4) */
 
@@ -10328,12 +10414,30 @@ static int   g_animBoundFor = -1;   /* v38-audit-A1: was a fn-local static */
  * bind-time seeding. Driver 9's (gravityScatter) per-instance live state
  * is seeded INSIDE sh1x_anims_bind — which ran once per scene — and the
  * animsFresh snapshot predates the first bind, so a reset WITHOUT this
- * invalidation would leave driver 9 reading zero live state. */
+ * invalidation would leave driver 9 reading zero live state (the beans
+ * teleport to the room origin after R). The bind is deterministic — a
+ * re-run re-derives the same item bindings and re-seeds driver 9.
+ * v43 (E-12-1): that determinism holds ONLY against the AUTHORED item
+ * matrices. The bind's inputs read the LIVE it->model (world centroid,
+ * same-translation grouping, driver-9 liveVy/liveVz seeding), and
+ * sh1x_anim_apply leaves items ANIMATED at frame end — so a rebind fired
+ * after any applied frame (R restart, multi-shot) consumed the LAST
+ * FRAME'S poses. The restore-to-base below (before sh1x_anims_bind)
+ * re-aligns the rebind with a fresh run: restart == fresh again. */
 static void sh1x_anims_bind_invalidate(void) { g_animBoundFor = -1; }
 static void sh1x_anims_draw_apply(Scene *sc) {
     if (!sc || !sc->sh1x.nAnims) return;
     if (g_animBoundFor != (int)(size_t)(void *)sc ||
         g_animBaseN != sc->itemCount) {
+        /* v43 (E-12-1): restore the authored base BEFORE the rebind —
+         * the bind must read the same (authored) matrices a fresh run
+         * does, not the last applied frame's poses. Guard: the snapshot
+         * must already be sized for this scene (first-ever bind: items
+         * are still authored; item-count change: re-snapshotted below). */
+        if (g_animBase && g_animBaseN == sc->itemCount) {
+            for (int i = 0; i < sc->itemCount; i++)
+                sc->item[i].model = g_animBase[i];
+        }
         g_animBoundFor = (int)(size_t)(void *)sc;
         sh1x_anims_bind(sc);
     }
@@ -11014,15 +11118,20 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
         case 3: {  /* translate/MOVACHES — map5_s03_2.c:712 placement
                     * (104.2225, -0.1683, 60.0667) static at engine-fresh
                     * (the shelf WorldObjects_Add carries the PLACEMENT
-                    * pose; only the cutscene cases move it — D_800D6F8C
-                    * = 0x3C720 target). v27.2 (B-4): cur[2] starts at the
-                    * authored pos (was 0 — a ~60m teleport on tick 1),
-                    * the crawl is cutscene/demo-only, clamp 0x3C720
-                    * raw = 60.3203m (the v27 60.35/60.44 were the decomp
-                    * TODO comment's wrong guesses). */
+                    * pose; only the cutscene cases move it). v27.2 (B-4):
+                    * cur[2] starts at the authored pos (was 0 — a ~60m
+                    * teleport on tick 1); the crawl is cutscene/demo-only
+                    * and CLAMPS at Q12(60.44f) = 247,562 raw
+                    * (map5_s03_2.c:676-681; step-5 trigger vz >
+                    * Q12(60.35f) = 247,193, :667). The old clamp 0x3C720
+                    * = 247,584 = 60.4453125 m is the flag-389 RESTING
+                    * pose Q12(60.4454f) (map5_s03_2.c:728) — 22 raw
+                    * counts (5.4 mm) PAST the crawl clamp; 60.35/60.44
+                    * are executable literals in the if-chain, not the
+                    * "wrong guesses" the v27 comment claimed. */
             if (g_animsDemo) {
                 float z = a->cur[2] + (float)dt * 0.14f;
-                float clampM = (float)0x3C720 / 4096.0f;
+                float clampM = (float)247562 / 4096.0f;  /* Q12(60.44f), map5_s03_2.c:676-681 */
                 if (z > clampM) z = clampM;
                 a->cur[2] = z;
             }
@@ -12037,7 +12146,15 @@ static int fx_water_zone_collect(Frame *fb, const Renderer *R,
                  * drawn LAST = ON TOP of the ring pair). */
                 int glintOn = 0, glintPx = 0, glintPy = 0;
                 int glintR = 0, glintG = 0, glintB = 0;
-                if (d > 0.5f) {
+                /* w55 e5r2 (cross-question d4p, closed): the engine near-gate
+                 * is (RotTransPers()*4) >= 128 (func_8008E794,
+                 * lens_flare.c:640; the same 0.5m family as billboard.c:263).
+                 * RotTransPers returns SZ3>>2 (libgte smp_02.o disassembly —
+                 * the ipd2gltf/V45 E-1 chain), so the gate is Q8 view z >=
+                 * 128, i.e. the MIRRORED point >= 0.5 m ahead INCLUSIVE. The
+                 * old `d > 0.5f` failed only at exactly 0.5 m — the literal
+                 * Q8-lattice form restores the engine boundary.        */
+                if ((int)(d * 256.0f) >= 128) {
                     /* the engine glint projection: the mirrored point
                      * (v40: NTSC GTE H=224)                             */
                     float invd = 224.0f / d;
@@ -13676,8 +13793,26 @@ static void sh1x_water_fx_draw(Frame *fb, const Renderer *R,
                     /* grid corners (engine coords -> glTF)             */
                     float wx[4] = { -93.5f + mj * 0.75f, -93.5f + (mj + 1) * 0.75f,
                                     -93.5f + mj * 0.75f, -93.5f + (mj + 1) * 0.75f };
-                    float wzE[4] = { 9.6f - mi * 0.75f, 9.6f - mi * 0.75f,
-                                     9.6f - (mi + 1) * 0.75f, 9.6f - (mi + 1) * 0.75f };
+                    /* v45 (audit D-1): the engine z base — map5_s00.c:179
+                     *   z_Q8 = Q12_TO_Q8(Q8(153.6f) - row*(Q12(1.5f)>>1))
+                     *       = (39321 - row*3072) >> 4
+                     * (Q8(153.6f) = (s32)(float32(153.6)*256) =
+                     * (s32)39321.6015625 = 39321 — a raw value the engine
+                     * then subtracts the Q12 row term from and re-shifts
+                     * >>4; rows 0..4 -> 2457,2265,2073,1881,1689 Q8 =
+                     * 9.59765625, 8.84765625, 8.09765625, 7.34765625,
+                     * 6.59765625 m — the DOUBLE-TRUNCATED lattice, not the
+                     * decimal 9.6 - row*0.75 (each row was +2.34 mm).
+                     * Cross-check: the center corner Q8(6.6f) = 1689 = the
+                     * row-4 value — the same lattice.                      */
+                    int zq8r0 = (39321 - mi * 3072) >> 4;
+                    int zq8r1 = (39321 - (mi + 1) * 3072) >> 4;
+                    float wzE[4] = {
+                        (float)zq8r0 * (1.0f / 256.0f),
+                        (float)zq8r0 * (1.0f / 256.0f),
+                        (float)zq8r1 * (1.0f / 256.0f),
+                        (float)zq8r1 * (1.0f / 256.0f)
+                    };
                     for (int k = 0; k < 4; k++) {
                         /* engine (x, y-down 0.5, z) -> glTF (x, -y, -z) */
                         float gx = wx[k], gy = -0.5f, gz = -wzE[k];
@@ -14970,14 +15105,17 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
              *   nclip(v0,v1,v2) <= 0  ->  test nclip(v3,v1,v2);
              *   nclip(v3,v1,v2) >= 0  ->  SKIP the quad.
              * The converter REVERSED the winding ("glTF CCW = the void
-             * side"), and emits GLB tris (v2,v1,v0)+(v2,v3,v1), so with
-             * A=idx[k](=v2), B=idx[k+1](=v1), C=idx[k+2](=v0), D=idx[k+4]
+             * side"); the v11 emission contract is GLB tris (v0,v2,v1)+
+             * (v2,v3,v1) (ipd2gltf.py — Z-order corners, shared edge v1-v2
+             * the diagonal), so the consumer's vi=(v0,v2,v1,v3) gives
+             * A=idx[k](=v0), B=idx[k+1](=v2), C=idx[k+2](=v1), D=idx[k+4]
              * (=v3):  nclip_e(v0,v1,v2) = -cross(B-A,C-A) and
-             * nclip_e(v3,v1,v2) = cross(D-A,B-A) (cyclic of the GLB tri2
-             * (v2,v3,v1)). The cull becomes: BOTH cross(B-A,C-A) >= 0 AND
-             * cross(D-A,B-A) >= 0 -> skip. (For the degenerate triangle
-             * v3==v2: D==A -> the second cross is 0 -> cull iff the first
-             * cross >= 0 — matching the plain front-face rule.)          */
+             * nclip_e(v3,v1,v2) = cross(C-D,B-D) (the engine anchors the
+             * second nclip at v3 via gte_ldsxy0(xy[v3])). The cull becomes:
+             * BOTH cross(B-A,C-A) >= 0 AND cross(C-D,B-D) >= 0 -> skip.
+             * (For the degenerate triangle pack v3:=v2: D==B -> the second
+             * cross is 0 -> cull iff the first cross >= 0 — matching the
+             * plain front-face rule.)                          */
             if (!bad && ams != 1) {
                 const RVert *VA = xv + it->vbase + vi[0];
                 const RVert *VB = xv + it->vbase + vi[1];
@@ -14989,8 +15127,12 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
                                (VC->sx - VA->sx) * (VB->sy - VA->sy);
                     if (n1 >= 0.0f) {
                         const RVert *VD = xv + it->vbase + vi[3];
-                        float n2 = (VD->sx - VA->sx) * (VB->sy - VA->sy) -
-                                   (VB->sx - VA->sx) * (VD->sy - VA->sy);
+                        /* engine: gte_ldsxy0(xy[v3]) then nclip ->
+                         * NCLIP(v3,v1,v2) = cross(v1-v3, v2-v3), anchored
+                         * at v3 (=D). With the v11 emission
+                         * vi=(v0,v2,v1,v3): B=v2, C=v1, D=v3. */
+                        float n2 = (VC->sx - VD->sx) * (VB->sy - VD->sy) -
+                                   (VB->sx - VD->sx) * (VC->sy - VD->sy);
                         if (n2 >= 0.0f) bad = 1;   /* engine: quad skipped */
                     }
 
@@ -16421,6 +16563,22 @@ static CamPose live_advance(LiveApp *A, double dt) {
 
 static void live_render(LiveApp *A) {
     CamPose cp = live_current_pose(A);
+    /* V45 audit (E-3): hold the R2 (self) view pose, mirroring live_advance's
+     * between-tick discipline (`if (!fired && (A->r2.active || A->r2.returning))
+     * cp = r2view_pose(...)`): the session's last presented frame was the
+     * SELF-VIEW camera (the engine renders from the ACTIVE camera every tick
+     * — vcSetDataToVwSystem sets the view matrix from the self-view camera
+     * while VC_MV_SELF_VIEW, 0x80085884), so the final PNG must be that pose
+     * too — with the env light + snow anchored to it (Gfx_EffectsUpdate uses
+     * the same tick's camera), not re-anchored to the track pose. Without
+     * this, `--r2ctrl reverse --save-final` wrote the TRACK pose with a
+     * track-anchored light: neither the last presented frame nor the last
+     * benchmark frame — breaking the documented "bit-identical to the
+     * live/benchmark frames" contract for the R2 feature. r2view_pose is a
+     * pure function of the held R2 state + the held tick body pose, so this
+     * reproduces exactly the last tick's rendered pose (no tick advanced).  */
+    if (A->r2.active || A->r2.returning)
+        cp = r2view_pose(&A->r2, &cp);
     /* advance the 30Hz snow simulation to the current track time (the
      * engine ticks Particle_Update alongside the game camera); the env
      * (Gfx_EffectsUpdate) uses the same 30Hz tick discipline           */
@@ -17785,7 +17943,22 @@ static int run_window_sdl(LiveApp *A, int winW, int winH) {
     int r2testN = 0;               /* its own frame counter (`frames` is
                                      * the 0.25s stat-window counter that
                                      * resets before reaching 10)         */
+    /* v38 test facility (FOGPOC_RESTARTTEST=1): frame 60 fires the REAL
+     * live_action(K_R) restart path (the same code the window key events
+     * take) — deterministic integration test of the v38 SH1X driver-state
+     * reset (R must return the propAnims to engine-fresh, not carry the
+     * previous session's angles over). Pair with FOGPOC_HUDSNAP for the
+     * before/after frames; no engine math touched.                        */
+    int rtTest = getenv("FOGPOC_RESTARTTEST") ? 1 : 0;
+    int rtFired = 0;
     while (!quit) {
+        if (rtTest && !rtFired && r2testN == 60) {
+            rtFired = 1;
+            double before = A->play.sessionT;
+            live_action(A, K_R, 1);
+            printf("[restarttest] frame 60: K_R fired (sessionT was "
+                   "%.3f, now %.3f)\n", before, A->play.sessionT);
+        }
         if (r2test) {
             if (r2testN == 10 && !r2testV) {
                 r2testV = 1; live_action(A, K_VIEW, 1);
@@ -17865,7 +18038,7 @@ static int run_window_sdl(LiveApp *A, int winW, int winH) {
         live_pace(t0, A->maxFps > 0 ? 1.0 / A->maxFps : 0.0);
         double t1 = now_sec();
         frames++; statT += t1 - t0;
-        if (r2test) r2testN++;
+        if (r2test || rtTest) r2testN++;
         if (statT >= 0.25) {
             A->play.fps = (double)frames / statT;
             frames = 0; statT = 0;
@@ -20659,7 +20832,8 @@ int main(int argc, char **argv) {
                    Vr.effRate, (double)Vr.selfViewTimer / 4096.0);
         }
         char out[1024];
-        snprintf(out, sizeof(out), "%s/%s", outdir, r2Shot.file);
+        if (cli_path_is_abs(r2Shot.file)) snprintf(out, sizeof(out), "%s", r2Shot.file);
+        else snprintf(out, sizeof(out), "%s/%s", outdir, r2Shot.file);
         ensure_dir_simple(outdir);
         if (!write_png_rgb(out, fb2.rgb, fb2.w, fb2.h)) {
             fprintf(stderr, "failed to write %s\n", out); return 1;
@@ -20819,7 +20993,8 @@ int main(int argc, char **argv) {
         sh1x_anims_sync((Sh1x *)&R.sc->sh1x, tSim, &cp.pos); /* v43 (E-19/20-1): hold at the final session time (the in-loop call is post-advance, live parity) */
         render_frame(&fb, &R, &cp);
         char out[1024];
-        snprintf(out, sizeof(out), "%s/%s", outdir, shots[i].file);
+        if (cli_path_is_abs(shots[i].file)) snprintf(out, sizeof(out), "%s", shots[i].file);
+        else snprintf(out, sizeof(out), "%s/%s", outdir, shots[i].file);
         ensure_dir_simple(outdir);
         if (!write_png_rgb(out, fb.rgb, fb.w, fb.h)) {
             fprintf(stderr, "failed to write %s\n", out); return 1;
