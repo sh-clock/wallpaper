@@ -17774,7 +17774,22 @@ static int run_window_sdl(LiveApp *A, int winW, int winH) {
     int r2testN = 0;               /* its own frame counter (`frames` is
                                      * the 0.25s stat-window counter that
                                      * resets before reaching 10)         */
+    /* v38 test facility (FOGPOC_RESTARTTEST=1): frame 60 fires the REAL
+     * live_action(K_R) restart path (the same code the window key events
+     * take) — deterministic integration test of the v38 SH1X driver-state
+     * reset (R must return the propAnims to engine-fresh, not carry the
+     * previous session's angles over). Pair with FOGPOC_HUDSNAP for the
+     * before/after frames; no engine math touched.                        */
+    int rtTest = getenv("FOGPOC_RESTARTTEST") ? 1 : 0;
+    int rtFired = 0;
     while (!quit) {
+        if (rtTest && !rtFired && r2testN == 60) {
+            rtFired = 1;
+            double before = A->play.sessionT;
+            live_action(A, K_R, 1);
+            printf("[restarttest] frame 60: K_R fired (sessionT was "
+                   "%.3f, now %.3f)\n", before, A->play.sessionT);
+        }
         if (r2test) {
             if (r2testN == 10 && !r2testV) {
                 r2testV = 1; live_action(A, K_VIEW, 1);
@@ -17854,7 +17869,7 @@ static int run_window_sdl(LiveApp *A, int winW, int winH) {
         live_pace(t0, A->maxFps > 0 ? 1.0 / A->maxFps : 0.0);
         double t1 = now_sec();
         frames++; statT += t1 - t0;
-        if (r2test) r2testN++;
+        if (r2test || rtTest) r2testN++;
         if (statT >= 0.25) {
             A->play.fps = (double)frames / statT;
             frames = 0; statT = 0;
