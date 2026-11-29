@@ -18,6 +18,15 @@
  * guard logic (version marker + hash manifest) instead of short-
  * circuiting on the latch — the phase-3 refresh previously could not
  * have run at all with the latch left set by phase 1.
+ *
+ * W56 (the two missing regression cases — the asset-refresh semantics
+ * lock for aim 7: every asset change ships a versionCode bump, and the
+ * upgrader path below is what delivers it): (1) the TWO-versionCode
+ * case — TWO successive app updates, the w10 lock (a user file used to
+ * survive exactly ONE bump: the first refresh recorded the user file's
+ * own hash, the SECOND bump then classified it as ours and clobbered
+ * it); (2) the multi-cycle case — the update/no-op alternation is
+ * stable across repeated cycles and always converges to the APK.
  */
 package xyz.zedler.patrick.doodle.service;
 
@@ -36,6 +45,7 @@ import xyz.zedler.patrick.doodle.util.Sh1Storage;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
@@ -77,6 +87,32 @@ public class AssetRefreshTest {
         new java.io.FileInputStream(marker))) {
       return di.readLong();
     }
+  }
+
+  /**
+   * The W56 update simulation: stamp an OLDER code into the version
+   * marker — the exact signal a real versionCode change gives (the code
+   * recorded at the last copy no longer matches the installed APK; the
+   * refresh decision is `current != copied`, Sh1WallpaperService:374).
+   * Same writeLong form the upgrade-path method inlines.
+   */
+  private static void stamp(File marker, long version) throws Exception {
+    java.io.DataOutputStream mo = new java.io.DataOutputStream(
+        new java.io.FileOutputStream(marker));
+    mo.writeLong(version);
+    mo.close();
+  }
+
+  /** name -> mtime of EVERY file in the dir (the full no-op proof) */
+  private static java.util.Map<String, Long> mtimes(File dir) {
+    java.util.Map<String, Long> out = new java.util.TreeMap<>();
+    File[] files = dir.listFiles();
+    if (files != null) {
+      for (File f : files) {
+        out.put(f.getName(), f.lastModified());
+      }
+    }
+    return out;
   }
 
   /**
@@ -163,5 +199,140 @@ public class AssetRefreshTest {
     assertArrayEquals(apkBytes(context, CAMDAT), fileBytes(camdat));
     assertFalse(manifest.isDirectory());
     assertTrue(manifest.isFile());
+  }
+
+  /**
+   * W56: the TWO-versionCode regression case — TWO successive app
+   * updates (the data dir's .asset_version walks v0-2, then v0-1: each
+   * stamp is an older code than the installed APK, the exact signal a
+   * real versionCode change gives).
+   *
+   * The w10 lock (75ce520): a user file preserved on one refresh used
+   * to be recorded in .asset_hashes with its OWN hash, so the NEXT
+   * version bump classified it as "our unmodified copy" and clobbered
+   * it — the user's camdat survived exactly ONE version bump. The USER
+   * sentinel makes ownership sticky; this test is the SECOND bump the
+   * old code failed.
+   *
+   * The versionCode bump with UNCHANGED bundled assets is the eager,
+   * content-neutral refresh (the versionCode is the deliberately
+   * coarse key — the CI bumps it on every releasable change, so the
+   * refresh re-copies every owned file and it stays byte-identical to
+   * the APK), and it fires EXACTLY ONCE per bump: the marker is
+   * re-stamped at the current code and the very next call at that same
+   * code writes nothing (every mtime stable).
+   */
+  @Test
+  public void twoVersionCodeBumpsPreserveUserDataAndRefreshOnceEach() throws Exception {
+    Context context = ApplicationProvider.getApplicationContext();
+    Sh1WallpaperService.resetAssetsReadyForTest();
+    Sh1WallpaperService.copyAssetsIfNeeded(context);
+    File dir = Sh1Storage.sh1Dir(context);
+    File marker = new File(dir, ".asset_version");
+    long v0 = readMarker(marker);   // the versionCode of THIS test APK
+    assertTrue("the first copy must stamp the current versionCode", v0 > 0);
+
+    // the user edits their camdat between the two updates (the Camtrack
+    // editor persists to this exact data-dir path)
+    File camdat = new File(dir, CAMDAT);
+    writeFile(camdat, "{\"user\":true}".getBytes(StandardCharsets.UTF_8));
+    File glb = new File(dir, GLB);
+
+    // UPDATE 1 (installed code moved v0-2 -> v0): the refresh fires —
+    // every file we own converges to the APK, the user camdat is
+    // PRESERVED, the marker is re-stamped at the current code
+    stamp(marker, v0 - 2);
+    Sh1WallpaperService.resetAssetsReadyForTest();
+    Sh1WallpaperService.copyAssetsIfNeeded(context);
+    assertEquals("update 1: the marker must be re-stamped at the current code",
+        v0, readMarker(marker));
+    assertArrayEquals("update 1: our GLB must converge to the APK",
+        apkBytes(context, GLB), fileBytes(glb));
+    assertEquals("{\"user\":true}",
+        new String(fileBytes(camdat), StandardCharsets.UTF_8));
+
+    // UPDATE 2 — the second versionCode transition, the w10 lock: the
+    // manifest recorded the user camdat on update 1; without the USER
+    // sentinel that record was the file's own hash and THIS bump
+    // classified it as ours and clobbered it
+    stamp(marker, v0 - 1);
+    Sh1WallpaperService.resetAssetsReadyForTest();
+    Sh1WallpaperService.copyAssetsIfNeeded(context);
+    assertEquals("update 2: the marker must be re-stamped at the current code",
+        v0, readMarker(marker));
+    assertArrayEquals("update 2: our GLB must converge to the APK",
+        apkBytes(context, GLB), fileBytes(glb));
+    assertEquals("the user camdat must survive the SECOND version bump",
+        "{\"user\":true}",
+        new String(fileBytes(camdat), StandardCharsets.UTF_8));
+
+    // fires EXACTLY ONCE: at the same versionCode the very next call is
+    // the guard's early return — NOTHING is rewritten
+    long camdatMtime = camdat.lastModified();
+    long glbMtime = glb.lastModified();
+    long markerMtime = marker.lastModified();
+    Sh1WallpaperService.resetAssetsReadyForTest();
+    Sh1WallpaperService.copyAssetsIfNeeded(context);
+    assertEquals("the marker must stay at the current code",
+        v0, readMarker(marker));
+    assertEquals("the user camdat was rewritten on the no-op path",
+        camdatMtime, camdat.lastModified());
+    assertEquals("our GLB was rewritten on the no-op path",
+        glbMtime, glb.lastModified());
+    assertEquals("the version marker was rewritten on the no-op path",
+        markerMtime, marker.lastModified());
+  }
+
+  /**
+   * W56: the multi-cycle case — the update/no-op alternation is STABLE
+   * across repeated cycles. Cycle shape (run TWICE): an update bump
+   * refreshes (the marker walks back to the current code — the no-op
+   * path would have left the stamped older value in place, so the
+   * marker is the clock-free proof the refresh ran), every non-dot
+   * data-dir file is byte-identical to the APK (the dynamic corpus
+   * converges), and the next same-version call is a FULL no-op (EVERY
+   * data-dir mtime stable — the early return writes nothing at all).
+   */
+  @Test
+  public void multiCycleRefreshesConvergeAndSameVersionCallsAreNoOps() throws Exception {
+    Context context = ApplicationProvider.getApplicationContext();
+    Sh1WallpaperService.resetAssetsReadyForTest();
+    Sh1WallpaperService.copyAssetsIfNeeded(context);
+    File dir = Sh1Storage.sh1Dir(context);
+    File marker = new File(dir, ".asset_version");
+    long v0 = readMarker(marker);
+    assertTrue(v0 > 0);
+
+    for (int cycle = 0; cycle < 2; cycle++) {
+      // the update: stamp an older code (a different one each cycle —
+      // the data dir lags the installed APK by a different amount)
+      stamp(marker, v0 - 1 - cycle);
+      Sh1WallpaperService.resetAssetsReadyForTest();
+      Sh1WallpaperService.copyAssetsIfNeeded(context);
+      assertEquals("cycle " + cycle + ": the refresh must have run",
+          v0, readMarker(marker));
+
+      // convergence: the WHOLE dynamic corpus is the APK byte image
+      File[] files = dir.listFiles();
+      assertNotNull(files);
+      for (File f : files) {
+        if (f.getName().startsWith(".")) {
+          continue;   // the markers — rewritten by the refresh, not corpus
+        }
+        assertArrayEquals("cycle " + cycle + ": " + f.getName()
+                + " drifted from the APK",
+            apkBytes(context, f.getName()), fileBytes(f));
+      }
+
+      // the no-op: same versionCode, every file present -> the guard's
+      // early return — NOTHING is written, every mtime stable
+      java.util.Map<String, Long> before = mtimes(dir);
+      Sh1WallpaperService.resetAssetsReadyForTest();
+      Sh1WallpaperService.copyAssetsIfNeeded(context);
+      assertEquals("cycle " + cycle + ": the same-version call must be a no-op",
+          before, mtimes(dir));
+      assertEquals("cycle " + cycle + ": the marker must stay at the current code",
+          v0, readMarker(marker));
+    }
   }
 }
