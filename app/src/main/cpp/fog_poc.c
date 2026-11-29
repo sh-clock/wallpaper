@@ -1877,6 +1877,45 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
             }
         }
     }
+    /* v39: SH1X.waterTex — the WATER.TIM school sheet (128x128 4bpp +
+     * 2 CLUT rows), the UNBIASED verbatim effect texture. It OVERRIDES
+     * the compiled-in default (water_tim_data.h — the same bytes for
+     * the authentic TIM). Absent (older GLBs / non-Water rooms) = the
+     * compiled-in defaults (sh_watertex_default at first use). */
+    const JValue *wtx = jget(sh, "waterTex");
+    if (wtx && wtx->type == JV_OBJ) {
+        const char *b64 = jstr(wtx, "pixels", "");
+        unsigned char sheet[8192];
+        int nb = sh_b64_decode(b64, sheet, sizeof(sheet));
+        const JValue *cl = jarr(wtx, "clut");
+        int clRows = jcount(cl);
+        if (nb == 8192 && clRows >= 2) {
+            /* 4bpp: 2 texels/byte, low nibble = even u (TimFile layout) */
+            for (int v = 0; v < 128; v++) {
+                const unsigned char *row = sheet + (size_t)v * 64;
+                for (int ub = 0; ub < 64; ub++) {
+                    g_waterTexIdx[v][ub * 2]     = row[ub] & 0xF;
+                    g_waterTexIdx[v][ub * 2 + 1] = row[ub] >> 4;
+                }
+            }
+            for (int r = 0; r < 2; r++) {
+                const JValue *cr = jat(cl, r);
+                for (int k = 0; k < 16 && cr; k++) {
+                    const JValue *cv = jat(cr, k);
+                    if (cv)
+                        g_waterTexClut[r][k] =
+                            (unsigned short)((int)cv->num & 0xFFFF);
+                }
+            }
+            g_waterTexInit = 2;
+            sx->hasWaterTex = 1;
+        } else if (nb >= 0) {
+            if (!quiet)
+                fprintf(stderr, "sh1x: waterTex: decoded %d bytes (expect "
+                                "8192) — using the compiled-in default sheet\n",
+                        nb);
+        }
+    }
     /* v45: SH1X.envEffects.waterRefract — the DR_WAVE payload (the sewer
      * water). The ripper emits the verbatim TIM: "pixels" = the 4096
      * img_data bytes (4bpp, LOW nibble = even u), "clut" = the 2 rows
@@ -1926,45 +1965,6 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
                                     "default stands\n",
                             nb);
             }
-        }
-    }
-    /* v39: SH1X.waterTex — the WATER.TIM school sheet (128x128 4bpp +
-     * 2 CLUT rows), the UNBIASED verbatim effect texture. It OVERRIDES
-     * the compiled-in default (water_tim_data.h — the same bytes for
-     * the authentic TIM). Absent (older GLBs / non-Water rooms) = the
-     * compiled-in defaults (sh_watertex_default at first use). */
-    const JValue *wtx = jget(sh, "waterTex");
-    if (wtx && wtx->type == JV_OBJ) {
-        const char *b64 = jstr(wtx, "pixels", "");
-        unsigned char sheet[8192];
-        int nb = sh_b64_decode(b64, sheet, sizeof(sheet));
-        const JValue *cl = jarr(wtx, "clut");
-        int clRows = jcount(cl);
-        if (nb == 8192 && clRows >= 2) {
-            /* 4bpp: 2 texels/byte, low nibble = even u (TimFile layout) */
-            for (int v = 0; v < 128; v++) {
-                const unsigned char *row = sheet + (size_t)v * 64;
-                for (int ub = 0; ub < 64; ub++) {
-                    g_waterTexIdx[v][ub * 2]     = row[ub] & 0xF;
-                    g_waterTexIdx[v][ub * 2 + 1] = row[ub] >> 4;
-                }
-            }
-            for (int r = 0; r < 2; r++) {
-                const JValue *cr = jat(cl, r);
-                for (int k = 0; k < 16 && cr; k++) {
-                    const JValue *cv = jat(cr, k);
-                    if (cv)
-                        g_waterTexClut[r][k] =
-                            (unsigned short)((int)cv->num & 0xFFFF);
-                }
-            }
-            g_waterTexInit = 2;
-            sx->hasWaterTex = 1;
-        } else if (nb >= 0) {
-            if (!quiet)
-                fprintf(stderr, "sh1x: waterTex: decoded %d bytes (expect "
-                                "8192) — using the compiled-in default sheet\n",
-                        nb);
         }
     }
     const JValue *ml = jget(sh, "mapLink");
