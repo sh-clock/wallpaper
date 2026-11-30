@@ -25,8 +25,10 @@ jobs:
   # level (1.0.0 -> 1.0.1 -> 1.0.2 ...). A push that ALSO touches the
   # engine/native code, the Java shell, the resources, the manifest or the
   # gradle wiring bumps ONE MINOR level instead (1.0.0 -> 1.1.0).
-  # versionCode +1 every bump. The bump commits with [skip ci] and pushes
-  # BOTH the commit and the tag to main. ONE canonical linear series —
+  # versionCode +1 every bump. The bump commits (w58 audit: no [skip ci]
+  # marker — the GITHUB_TOKEN push is already workflow-silent, and the
+  # marker blocked the tags:['v*'] re-push recovery for that tag) and
+  # pushes BOTH the commit and the tag to main. ONE canonical linear series —
   # the old v1.7.x / v10.x / v11 tags are RETIRED with the reset. A
   # GITHUB_TOKEN push cannot re-trigger workflows (anti-recursion), so the
   # build job below runs AFTER the bump (needs:) with ref: main and
@@ -52,6 +54,10 @@ jobs:
     needs: [anim-gate, unit-tests]
     if: always() && (needs.anim-gate.result == 'success' || needs.anim-gate.result == 'skipped') && (needs.unit-tests.result == 'success' || needs.unit-tests.result == 'skipped') && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # w58 audit: a hung job blocks the serialized main queue (the
+    # concurrency group below waits for it) — the unit-test 6h hang
+    # (s26/V52) is the documented precedent.
+    timeout-minutes: 15
     outputs:
       did: ${{ steps.bump.outputs.did }}
       version: ${{ steps.bump.outputs.version }}
@@ -91,6 +97,9 @@ jobs:
           echo "$ASSET"
           echo "code changed:"
           echo "$CODE"
+          # the event SHA (captured while the checkout is still the pushed
+          # commit — the retry loop below re-checkouts fresh main)
+          EVENT_SHA=$(git rev-parse HEAD)
           # v53 (the PoC v33.51 lesson, twin fix): re-checkout fresh main
           # each round, skip versions whose tag already exists, push
           # main+tag ATOMICALLY, retry on race for up to 5 rounds.
@@ -102,6 +111,21 @@ jobs:
           for attempt in 1 2 3 4 5; do
             git fetch -q origin main --tags
             git checkout -q -B bumpwork origin/main
+            # w58 audit (re-run idempotency): a "re-run all jobs" after a
+            # build failure re-executes this job on the SAME event payload;
+            # fresh main already carries this event's bump, and without
+            # this guard the re-run would burn the NEXT version + tag and
+            # orphan the first one (the S23 orphaned-tag state). If fresh
+            # main is exactly EVENT_SHA + one bump commit, report the
+            # existing bump and let the build job publish under its tag.
+            if [ "$(git rev-parse -q --verify 'origin/main^')" = "$EVENT_SHA" ] \
+                && git log -1 --format='%s' origin/main | grep -q '^bump version to '; then
+              NAME=$(grep '^versionName=' version.properties | cut -d= -f2)
+              echo "already bumped for this event (re-run?): $NAME - no new bump"
+              echo "did=1" >> "$GITHUB_OUTPUT"
+              echo "version=$NAME" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             NAME=$(grep '^versionName=' version.properties | cut -d= -f2)
             MAJ=$(echo "$NAME" | cut -d. -f1)
             MIN=$(echo "$NAME" | cut -d. -f2)
@@ -130,7 +154,7 @@ jobs:
             git config user.name  "sh1-release-bot"
             git config user.email "sh1-release-bot@users.noreply.github.com"
             git add version.properties
-            git commit -m "bump version to $NEWNAME ($KIND change) [skip ci]"
+            git commit -m "bump version to $NEWNAME ($KIND change)"
             git tag "v$NEWNAME"
             if git push --atomic origin bumpwork:main "v$NEWNAME"; then
               echo "did=1" >> "$GITHUB_OUTPUT"
@@ -151,6 +175,7 @@ jobs:
   # prior to shipping" contract for the wallpaper engine.
   anim-gate:
     runs-on: ubuntu-latest
+    timeout-minutes: 20   # w58 audit: bound a hang (it blocks the main queue)
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -176,6 +201,7 @@ jobs:
   # after a version bump downloads, everything later is cache-served.
   unit-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 30   # w58 audit: the s26/V52 hang ran 6h at 360 default
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -203,6 +229,7 @@ jobs:
     needs: [bump, anim-gate, unit-tests]
     if: always() && (needs.anim-gate.result == 'success' || needs.anim-gate.result == 'skipped') && (needs.unit-tests.result == 'success' || needs.unit-tests.result == 'skipped')
     runs-on: ubuntu-latest
+    timeout-minutes: 60   # w58 audit: bound a hang (two APK assemblies ~10-15 min cold)
     steps:
       - name: Checkout (main carries the bump commit; tags use the tag)
         uses: actions/checkout@v4
@@ -244,6 +271,28 @@ jobs:
           echo "release APK scene GLBs: $GLBS"
           test "$GLBS" -ge 45
           unzip -l app/build/outputs/apk/release/app-release.apk | grep 'assets/sh1/camdat.json'
+          # w58 audit (aim 7): the drop-in flow's ONE manual step — the
+          # camdat models[] entry — had no guard: a bundled GLB without an
+          # entry is copied to devices but NEVER appears in the scene
+          # picker (the picker is models[]-driven, Sh1Camdat.load). Assert
+          # the APK's own corpus is 1:1 GLB <-> models[].file (entries
+          # WITHOUT a bundled GLB only warn — those are the BYOA scenes).
+          python3 - <<'EOF'
+          import json, zipfile
+          z = zipfile.ZipFile('app/build/outputs/apk/release/app-release.apk')
+          glbs = {n.rsplit('/', 1)[-1] for n in z.namelist()
+                  if n.startswith('assets/sh1/') and n.endswith('.glb')}
+          cam = json.loads(z.read('assets/sh1/camdat.json'))
+          files = {m['file'] for m in cam['models']}
+          orphans = glbs - files
+          assert not orphans, \
+              'GLBs without a camdat models[] entry (invisible in the picker): %s' % sorted(orphans)
+          byoa = files - glbs
+          if byoa:
+              print('NOTE: %d camdat entries without a bundled GLB (BYOA scenes): %s'
+                    % (len(byoa), sorted(byoa)))
+          print('corpus consistent: %d scenes, GLB <-> models[] 1:1' % len(glbs))
+          EOF
 
       - name: Read the app version (release naming + verification)
         id: ver

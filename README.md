@@ -57,6 +57,12 @@ wallpaper.
    the glint + the DR_WAVE scroll), the beam and the lens flare live
    (`shLensFlareExec` gates all of them on `lightMode == Spot`).
    The weather fields stay the room's verbatim `field17`.
+   **Append the entry at the END of `models[]`** — the persisted scene
+   selection is the models[] INDEX (`SH1_SCENE`/`SH1_TRACK` preferences;
+   the engine boots `--glb models[i].file`), so inserting an entry
+   mid-list silently switches every existing user's active wallpaper to a
+   different scene after the update. (Favorites and per-scene/per-track
+   overrides are file-name/track-id keyed and are not affected.)
 3. Commit and push to `main`. CI detects the asset change, runs the
    all-animations gate (`bench/anim_suite.py` — 25 driver families on
    the corpus), builds both APKs and publishes the release — no other
