@@ -197,7 +197,7 @@ public class CamtrackDocTest {
         + "\"lookMode\":\"path\"}]}]}";
     CamtrackDoc doc = CamtrackDoc.parse(json);
     CamtrackDoc.Track tr = doc.models.get(0).tracks.get(0);
-    Assert.assertEquals(Integer.valueOf(8), tr.weatherTarget);   // clamp 0..8
+    Assert.assertEquals(Integer.valueOf(8), tr.weatherTarget);   // clamp -1..8 (V53 F2: -1 = un-authored)
     Assert.assertEquals(Integer.valueOf(0), tr.envDay);          // clamp 0..20
     Assert.assertEquals(Integer.valueOf(20), tr.envNight);       // clamp 0..20
     // serialization re-emits the CLAMPED values (sanitizeEnv semantics)
