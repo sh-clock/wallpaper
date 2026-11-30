@@ -1902,7 +1902,14 @@ public class Sh1WallpaperService extends WallpaperService {
       return true;   // nothing presented at all
     }
     for (int p : px) {
-      if (p != 0) {
+      /* fb_to_argb (cpp/fog_poc.c) packs EVERY presented pixel as
+       * OPAQUE ARGB (0xFF000000u | r<<16 | g<<8 | b) — opaque black is
+       * 0xFF000000, never 0. The old `p != 0` compared against fully
+       * TRANSPARENT black, so the alpha byte alone made every pixel of
+       * every presented frame count as "a live picture" and the F6
+       * all-black branch could never fire (the corrupt-BYOA black
+       * wallpaper never fell back to the bundled scene). */
+      if (p != 0xFF000000) {
         return false;   // any non-black pixel = a live picture
       }
     }
