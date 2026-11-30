@@ -33,11 +33,13 @@ jobs:
   # GITHUB_TOKEN push cannot re-trigger workflows (anti-recursion), so the
   # build job below runs AFTER the bump (needs:) with ref: main and
   # publishes the release itself. Pushes without releasable changes do
-  # not bump. CAUTION (w58 verify): the skip-phrase scan GitHub applies
-  # to a push covers the WHOLE commit message INCLUDING the body — a
-  # commit that merely QUOTES the bracketed skip phrase in prose (as
-  # this PR's first commit did) suppresses the workflow run for that
-  # push entirely (write it unbracketed in prose).
+  # not bump. CAUTION (w58 verify, learned the hard way TWICE on this
+  # very PR): GitHub's skip-phrase scan covers the WHOLE commit message
+  # INCLUDING the body — even a QUOTED occurrence in prose suppresses
+  # the run for that push (this PR's first two commits both carried the
+  # quoted phrase in their bodies and both pushes ran nothing). Never
+  # write the bracketed skip phrase in a commit message, not even as a
+  # quotation — refer to it as 'the skip phrase'.
   # V45 (audit H-6): the bump is GATED — it needs anim-gate + unit-tests
   # and runs only when BOTH passed, so a red gate burns no version number
   # and pushes no tag. Before V45 the bump ran in PARALLEL with the gates:
