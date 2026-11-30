@@ -19923,6 +19923,40 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    /* ---- optional standalone TIM viewer ----
+     * W55 audit (f6s, TIM/Live/CLI): moved ABOVE the scene-input discovery.
+     * The viewer is a STANDALONE tool (its own doc block at the TimImage
+     * section: "OPTIONAL TIM PAGE VIEWER ... NOT required by the scene
+     * (GLTF only)"; --help: "--tim-file F --tim N[,PAL]  view page N
+     * (palette PAL) of a TIM file") — it touches NO scene state, yet the
+     * old position (after the discovery chain) made `--tim-file X` in a
+     * clean directory exit 1 with "cannot find THRF9FD.glb" BEFORE the
+     * viewer ever ran (verified: cwd without input/THRF9FD.glb). The
+     * packaged release layout (input/THRF9FD.glb + camdat.json beside
+     * the exe) masked it. --listmodes already exits pre-discovery for the
+     * same standalone reason; a --tim-file run now does too. Behavior is
+     * unchanged when the scene inputs exist (the viewer returns before
+     * any scene loading either way). */
+    if (timFile) {
+        TimImage tim;
+        if (!tim_load(&tim, timFile)) {
+            fprintf(stderr, "cannot load TIM %s\n", timFile);
+            return 1;
+        }
+        printf("TIM %s: %dx%d, %d palettes\n", timFile, tim.w, tim.h, tim.clutCount);
+        Frame fb; frame_alloc(&fb, w, h);
+        blit_tim(&fb, &tim, timPalette);
+        char out[1024];
+        ensure_dir_simple(outdir);
+        snprintf(out, sizeof(out), "%s/tim_p%02d_%dx%d.png", outdir, timPalette, tim.w, tim.h);
+        if (!write_png_rgb(out, fb.rgb, fb.w, fb.h)) return 1;
+        printf("wrote %s\n", out);
+        if (timView >= 0) { /* V45 E-5: DEAD — N parsed but never applied; NOT a palette selector (blit_tim used only timPalette) */ }
+        tim_free(&tim);
+        free(fb.rgb); free(fb.z);
+        return 0;
+    }
+
     /* ---- locate inputs: explicit path > cwd > input/ ----
      * v33.8: the CAMDAT resolves FIRST and its FIRST MODEL's GLB is the
      * default scene. The old order always booted THRF9FD.glb (the town
@@ -20026,27 +20060,6 @@ int main(int argc, char **argv) {
                 return 1;
             }
         }
-    }
-
-    /* ---- optional standalone TIM viewer ---- */
-    if (timFile) {
-        TimImage tim;
-        if (!tim_load(&tim, timFile)) {
-            fprintf(stderr, "cannot load TIM %s\n", timFile);
-            return 1;
-        }
-        printf("TIM %s: %dx%d, %d palettes\n", timFile, tim.w, tim.h, tim.clutCount);
-        Frame fb; frame_alloc(&fb, w, h);
-        blit_tim(&fb, &tim, timPalette);
-        char out[1024];
-        ensure_dir_simple(outdir);
-        snprintf(out, sizeof(out), "%s/tim_p%02d_%dx%d.png", outdir, timPalette, tim.w, tim.h);
-        if (!write_png_rgb(out, fb.rgb, fb.w, fb.h)) return 1;
-        printf("wrote %s\n", out);
-        if (timView >= 0) { /* --tim N used as palette selector here */ }
-        tim_free(&tim);
-        free(fb.rgb); free(fb.z);
-        return 0;
     }
 
     /* ---- load the scene DIRECTLY from the GLB ---- */
