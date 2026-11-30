@@ -11537,7 +11537,7 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
                     * levitating stone, 5 sub-states of cutscene case 13):
                     * 1) slide vz = (stepData*Q12(0.1))/Q12(2) - Q12(140.6),
                     * stepData += dt up to Q12(2.0) (model swaps to
-n                    * STONE3_H — NOT ported: one GLB model per entry);
+                    * STONE3_H — NOT ported: one GLB model per entry);
                     * 2) rise vel += g>>1, vy += dt*vel to the -1.05 m
                     * cap (y-down: UP); 3) wobble 0.5s: rotZ +=
                     * dt*Q12_ANGLE(-25), vy = MULT(cos, Q12(0.15)) -
