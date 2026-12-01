@@ -1466,10 +1466,11 @@ public class CamtrackEditorActivity extends AppCompatActivity
   }
 
   private int modelWeather() {
-    if (model.env != null && model.env.weatherTarget != null) {
-      return model.env.weatherTarget;
-    }
-    return 2;   // the SHUI panel's absent default (map0 snow)
+    /* V53 (W58 F2): -1 = nothing authored (the room's boot recipe
+     * persists) — camtrack.html:4496/:5862-5863 (absent -> -1, NOT 2).
+     * The old `return 2` displayed/armed a snow default that was never
+     * authored; delegates to the unit-tested CamtrackDoc rule. */
+    return CamtrackDoc.modelWeatherDefault(model.env);
   }
 
   private void setModelWeather(int value) {
@@ -1551,6 +1552,11 @@ public class CamtrackEditorActivity extends AppCompatActivity
 
   private static String weatherLabel(int w) {
     switch (w) {
+      /* V53 (W58 F2): weatherName(-1), camtrack.html:4553-4562 — a
+       * DISTINCT label, never "none" (that is the EXPLICIT D0B18(0)
+       * weather-off authoring). -1 = no D0B18 transition armed; the
+       * room's boot recipe persists. */
+      case -1: return "-1 — un-authored (boot recipe)";
       case 0: return "0 — none";
       case 1: return "1 — snow wind 0";
       case 2: return "2 — snow wind 1";
@@ -1594,8 +1600,15 @@ public class CamtrackEditorActivity extends AppCompatActivity
     int[] weatherValues = {-1, 0, 1, 2, 3, 4, 5, 6, 7, 8};
     int rowLen = 5;
     CamtrackDoc.Track tr = selectedTrack();
-    int current = tr != null && tr.weatherTarget != null
-        ? tr.weatherTarget : modelWeather();
+    /* V53 (W58 F2): the PoC per-cell "on" rule (syncWeatherUI,
+     * camtrack.html:5531-5543) — the Inherit cell is on ONLY for a
+     * selected track WITHOUT its own weather; a weather cell is on for
+     * the track's OWN weather, else for the model default ONLY when no
+     * track is selected (modelWeather() may be -1 = un-authored -> NO
+     * cell on, like the PoC's blank select). The old single `w ==
+     * current` lit the Inherit cell with no selection once the absent
+     * default became -1. */
+    boolean own = tr != null && tr.weatherTarget != null;
     for (int r = 0; r < weatherValues.length; r += rowLen) {
       LinearLayout row = new LinearLayout(this);
       row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1605,7 +1618,11 @@ public class CamtrackEditorActivity extends AppCompatActivity
       row.setLayoutParams(lp);
       for (int c = 0; c < rowLen && r + c < weatherValues.length; c++) {
         int w = weatherValues[r + c];
-        row.addView(makeWeatherCell(w, w == current));
+        boolean on = w < 0
+            ? (tr != null && !own)
+            : (own ? w == tr.weatherTarget
+                : (tr == null && w == modelWeather()));
+        row.addView(makeWeatherCell(w, on));
       }
       grid.addView(row);
     }
@@ -1647,9 +1664,16 @@ public class CamtrackEditorActivity extends AppCompatActivity
       if (tr != null) {
         // the grid sets the SELECTED track's weather (-1 = Inherit)
         tr.weatherTarget = w >= 0 ? w : null;
-      } else {
+      } else if (w >= 0) {
         // with no selection the grid edits the model default (the v13 rule)
-        setModelWeather(Math.max(0, w));
+        setModelWeather(w);
+      } else {
+        /* V53 (W58 F2): the PoC no-op (camtrack.html:5104-5107 — "nothing
+         * to inherit — no track selected (the grid edits the model
+         * default)"); the old Math.max(0, w) authored a spurious
+         * D0B18(0) weather-off from the Inherit cell. */
+        haptic.click();
+        return;
       }
       commitEdit();
       buildWorldPage();
@@ -2639,8 +2663,14 @@ public class CamtrackEditorActivity extends AppCompatActivity
     for (int w = 0; w <= 8; w++) {
       options.add(new Sh1Option(w, weatherLabel(w), ""));
     }
+    /* V53 (W58 F2): the PoC model-weather <select> offers ONLY 0..8
+     * (camtrack.html:4836-4846) and shows BLANK for the un-authored -1
+     * (mw.value = "-1" matches no option, :5554) — pass current through:
+     * -1 = no row highlighted (PickerSheet's no-selection value, the
+     * same -1 indexOfTitle already produces). The old Math.max(0, …)
+     * coerced the highlight to "0 — none". */
     PickerSheet.show(getSupportFragmentManager(), title, null, options,
-        Math.max(0, current), value -> onPick.accept(value));
+        current, value -> onPick.accept(value));
   }
 
   private void showBootWeatherPicker(String title, int current,

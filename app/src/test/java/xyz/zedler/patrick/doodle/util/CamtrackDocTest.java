@@ -197,7 +197,7 @@ public class CamtrackDocTest {
         + "\"lookMode\":\"path\"}]}]}";
     CamtrackDoc doc = CamtrackDoc.parse(json);
     CamtrackDoc.Track tr = doc.models.get(0).tracks.get(0);
-    Assert.assertEquals(Integer.valueOf(8), tr.weatherTarget);   // clamp 0..8
+    Assert.assertEquals(Integer.valueOf(8), tr.weatherTarget);   // clamp -1..8 (V53 F2: -1 = un-authored)
     Assert.assertEquals(Integer.valueOf(0), tr.envDay);          // clamp 0..20
     Assert.assertEquals(Integer.valueOf(20), tr.envNight);       // clamp 0..20
     // serialization re-emits the CLAMPED values (sanitizeEnv semantics)
@@ -524,5 +524,137 @@ public class CamtrackDocTest {
     Assert.assertEquals(-1.0e308, t.start[1], 0.0);
     Assert.assertEquals(0.0, t.start[2], 0.0);
     Assert.assertEquals(1.0e18, t.end[0], 0.0);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* V53 (W58 F2): the weatherTarget -1 semantics — "un-authored (boot  */
+  /* recipe)". PoC contract: sanitizeEnv camtrack.html:6926-6928,        */
+  /* sanitizeTrack :7007-7008, trackToJSON :6879-6881, weatherName(-1)   */
+  /* :4553-4562, modelWeather default :4496/:5862-5863; C twins          */
+  /* fog_poc.c track :3609-3618 / env :3865-3876 (identical in the       */
+  /* wallpaper twin :3473-3484 / :3732-3742). The old 0..8 parse+serial- */
+  /* ize clamp coerced an authored -1 to 0 = a spurious D0B18(0)         */
+  /* weather-off that clobbered the room's boot recipe at boot.          */
+
+  private static String envDoc(String weatherTargetJson) {
+    return "{\"models\":[{\"file\":\"a.glb\","
+        + (weatherTargetJson != null ? "\"env\":{" + weatherTargetJson + "}," : "")
+        + "\"tracks\":[{\"type\":\"line\",\"start\":[0,1,0],"
+        + "\"end\":[1,1,0],\"speedMS\":2,\"lookMode\":\"path\"}]}]}";
+  }
+
+  private static String trackDoc(String weatherTargetJson) {
+    // a line track WITH its own weatherTarget field
+    return "{\"models\":[{\"file\":\"a.glb\",\"tracks\":[{"
+        + "\"type\":\"line\"," + weatherTargetJson
+        + "\"start\":[0,1,0],\"end\":[1,1,0],\"speedMS\":2,"
+        + "\"lookMode\":\"path\"}]}]}";
+  }
+
+  @Test
+  public void v53AuthoredMinusOneRoundTrips() {
+    // env-level: the PoC editor's GLB "use original" export writes
+    // weatherTarget: -1 (camtrack.html:7828) — it must survive a
+    // Java load+save VERBATIM (pre-fix: parse clamped to 0, serialize
+    // wrote "weatherTarget": 0)
+    CamtrackDoc doc = CamtrackDoc.parse(envDoc("\"weatherTarget\": -1"));
+    Assert.assertEquals(Integer.valueOf(-1), doc.models.get(0).env.weatherTarget);
+    String out = doc.serialize();
+    Assert.assertTrue("authored -1 must round-trip: " + out,
+        out.contains("\"weatherTarget\": -1"));
+    Assert.assertFalse("never a spurious 0: " + out,
+        out.contains("\"weatherTarget\": 0"));
+    CamtrackDoc again = CamtrackDoc.parse(out);
+    Assert.assertEquals(Integer.valueOf(-1),
+        again.models.get(0).env.weatherTarget);
+    // track-level: sanitizeTrack :7007-7008 keeps -1 the same way
+    CamtrackDoc tdoc = CamtrackDoc.parse(trackDoc("\"weatherTarget\": -1,"));
+    Assert.assertEquals(Integer.valueOf(-1),
+        tdoc.models.get(0).tracks.get(0).weatherTarget);
+    String tout = tdoc.serialize();
+    Assert.assertTrue(tout.contains("\"weatherTarget\": -1"));
+    Assert.assertFalse(tout.contains("\"weatherTarget\": 0"));
+    CamtrackDoc tagain = CamtrackDoc.parse(tout);
+    Assert.assertEquals(Integer.valueOf(-1),
+        tagain.models.get(0).tracks.get(0).weatherTarget);
+  }
+
+  @Test
+  public void v53AbsentFieldIsTheBootRecipeDefault() {
+    // absent weatherTarget -> ABSENT at the document level (sanitizeEnv
+    // sets the field only when authored; the C env parse leaves
+    // cd->envWeatherTarget at its -1 absent default, fog_poc.c:3732).
+    // Two absent shapes: no env block at all, and an env WITHOUT the
+    // field — neither may materialize a 0 (or the old Java UI default 2)
+    CamtrackDoc doc = CamtrackDoc.parse(envDoc(null));
+    Assert.assertNull(doc.models.get(0).env);
+    String out = doc.serialize();
+    Assert.assertFalse("absent must stay absent (never 0, never 2): " + out,
+        out.contains("\"weatherTarget\":"));
+    CamtrackDoc envDocNoField = CamtrackDoc.parse(envDoc("\"pair\":[1,1]"));
+    Assert.assertNotNull(envDocNoField.models.get(0).env);
+    Assert.assertNull(envDocNoField.models.get(0).env.weatherTarget);
+    Assert.assertFalse(envDocNoField.serialize().contains("\"weatherTarget\":"));
+    // the EDITOR-side absent default: -1 = un-authored (the room's boot
+    // recipe persists) — the PoC session default camtrack.html:4496 and
+    // the load rule :5862-5863 (absent -> -1). The old Java twin
+    // returned 2 ("the SHUI panel's absent default") which the picker
+    // then displayed and could author.
+    Assert.assertEquals(-1, CamtrackDoc.modelWeatherDefault(null));
+    Assert.assertEquals(-1, CamtrackDoc.modelWeatherDefault(
+        envDocNoField.models.get(0).env));
+    Assert.assertEquals(4, CamtrackDoc.modelWeatherDefault(
+        CamtrackDoc.parse(envDoc("\"weatherTarget\": 4")).models.get(0).env));
+  }
+
+  @Test
+  public void v53BoundaryValuesZeroAndEightStillRoundTrip() {
+    // 0 (the EXPLICIT weather-off authoring — a distinct thing from -1)
+    // and 8 still clamp+round-trip exactly as before
+    for (int w : new int[]{0, 8}) {
+      CamtrackDoc doc = CamtrackDoc.parse(envDoc("\"weatherTarget\": " + w));
+      Assert.assertEquals(Integer.valueOf(w),
+          doc.models.get(0).env.weatherTarget);
+      Assert.assertTrue(doc.serialize().contains("\"weatherTarget\": " + w));
+      CamtrackDoc tdoc = CamtrackDoc.parse(
+          trackDoc("\"weatherTarget\": " + w + ","));
+      Assert.assertEquals(Integer.valueOf(w),
+          tdoc.models.get(0).tracks.get(0).weatherTarget);
+      Assert.assertTrue(tdoc.serialize().contains("\"weatherTarget\": " + w));
+    }
+  }
+
+  @Test
+  public void v53OutOfRangeClampedLikeThePocEditor() {
+    // the PoC editor CLAMPS (never rejects): Math.max(-1, Math.min(8,
+    // v | 0)) at camtrack.html:6928/:7008 — the same rule as both C
+    // twins ("if (v < -1) v = -1; if (v > 8) v = 8;"). -2 -> -1, 9 -> 8.
+    CamtrackDoc doc = CamtrackDoc.parse(envDoc("\"weatherTarget\": -2"));
+    Assert.assertEquals(Integer.valueOf(-1),
+        doc.models.get(0).env.weatherTarget);
+    doc = CamtrackDoc.parse(envDoc("\"weatherTarget\": 9"));
+    Assert.assertEquals(Integer.valueOf(8),
+        doc.models.get(0).env.weatherTarget);
+    // `x | 0` truncation toward zero, then clamp (clampInt(double)):
+    // -1.5 -> -1, 8.9 -> 8
+    doc = CamtrackDoc.parse(envDoc("\"weatherTarget\": -1.5"));
+    Assert.assertEquals(Integer.valueOf(-1),
+        doc.models.get(0).env.weatherTarget);
+    doc = CamtrackDoc.parse(envDoc("\"weatherTarget\": 8.9"));
+    Assert.assertEquals(Integer.valueOf(8),
+        doc.models.get(0).env.weatherTarget);
+    // track-level identical (sanitizeTrack :7007-7008)
+    CamtrackDoc tdoc = CamtrackDoc.parse(trackDoc("\"weatherTarget\": -2,"));
+    Assert.assertEquals(Integer.valueOf(-1),
+        tdoc.models.get(0).tracks.get(0).weatherTarget);
+    tdoc = CamtrackDoc.parse(trackDoc("\"weatherTarget\": 9,"));
+    Assert.assertEquals(Integer.valueOf(8),
+        tdoc.models.get(0).tracks.get(0).weatherTarget);
+    // and the clamped values serialize in-range (the export clamp
+    // -1..8 is idempotent on parse output)
+    Assert.assertTrue(CamtrackDoc.parse(envDoc("\"weatherTarget\": -2"))
+        .serialize().contains("\"weatherTarget\": -1"));
+    Assert.assertTrue(CamtrackDoc.parse(trackDoc("\"weatherTarget\": 9,"))
+        .serialize().contains("\"weatherTarget\": 8"));
   }
 }

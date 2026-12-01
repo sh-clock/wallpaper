@@ -33,7 +33,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * cpp/fog_poc.c mirrors field-for-field): per-field defaults, strict-number
  * presence rules, the same clamps (fov 5..140, lazyRate 1..720, speed
  * floors, radius/size floors, turns 0.05..20, lanes round-then-clamp
- * 2..64, weatherTarget 0..8, envDay/envNight 0..20), the per-type lookMode
+ * 2..64, weatherTarget -1..8 (V53: -1 = un-authored — the boot recipe
+ * persists; never coerced to 0), envDay/envNight 0..20), the per-type lookMode
  * domains with per-type defaults, and the bounds-flag RECONSTRUCTION rules
  * (arcBounds/yawBounds/pitchBounds exist only as min/max pairs in JSON).
  * Invalid tracks (unknown type, or a curve/polyline with fewer than 2
@@ -340,6 +341,18 @@ public final class CamtrackDoc {
           && engine == null && animsDemo == null && dayEnv == null
           && nightEnv == null;
     }
+  }
+
+  /**
+   * V53 (W58 F2): the editor's model-weather absent default — the PoC
+   * session state's -1 ("nothing authored (the room's boot recipe
+   * persists)", camtrack.html:4496, and the load rule :5862-5863: an
+   * absent env field resolves to -1, NEVER a weather constant like the
+   * old Java `return 2`). Plain static so the regression test pins the
+   * rule without the Android activity.
+   */
+  public static int modelWeatherDefault(Env env) {
+    return env != null && env.weatherTarget != null ? env.weatherTarget : -1;
   }
 
   /* ------------------------------------------------------------------ */
@@ -659,9 +672,13 @@ public final class CamtrackDoc {
       env.pair0 = clampInt((Double) pair.get(0), 0, 20);
       env.pair1 = clampInt((Double) pair.get(1), 0, 20);
     }
+    /* V53 (W58 F2): weatherTarget -1..8 — -1 = nothing authored (no
+     * runtime D0B18 transition armed; the C twin keeps -1 as absent too,
+     * fog_poc.c:3732-3742). The old 0..8 clamp coerced an authored -1
+     * into 0 = an explicit weather-off (a spurious transition-to-none). */
     if (CamtrackJson.isNum(CamtrackJson.jget(e, "weatherTarget"))) {
       env.weatherTarget = clampInt(
-          (Double) CamtrackJson.jget(e, "weatherTarget"), 0, 8);
+          (Double) CamtrackJson.jget(e, "weatherTarget"), -1, 8);
     }
     if (CamtrackJson.isNum(CamtrackJson.jget(e, "bootWeather"))) {
       env.bootWeather = clampInt(
@@ -717,7 +734,10 @@ public final class CamtrackDoc {
     tr.name = name != null ? name.substring(0, Math.min(name.length(), 60)) : "";
     tr.enabled = CamtrackJson.jbool(raw, "enabled", true);
     tr.fovDeg = clamp(CamtrackJson.jnum(raw, "fovDeg", 60), 5, 140);
-    tr.weatherTarget = optionalClamp(raw, "weatherTarget", 0, 8);
+    /* V53 (W58 F2): -1..8 like the env-level field (camtrack.html:7007-
+     * 7008, the C track parse fog_poc.c:3476-3484) — an authored -1 means
+     * "nothing armed, the boot recipe persists" and must round-trip. */
+    tr.weatherTarget = optionalClamp(raw, "weatherTarget", -1, 8);
     tr.envDay = optionalClamp(raw, "envDay", 0, 20);
     tr.envNight = optionalClamp(raw, "envNight", 0, 20);
     tr.loopMode = pick(CamtrackJson.jstr(raw, "loopMode", null),
@@ -958,7 +978,9 @@ public final class CamtrackDoc {
       out.put("nightEnv", (double) clampInt(e.nightEnv, 0, 20));
     }
     if (e.weatherTarget != null) {
-      out.put("weatherTarget", (double) clampInt(e.weatherTarget, 0, 8));
+      /* V53 (W58 F2): serialize keeps -1 (camtrack.html:6926-6928 — the
+       * export clamp is -1..8, so an un-authored env round-trips -1) */
+      out.put("weatherTarget", (double) clampInt(e.weatherTarget, -1, 8));
     }
     if (e.bootWeather != null) {
       out.put("bootWeather", (double) clampInt(e.bootWeather, -1, 6));
@@ -1091,8 +1113,10 @@ public final class CamtrackDoc {
         break;
     }
     if (tr.weatherTarget != null) {
+      /* V53 (W58 F2): trackToJSON clamps -1..8 (camtrack.html:6879-6881)
+       * — the authored -1 ("nothing armed") round-trips verbatim */
       o.put("weatherTarget",
-          (double) clampInt(tr.weatherTarget, 0, 8));
+          (double) clampInt(tr.weatherTarget, -1, 8));
     }
     if (tr.envDay != null) {
       o.put("envDay", (double) clampInt(tr.envDay, 0, 20));
@@ -1512,6 +1536,7 @@ public final class CamtrackDoc {
   /**
    * The strict-number optional-clamp rule (weatherTarget/envDay/envNight):
    * present AND a finite number → clamped int; anything else → null.
+   * (V53: weatherTarget clamps -1..8 — see sanitizeTrack.)
    */
   private static Integer optionalClamp(
       Map<String, Object> raw, String key, int lo, int hi) {
