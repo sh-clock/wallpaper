@@ -11537,7 +11537,7 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
                     * levitating stone, 5 sub-states of cutscene case 13):
                     * 1) slide vz = (stepData*Q12(0.1))/Q12(2) - Q12(140.6),
                     * stepData += dt up to Q12(2.0) (model swaps to
-n                    * STONE3_H — NOT ported: one GLB model per entry);
+                    * STONE3_H — NOT ported: one GLB model per entry);
                     * 2) rise vel += g>>1, vy += dt*vel to the -1.05 m
                     * cap (y-down: UP); 3) wobble 0.5s: rotZ +=
                     * dt*Q12_ANGLE(-25), vy = MULT(cos, Q12(0.15)) -
@@ -14270,33 +14270,59 @@ static int sh_tvpaint_collect(const Sh1x *sx, const mat4 *viewProj,
                         }
                         q->tex = tex;
                         q->bright = var_s2;
-                        /* the sub-quad OTZ: MAX corner SZ (Q8) >> 3 --
+                        /* the sub-quad OTZ: MAX corner SZ (Q8) >> 3 —
                          * the SAME bucket space as the mesh walk
                          * ((OTZ>>1)>>2 = Q8>>3, bodyprog_80056D8C.c:855).
                          * V53 (the TV-rotation regression fix): the v48
                          * A-1 form ((Q8*4)>>3 = Q8>>1) claimed the engine
-                         * sorts the paint "4x NEARER" -- but the OT walk
+                         * sorts the paint "4x NEARER" — but the OT walk
                          * is FAR bucket -> NEAR bucket (the established
                          * family head above), so 4x the bucket = 4x
                          * FARTHER: the paint buried under every
-                         * nearer-bucketed quad sharing its pixels --
+                         * nearer-bucketed quad sharing its pixels —
                          * including geometry physically BEHIND it (the
                          * 201_3_BA wall at ~14.7 m drew over the 9.2 m
                          * paint; the user's report: the screens "rotated
-                         * on the floor" -- the paint visible only through
+                         * on the floor" — the paint visible only through
                          * STP holes, lying in the geometry). Reverted to
                          * the v40 form, byte-identical to the camtrack
                          * twin (its `Math.floor(zm*256)>>3`). The
-                         * literal decomp *4 (map4_s03.c:1292) remains an
-                         * OPEN engine question: under the far-first walk
-                         * it is NOT depth-comparable with mesh buckets
-                         * and the real game's visible TVs imply the
-                         * paint's pixels never collide with in-range
-                         * mesh in the engine's own camera setups -- kept
-                         * out of the port until that is resolved with
-                         * emulator evidence, per the accuracy-first
-                         * rule (a wrong verbatim beats no port only in
-                         * form, never in output).
+                         * literal decomp *4 (map4_s03.c:1292) was an
+                         * OPEN engine question (V53): under the far-first
+                         * walk it seemed NOT depth-comparable with mesh
+                         * buckets — RESOLVED by W55 below: RotTransPers
+                         * returns SZ3>>2, so the *4 RESTORES the Q8 scale
+                         * and the bucket IS the mesh space — and the
+                         * restored form is PROVEN IDENTICAL to the V53
+                         * revert (see the W55 block below).
+                         * V44 (D-3): truncates, no +0.5. */
+                        /* W55 (F16 RESOLVED — code form PROVEN IDENTICAL,
+                         * no change): RotTransPers returns SZ3 >> 2 — the
+                         * PSY-Q runtime headers ship in the decomp repo
+                         * itself: include/psyq/gtemac.h:7-13 (the C
+                         * function's return = gte_RotTransPers's 5th macro
+                         * output = gte_stszotz's store) + include/psyq/
+                         * inline_c.h:1082-1087 (gte_stszotz = "mfc2 $12,
+                         * $19; nop; sra $12, $12, 2; sw $12, 0(%0)" —
+                         * COP2 reg 19 = SZ3, arithmetic >> 2). Therefore
+                         * the literal *4 (map4_s03.c:1292) is (SZ3>>2)*4 =
+                         * SZ3 & ~3 — the Q6-return -> Q8-SCALE RESTORE
+                         * (the same idiom at lens_flare.c:640
+                         * ((Ret*4) >= 128 == SZ >= 128 == 0.5 m) and
+                         * billboard.c:264 (temp_v0_2 << 2 == the Q8 depth)),
+                         * NOT a 4x-farther sort: the paint bucket IS
+                         * depth-comparable with the mesh Q8>>3 walk by
+                         * design. The bucket: (max(SZ_i & ~3)) >> 3 —
+                         * the &~3 commutes with max (monotone) — and this
+                         * is IDENTICAL to plain maxSZ >> 3 for EVERY
+                         * non-negative SZ: a bucket spans 8 counts, the
+                         * truncation drops at most (z mod 4) <= 3 < the
+                         * distance to the bucket floor (z - z mod 8), so
+                         * (z & ~3) >> 3 == z >> 3 always (proved by
+                         * residues; renders byte-identical). The V53
+                         * revert is therefore the EXACT engine form; the
+                         * v48 "4x NEARER" and v53 "not depth-comparable"
+                         * readings both assumed the return was raw Q8.
                          * V44 (D-3): truncates, no +0.5. */
                         float zm = fmaxf(fmaxf(q->v[0].z, q->v[1].z),
                                          fmaxf(q->v[2].z, q->v[3].z));
@@ -14324,12 +14350,15 @@ static int sh_tvpaint_collect(const Sh1x *sx, const mat4 *viewProj,
                 q->bright = var_s2;
                 float zm = fmaxf(fmaxf(rv[0].z, rv[1].z),
                                  fmaxf(rv[2].z, rv[3].z));
-                /* V44 (D-3): SZ truncates; the *4<<2 scale is the engine's
-                 * `RotTransPers(...) * 4` (map4_s03.c:1292) — see the
-                 * big-screen comment above (v48: the <<2 was dropped). */
-                                /* V44 (D-3): SZ truncates. V53: the Q8>>3 mesh-space
-                 * bucket (the v48 *4 form reverted -- see the big-screen
-                 * comment above). */
+                /* V44 (D-3): SZ truncates. V53: the Q8>>3 mesh-space
+                 * bucket (the v48 *4 form reverted — see the big-screen
+                 * comment above). W55 (F16 resolved): the literal engine
+                 * form ((RotTransPers()*4)>>3 = (SZ3 & ~3) >> 3 — the
+                 * return is SZ3>>2, gte_stszotz, inline_c.h:1082-1087)
+                 * is PROVEN IDENTICAL to plain SZ>>3 for every
+                 * non-negative SZ (the &~3 truncation can never cross
+                 * the 8-wide bucket floor) — the W55 block at the
+                 * big-screen site above. */
                 int bucket = (int)floorf(zm * 256.0f) >> 3;
                 if (!(bucket > 0 && bucket < 2047)) {
                     (*nTvq)--;               /* the engine drops this quad */
@@ -19894,6 +19923,40 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    /* ---- optional standalone TIM viewer ----
+     * W55 audit (f6s, TIM/Live/CLI): moved ABOVE the scene-input discovery.
+     * The viewer is a STANDALONE tool (its own doc block at the TimImage
+     * section: "OPTIONAL TIM PAGE VIEWER ... NOT required by the scene
+     * (GLTF only)"; --help: "--tim-file F --tim N[,PAL]  view page N
+     * (palette PAL) of a TIM file") — it touches NO scene state, yet the
+     * old position (after the discovery chain) made `--tim-file X` in a
+     * clean directory exit 1 with "cannot find THRF9FD.glb" BEFORE the
+     * viewer ever ran (verified: cwd without input/THRF9FD.glb). The
+     * packaged release layout (input/THRF9FD.glb + camdat.json beside
+     * the exe) masked it. --listmodes already exits pre-discovery for the
+     * same standalone reason; a --tim-file run now does too. Behavior is
+     * unchanged when the scene inputs exist (the viewer returns before
+     * any scene loading either way). */
+    if (timFile) {
+        TimImage tim;
+        if (!tim_load(&tim, timFile)) {
+            fprintf(stderr, "cannot load TIM %s\n", timFile);
+            return 1;
+        }
+        printf("TIM %s: %dx%d, %d palettes\n", timFile, tim.w, tim.h, tim.clutCount);
+        Frame fb; frame_alloc(&fb, w, h);
+        blit_tim(&fb, &tim, timPalette);
+        char out[1024];
+        ensure_dir_simple(outdir);
+        snprintf(out, sizeof(out), "%s/tim_p%02d_%dx%d.png", outdir, timPalette, tim.w, tim.h);
+        if (!write_png_rgb(out, fb.rgb, fb.w, fb.h)) return 1;
+        printf("wrote %s\n", out);
+        if (timView >= 0) { /* V45 E-5: DEAD — N parsed but never applied; NOT a palette selector (blit_tim used only timPalette) */ }
+        tim_free(&tim);
+        free(fb.rgb); free(fb.z);
+        return 0;
+    }
+
     /* ---- locate inputs: explicit path > cwd > input/ ----
      * v33.8: the CAMDAT resolves FIRST and its FIRST MODEL's GLB is the
      * default scene. The old order always booted THRF9FD.glb (the town
@@ -19997,27 +20060,6 @@ int main(int argc, char **argv) {
                 return 1;
             }
         }
-    }
-
-    /* ---- optional standalone TIM viewer ---- */
-    if (timFile) {
-        TimImage tim;
-        if (!tim_load(&tim, timFile)) {
-            fprintf(stderr, "cannot load TIM %s\n", timFile);
-            return 1;
-        }
-        printf("TIM %s: %dx%d, %d palettes\n", timFile, tim.w, tim.h, tim.clutCount);
-        Frame fb; frame_alloc(&fb, w, h);
-        blit_tim(&fb, &tim, timPalette);
-        char out[1024];
-        ensure_dir_simple(outdir);
-        snprintf(out, sizeof(out), "%s/tim_p%02d_%dx%d.png", outdir, timPalette, tim.w, tim.h);
-        if (!write_png_rgb(out, fb.rgb, fb.w, fb.h)) return 1;
-        printf("wrote %s\n", out);
-        if (timView >= 0) { /* --tim N used as palette selector here */ }
-        tim_free(&tim);
-        free(fb.rgb); free(fb.z);
-        return 0;
     }
 
     /* ---- load the scene DIRECTLY from the GLB ---- */
