@@ -1205,6 +1205,18 @@ typedef struct {
                                  animInst (rip emission order)             */
     int cutsceneOnly;          /* v27.2: node extras cutsceneOnly — hidden at
                                  engine-fresh (map7_s02 beans)             */
+    int nbMerged;              /* v43 (E-03-1 + E-03-2): item merged from a
+                                 mapLink neighbor GLB — (a) its billboard
+                                 anchors must NOT inherit the MAIN room's
+                                 buffer verdict (engine: a neighbor chunk's
+                                 billboards ride the NEIGHBOR's own chunk
+                                 windows, map.c:1387-1446; merged items
+                                 ride the legacy always-drawn path per the
+                                 merge contract) and (b) NON-BINDABLE: the
+                                 merge's documented contract is "neighbors
+                                 render static" — the lazy post-merge bind
+                                 must not bind them to the MAIN room's
+                                 drivers                                 */
 } DrawItem;
 
 typedef struct {
@@ -1316,9 +1328,15 @@ typedef struct {
     int rawVyFloor, rawAngAccel, rawAngVelFloor;  /* dampedSwing verbatim  */
     int rawKickVel, rawOpenLimit, rawBounceHi;
     int rawSettle, rawRebound;      /* kickSwing verbatim (map1_s03)         */
-    int kickPhase;                  /* kickSwing: 0 armed 1 kick 2 bounce    */
+    int kickPhase;                  /* kickSwing: 0 armed 1 kick 2 flag-set 3 settled */
     int gated;                      /* v27: driver currently gated OFF       */
     int sharedLeader;               /* v27: index of the sharedRot leader anim */
+    int jsonIdx;                    /* v43 (E-02-2): the SOURCE propAnims JSON
+                                     * entry index — the anims array is
+                                     * COMPACTED (null/unknown-driver entries
+                                     * skip without nAnims++), so the
+                                     * sharedRot re-walk must index the JSON
+                                     * by this, not by the compacted k      */
     int count;                      /* v27: multi-instance count             */
     /* lightFlicker (map1_s05.c:371-396 verbatim, raw Q12 state) */
     int flT0, flT1, flPer0, flPer1, flAmp;
@@ -1373,16 +1391,25 @@ typedef struct {
     float rot0PerInst[16][3];      /* v36: per-instance authored rot0 (the
                                      * carousel horses' D_800EBAFC yaws) */
     int rot0PerInstN;
+    float rotStepDeg;               /* V44 (C-2): the per-instance yaw step
+                                     * (deg) — the ripper's rotStepDeg: 45.0
+                                     * for the SAK_POL_ fence sectors (count
+                                     * 7), 90.0 for the MGR_DRL_/DRL2_ILI
+                                     * dolls (count 4). The ripper writes NO
+                                     * node rotation for posed emissions
+                                     * (the driver owns the full rotation),
+                                     * so this is the ONLY per-instance
+                                     * carrier for those families. */
     int pendSlot[5];                /* ferris arm i pendulum slot (4 aliased) */
     /* ---- v44 (C-6): the driveGate proximity rects (ferris/lissajous) ----
      * map6_s04_2.c:3493-3508 gates the WHOLE ride update on
-     * !Get(452/453) (the eventGate half) AND two PLAYER_NEAR_POS rects
-     * (game.h:67-69: |pos - Q12(base)| < Q12(tol), strict <). Engine
-     * literals: ferris (vx,8.0,20.0)/(vz,-28.0,22.0) (:3494), lissajous
-     * (vx,-16.0,20.0)/(vz,-64.0,20.0) (:3501); the ripper emits them in
-     * the ferris entries' driveGate doc string (ipd2gltf.py:1441-1443).
-     * Stored as engine Q12 raw counts (the rects' decimal bases/tols are
-     * exact 1/4096 multiples). */
+     * !Get(452/453) (the eventGate half, modeled above) AND two
+     * PLAYER_NEAR_POS rects (game.h:67-69: |pos - Q12(base)| < Q12(tol),
+     * strict <). Engine literals: ferris (vx,8.0,20.0)/(vz,-28.0,22.0)
+     * (:3494), lissajous (vx,-16.0,20.0)/(vz,-64.0,20.0) (:3501); the
+     * ripper emits them in the ferris entries' driveGate doc string
+     * (ipd2gltf.py:1441-1443). Stored as engine Q12 raw counts (the
+     * rects' decimal bases/tols are exact 1/4096 multiples). */
     int dgNear;                     /* 1 = both PLAYER_NEAR_POS rects parsed */
     int dgBaseXQ12, dgTolXQ12;      /* |vx - base| < tol (raw Q12)           */
     int dgBaseZQ12, dgTolZQ12;      /* |vz - base| < tol (raw Q12)           */
@@ -2095,6 +2122,7 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
                     WorldObjects catalog — pose at rot0/pos (the pose fn's
                     default), no tick; the gate hides un-added objects. */
         else continue;                    /* unknown driver: not played */
+        a->jsonIdx = k;      /* v43 (E-02-2): the source JSON entry index */
         const JValue *p = jarr(e, "pos");
         if (p && p->count >= 3) {
             a->pos[0] = (float)jat(p, 0)->num;
@@ -2334,6 +2362,16 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
                 }
             }
         }
+        /* V44 (C-2): rotStepDeg — the per-instance yaw step (deg): 45.0
+         * SAK_POL_ (fence sectors, count 7) / 90.0 MGR_DRL_ + DRL2_ILI
+         * (dolls, count 4); the ripper writes NO node rotation for posed
+         * emissions, so it is the ONLY per-instance carrier. The default
+         * reset sits PRE-parse (NOT beside the post-parse defaults reset
+         * at the rot0PerInstN/instBase zeroing below): that spot is the
+         * post-parse clobber PR #95 fixes — a reset there would zero
+         * this parse the same way 6a9e8c1 killed instBase/rot0PerInstN. */
+        a->rotStepDeg = 0.0f;
+        a->rotStepDeg = (float)jnum(e, "rotStepDeg", 0.0f);
         { const JValue *ppi = jarr(e, "posPerInst");
             int n = jcount(ppi);
             for (int q = 0; q < n && q < 16; q++) {
@@ -2461,6 +2499,17 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
         a->cur[0] = a->rot0[0];
         a->cur[1] = a->rot0[1];
         a->cur[2] = a->rot0[2];
+        /* V44 C-7: driver 0's accumulator is the RAW Q12 angle count
+         * (the engine's D_800E3AAC.vz / g_ObjRotC[i].vz /
+         * g_WorldObject[i].rotation.vy start at the WorldObject
+         * placement rot — Q12_ANGLE of the authored degrees; every
+         * shipped entry has rot0[axis]=0 = the engine's 0). The
+         * raw counts are exact in the float slot (|counts| < 2^24).
+         * Q12_ANGLE(deg) = (int)(deg/360*4096) trunc — fx_q12_angle's
+         * body, inlined here (the helper is declared further down). */
+        if (a->driver == 0)
+            a->cur[a->axis] =
+                (float)(int)(a->rot0[a->axis] / 360.0f * 4096.0f);
         /* v27.2 (B-4): translate/MOVACHES cur[2] starts at the authored
          * PLACEMENT z (60.0667) — the shelf sits static at engine-fresh. */
         if (a->driver == 3) a->cur[2] = a->pos[2];
@@ -2517,20 +2566,54 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
      * shared-vector behavior for deterministic drivers. */
     for (int k = 0; k < sx->nAnims; k++) {
         const char *sh_name = NULL;
-        /* re-walk the JSON to find sharedRot of entry k */
+        /* re-walk the JSON to find sharedRot of entry k — by its SOURCE
+         * JSON index (v43 E-02-2: sx->anims[] is COMPACTED, the null and
+         * unknown-driver entries at 1959/1991 skip without nAnims++, so
+         * indexing the JSON by the compacted k desynced by the number of
+         * skipped predecessors and read the WRONG entry's sharedRot) */
         const JValue *pa2 = jarr(sh, "propAnims");
         int npa2 = jcount(pa2);
-        if (k < npa2 && k < 64) {
-            const JValue *e2 = jat(pa2, k);
+        int jk = sx->anims[k].jsonIdx;
+        if (jk >= 0 && jk < npa2 && jk < 64) {
+            const JValue *e2 = jat(pa2, jk);
             sh_name = e2 ? jstr(e2, "sharedRot", "") : NULL;
         }
         if (sh_name && *sh_name) {
-            for (int m = 0; m < sx->nAnims; m++) {
-                if (m != k && !strcmp(sx->anims[m].object, sh_name)) {
-                    sx->anims[k].sharedLeader = m;
-                    break;
+            /* v43 (E-02-1): sharedRot targets may carry the ripper's '#N'
+             * duplicate suffix (ipd2gltf.py MAP2_S00 drawbridge pair 2
+             * emits "AXIS2_BA#2" — the SECOND same-name catalog entry; the
+             * same '#' convention the item binder's name match honors).
+             * Parse the trailing '#N' into stem + copy index, compare the
+             * stem and skip the first N-1 same-stem matches; if the Nth
+             * match does not exist, fall back to the FIRST same-stem entry
+             * (THRFE08's in-room anims are the pair-2 set only, so the
+             * fallback yields AXIS1_HI <-> AXIS2_BA mutual -> the cycle
+             * break below gives the engine's one-shared-vector semantics
+             * for deterministic drivers, exactly as pair 1 behaves). */
+            char stem[64];
+            int copyN = 1;
+            const char *hash = strrchr(sh_name, '#');
+            if (hash) {
+                char *end = NULL;
+                long n = strtol(hash + 1, &end, 10);
+                if (n >= 1 && end && *end == '\0') {
+                    size_t sl = (size_t)(hash - sh_name);
+                    if (sl >= sizeof(stem)) sl = sizeof(stem) - 1;
+                    memcpy(stem, sh_name, sl);
+                    stem[sl] = '\0';
+                    sh_name = stem;
+                    copyN = (int)n;
                 }
             }
+            int leader = -1, seen = 0;
+            for (int m = 0; m < sx->nAnims; m++) {
+                if (m != k && !strcmp(sx->anims[m].object, sh_name)) {
+                    if (leader < 0) leader = m;   /* fallback: first stem */
+                    if (++seen == copyN) { leader = m; break; }
+                }
+            }
+            if (leader >= 0)
+                sx->anims[k].sharedLeader = leader;
         }
     }
     /* cycle break: A->B and B->A would infinitely recurse in the pose fn
@@ -2900,6 +2983,7 @@ static void glb_walk_node(Glb *g, const JValue *nodes, int nodeIdx, mat4 parent,
             item.animIdx = -1;   /* v26.3: bound in sh1x_anims_bind */
             item.posedInst = nodePosedInst;   /* v27.2                  */
             item.cutsceneOnly = nodeCutsceneOnly; /* v27.2               */
+            item.nbMerged = 0;   /* v43 (E-03-1/E-03-2): native item      */
             item.vbase = (int)(sb->n / 8);
             item.ibase = (int)sb->in;
             for (int i = 0; i < pos.count; i++) {
@@ -3187,13 +3271,38 @@ static int scene_merge(Scene *dst, Scene *src) {
         (size_t)(dst->itemCount + src->itemCount) * sizeof(DrawItem));
     for (int i = 0; i < src->itemCount; i++) {
         DrawItem it = src->item[i];
-        it.matIdx += matOff;
+        /* v43 (E-03-4): the -1 "no material" sentinel must survive the
+         * merge — an unconditional += matOff turned it into matOff-1 >= 0
+         * (s->matCount = nMats ? nMats : 1 at load, so matOff >= 1), a
+         * VALID destination index, so the render-time skip (matIdx < 0 ||
+         * matIdx >= matCount) never fired and the quad drew with the
+         * destination map's last material. First-party GLBs always emit
+         * "material" on every primitive (ipd2gltf.py:4566/:5559) — this
+         * is the hand-edited/malformed-input class.                        */
+        it.matIdx = (it.matIdx >= 0) ? it.matIdx + matOff : -1;
         it.vbase += vertOff;
         it.ibase += idxOff;
         it.buffer = -1;          /* legacy always-drawn (active chunk set) */
         it.addSeq = dst->itemCount + i;
         it.animIdx = -1;        /* neighbors render static (documented)    */
         it.animInst = 0;
+        it.posedInst = -1;      /* v43 (E-03-2): posedInst was NOT reset —
+                                  the lazy bind (sh1x_anims_draw_apply)
+                                  runs AFTER this merge over the FULL item
+                                  list and its name-based candidate filter
+                                  + posedInst grouping could still bind a
+                                  merged neighbor item to a MAIN driver   */
+        it.nbMerged = 1;        /* v43 (E-03-1/E-03-2): merged neighbor
+                                  item — (a) do not resolve its billboard
+                                  buffer against the MAIN room's subcell
+                                  windows (map.c:1387-1446: a neighbor
+                                  chunk's billboards follow the NEIGHBOR's
+                                  own chunk; always-drawn is the merge
+                                  block's documented contract, see
+                                  2912-2914) and (b) non-bindable — checked
+                                  at the top of the bind candidate loop
+                                  (the "neighbors render static"
+                                  contract, see 2912-2914)               */
         dst->item[dst->itemCount + i] = it;
     }
     dst->texCount += src->texCount;
@@ -5715,6 +5824,11 @@ static const int SH_LIGHT_DIR_CAM_Q12[3] = { 0, SH_SIN_M15, -SH_COS_M15 };
 
 /* fwd decl: fx_q12_angle lives in the v26 FX helpers below (file order) */
 static int fx_q12_angle(float deg);
+/* fwd decl: r2_ratan2 lives in the R2 self-view block below (file order) —
+ * the sh1x fallOnce tick calls it (V44 C-7 case 18: the engine's BIOS
+ * ratan2(Q12_ANGLE(360), gx) is approximated by the port's documented
+ * helper; see the case-18 comment) */
+static int32_t r2_ratan2(int32_t y, int32_t x);
 
 /* T7 (v35): the AUTHORED light-aim direction — func_8003F4DC's Custom
  * branch generalized from the fixed -15deg lightRotation to the USER's
@@ -5994,10 +6108,33 @@ static void sh_billboard_colors(const ShEnv *env, const int anchorQ8[3],
     }
 
     /* fogAlpha = Q12(1) - Q8_TO_Q12(min(func_80055A50(Q12 view depth),1))
-     * = 4096 - ramp(anchorQ8)<<4  (billboard_draw.c:131-138) */
+     * = 4096 - ramp(anchorQ8)<<4  (billboard_draw.c:131-138).
+     * V44 (D-3) — FAMILY HEAD NOTE, the GTE-SZ float->Q8 sites: every one
+     * of them TRUNCATES now (floorf, NO +0.5). The engine's SZ is
+     * floor((T<<12 + Sum R*V) >> 12) off the s16-quantized view matrix
+     * (RTPS PushSZ, swanstation gte.cpp:649-659) and every downstream step
+     * is an arithmetic shift: gte_stszotz sra 2 (inline_o.h:883-889), the
+     * mesh bucket (SZ>>otShift)>>2 (bodyprog_80056D8C.c:855), the fog
+     * ramp index (fogRamp[(sz<<7)>>shift], bodyprog_80056D8C.c:564-578),
+     * the AABB check RotTransPers(...)-1 (vw_calc.c:447-481), the bill-
+     * board OTZ<<2 (billboard.c:263-266). Sites in this file: t2q8 here,
+     * the billboard per-quad veil zq8 + the mesh per-vertex fog zq8 (the
+     * per-vertex pass), the TV paint bucket, the subcell AABB szQ8, the
+     * mesh per-vertex q8 + MASK cq8 OT buckets, the snow/rain particle
+     * otz (D-2). The integer-grid RECONSTRUCTION sites (camera curPosX/Z,
+     * billboard anchorQ8, R2/rot constants) KEEP round-to-nearest — they
+     * rebuild exact engine integers from near-grid floats; round is the
+     * right estimator there. RESIDUAL, documented: dropping the +0.5 does
+     * NOT make these sites bit-exact — the port's FLOAT view matrix
+     * carries ~±0.6 Q8 counts of noise at 20 m (0.5/4096 per matrix entry
+     * x depth) vs the engine's s16 Q12 rotation + Q8 translation matrix,
+     * the same order as the round-vs-floor difference itself. Full
+     * bit-exactness needs the integer MAC chain (the pattern already used
+     * by sh_mesh_light_vertex / sh_billboard_colors) — a possible
+     * follow-up, out of this change's scope.                            */
     int fogAlpha = 4096;
     if (fogOn) {
-        int t2q8 = (int)floorf(anchorDepth * 256.0f + 0.5f);
+        int t2q8 = (int)floorf(anchorDepth * 256.0f);
         int ramp = engine_fog_vertex(&env->fog, t2q8);
         if (ramp > 4096) ramp = 4096;
         fogAlpha = 4096 - (ramp << 4);
@@ -8960,12 +9097,17 @@ static int fx_flare_target_rate(int light_eff_pow, int scr_z, int scr_ang_z) {
  * tiles (tpage 45, same bits) all blend B+F — v32.2 relabel of the
  * v31 'mode-1 average' comments (the audit V32-C follow-up): the
  * visuals were pixel-verified before AND after; the change is comment-
- * only for the sprites (the code already did B+F).                      */
+ * only for the sprites (the code already did B+F). EXCEPT the flare
+ * GHOST-3 sprite: its tpage is 76 (lens_flare.c:481, the ONLY non-
+ * 44/45 tpage in the flare chain) — 76>>5&3 = 10 = ABR 2 =
+ * BackgroundMinusForeground, the per-channel saturating B5-F5 clamp
+ * 0 (swanstation gpu_types.h:56-57 + gpu_sw_backend.cpp:181-190) —
+ * V44 A-1: sprAbr passes the caller's tpage ABR (2 = B-F, 1 = B+F). */
 static void fx_blit_sprite_quad(
     Frame *fb, int x0, int y0, int x1, int y1, int x2, int y2, int x3, int y3,
     const unsigned char *idx_plane, int sw, int sh,
     const unsigned short clut[16], int primR, int primG, int primB,
-    float zGate) {
+    float zGate, int sprAbr) {
     /* rasterize the (possibly rotated) sprite quad: affine UV via edge
      * walk — same approach as raster_tri but on the sprite plane, in
      * PoC pixels (engine px scale fb->w/320).
@@ -9097,10 +9239,16 @@ static void fx_blit_sprite_quad(
             if (zGate > 0.0f && fb->z && fb->z[pi] < zGate)
                 continue;              /* V42 C-2: the occluded branch */
             uint8_t *bp = fb->rgb + pi * 3;
-            /* SemiTrans: same additive rule as the verified snow path   */
-            int or5 = (bp[0] >> 3) + fr; if (or5 > 31) or5 = 31;
-            int og5 = (bp[1] >> 3) + fg; if (og5 > 31) og5 = 31;
-            int ob5 = (bp[2] >> 3) + fbv; if (ob5 > 31) ob5 = 31;
+            int or5, og5, ob5;
+            if (sprAbr == 2) {  /* tpage 76 ABR 2: B5-F5 clamp 0 (B-F) */
+                or5 = (bp[0] >> 3) - fr; if (or5 < 0) or5 = 0;
+                og5 = (bp[1] >> 3) - fg; if (og5 < 0) og5 = 0;
+                ob5 = (bp[2] >> 3) - fbv; if (ob5 < 0) ob5 = 0;
+            } else {            /* tpage 44/45 ABR 1: B5+F5 clamp 31   */
+                or5 = (bp[0] >> 3) + fr; if (or5 > 31) or5 = 31;
+                og5 = (bp[1] >> 3) + fg; if (og5 > 31) og5 = 31;
+                ob5 = (bp[2] >> 3) + fbv; if (ob5 > 31) ob5 = 31;
+            }
             bp[0] = (uint8_t)((or5 << 3) | (or5 >> 2));
             bp[1] = (uint8_t)((og5 << 3) | (og5 >> 2));
             bp[2] = (uint8_t)((ob5 << 3) | (ob5 >> 2));
@@ -9392,7 +9540,7 @@ static void transform_item2(const Renderer *R, const DrawItem *it,
                 float qz = M->m[2]*bq[0] + M->m[6]*bq[1] + M->m[10]*bq[2] + M->m[14];
                 float qd = -(view->m[2]*qx + view->m[6]*qy + view->m[10]*qz
                              + view->m[14]);
-                int zq8 = (int)floorf(qd * 256.0f + 0.5f);
+                int zq8 = (int)floorf(qd * 256.0f);   /* V44 D-3: SZ truncates */
                 int ramp = engine_fog_vertex(R->fog, zq8);
                 int fq12 = ramp * 16 + R->fog->fogIntensity;
                 if (fq12 > 4096) fq12 = 4096;
@@ -9458,8 +9606,10 @@ static void transform_item2(const Renderer *R, const DrawItem *it,
             } else {
             int ramp = 0, fq12 = 0, Tq12 = 4096;
             if (fogOn) {
-                /* GTE SZ is Q8 (256/m) view depth — engine value for fogRamp */
-                int zq8 = (int)floorf(o->z * 256.0f + 0.5f);
+                /* GTE SZ is Q8 (256/m) view depth — engine value for fogRamp
+                 * (V44 D-3: truncates — the engine indexes fogRamp with the
+                 * raw shifted SZ integer, bodyprog_80056D8C.c:564-578)      */
+                int zq8 = (int)floorf(o->z * 256.0f);
                 ramp = engine_fog_vertex(R->fog, zq8);            /* 0..255 */
                 fq12 = ramp * 16 + R->fog->fogIntensity;           /* Q12    */
                 if (fq12 > 4096) fq12 = 4096;
@@ -9944,6 +10094,9 @@ static void sh1x_anims_bind(Scene *sc) {
         int ngrp = 0;
         for (int i = 0; i < sc->itemCount; i++) {
             DrawItem *it = &sc->item[i];
+            if (it->nbMerged) continue;   /* v43 (E-03-2): merged neighbor
+                                  items never bind — the merge's documented
+                                  "neighbors render static" contract        */
             if (it->animIdx >= 0) continue;    /* already bound */
             const size_t nl = strlen(it->name);
             if (ol > nl) continue;
@@ -10030,34 +10183,82 @@ static void sh1x_anims_bind(Scene *sc) {
          * remaining slots, clamped to want-1 (the v33 first cut could mint
          * inst == count from the nth counter after a posed gap and could
          * double-bind an index alongside a posed group — both runtime-
-         * proven by the audit on ER02FC). */
+         * proven by the audit on ER02FC).
+         * v43 (E-12-2): the ripper's B-F4 numbering — same-object catalog
+         * entries number their posed nodes CONTIGUOUSLY per object name
+         * (ipd2gltf.py's _emitted_inst counter: entry j's nodes carry
+         * animInst = i + base_j, base_j accumulating each same-name
+         * entry's pose count), while each entry's own per-instance index
+         * is 0-based. The old `posed < a->count` check rejected every
+         * group of a SECOND same-name entry (posed >= count) in BOTH
+         * passes — those nodes never bound: statics lost rot0 AND their
+         * event gate (the gated-statics path requires animIdx >= 0).
+         * Track the per-object running base over the anims array (same
+         * object name, k order) and accept posed groups in
+         * [base, base+count); animInst = posed - base. */
         {
             int want = (a->count > 1) ? a->count : 1;
+            int base = 0;       /* E-12-2: per-object running base     */
+            for (int j = 0; j < k; j++)
+                if (strcmp(sc->sh1x.anims[j].object, a->object) == 0)
+                    base += sc->sh1x.anims[j].count > 0
+                                ? sc->sh1x.anims[j].count : 1;
+            int posedBound = 0;       /* C-1: posed groups pass 1 binds  */
             int posedAvail = 0;
             for (int q = 0; q < ngrp; q++)
-                if (grps[q].n && grps[q].posed >= 0 &&
-                    grps[q].posed < a->count) posedAvail++;
+                if (grps[q].n && grps[q].posed >= base &&
+                    grps[q].posed < base + a->count) posedAvail++;
             /* pass 1: every valid posed group */
             if (posedAvail > 0) {
                 for (int q = 0; q < ngrp && posedAvail > 0; q++) {
                     if (grps[q].n == 0 || grps[q].posed < 0) continue;
-                    if (grps[q].posed >= a->count) continue;
+                    if (grps[q].posed < base ||
+                        grps[q].posed >= base + a->count) continue;
                     for (int j = 0; j < grps[q].n; j++) {
                         DrawItem *it = &sc->item[grps[q].items[j]];
                         it->animIdx = k;
-                        it->animInst = grps[q].posed;
+                        it->animInst = grps[q].posed - base;
                     }
                     grps[q].n = 0;                 /* mark used */
                     posedAvail--;
+                    posedBound++;
+                }
+            } else if (a->count <= 1) {
+                /* E-12-2 malformed-data fallback: a posed group that fits
+                 * NO same-name entry window (pre-B-F4 / hand-edited
+                 * multi-entry GLBs number all same-name posed nodes from
+                 * 0) would render static and lose rot0 + the event gate —
+                 * for a count<=1 anim bind the NEAREST posed group with
+                 * animInst clamped to 0, exactly the posed-0 case.
+                 * posedBound++ keeps the C-1 fill discipline (fill =
+                 * want - posedBound — omitting it would resurrect the
+                 * pass-2 over-bind #140 removed). */
+                int bg = -1; float bd = 1e30f;
+                for (int q = 0; q < ngrp; q++) {
+                    if (grps[q].n == 0 || grps[q].posed < 0) continue;
+                    if (grps[q].cx < bd) { bd = grps[q].cx; bg = q; }
+                }
+                if (bg >= 0) {
+                    for (int j = 0; j < grps[bg].n; j++) {
+                        DrawItem *it = &sc->item[grps[bg].items[j]];
+                        it->animIdx = k;
+                        it->animInst = 0;
+                    }
+                    grps[bg].n = 0;              /* mark used */
+                    posedBound++;   /* the fallback binds a slot */
                 }
             }
-            /* pass 2: unposed groups fill the remaining slots by distance */
-            int took = 0;
-            for (int q = 0; q < ngrp && posedAvail > 0; q++) {
-                if (grps[q].n && grps[q].posed >= 0 &&
-                    grps[q].posed < a->count) took++;
-            }
-            int fill = want - took;
+            /* pass 2: unposed groups fill the remaining slots by distance.
+             * C-1: the old took loop was provably dead — pass 1 decrements
+             * posedAvail (initialized to the bindable-posed count) to 0
+             * ALWAYS, and bound groups have n == 0 — so took stayed 0,
+             * fill was always `want`, and pass 2 bound up to `want` MORE
+             * unposed groups on top of the posed ones: phantom animated
+             * baked copies + double-driven instance indices. The engine
+             * draws exactly `count` WorldObjects_Add copies (world/draw.c
+             * 556-579, one draw per object entry). */
+            int fill = want - posedBound;
+            if (fill < 0) fill = 0;
             int nth = 0;
             for (int taken = 0; taken < fill; ) {
                 int bg = -1; float bd = 1e30f;
@@ -10136,8 +10337,10 @@ static void sh1x_anim_pose(const Sh1x *sx, const Sh1xPropAnim *a, int inst,
         return;
     }
     switch (a->driver) {
-    case 0:   /* spinRng / spinConst: live angle on the anim axis */
-        rotDeg[a->axis] = a->cur[a->axis];
+    case 0:   /* spinRng / spinConst: live angle on the anim axis
+               * (cur[axis] holds RAW Q12 angle counts — V44 C-7; the
+               * deg->raw round-trip in sh1x_anim_apply is exact) */
+        rotDeg[a->axis] = a->cur[a->axis] * R2D;
         break;
     case 1: { /* fanArray — map4_s02.c:140-155 VERBATIM: rot.vx = the
                * PER-FAN raw angle D_800ED8B0[i]; rot.vy = 180 for the
@@ -10198,8 +10401,21 @@ static void sh1x_anim_pose(const Sh1x *sx, const Sh1xPropAnim *a, int inst,
                  * spokes +90+i*45, map6_s04_2.c:3662-3693
                  * Math_SetSVectorFastSum(&rot, 0, D_800ED5B6+off, 0)) —
                  * all 8 fence spokes overlapped at ONE angle. rot0[1] is
-                 * the authored offset: ADD it. */
-        rotDeg[1] = a->rot0[1] + (float)a->mvMaster * R2D;
+                 * the authored offset: ADD it.
+                 * V44 (C-2): + rotStepDeg per engine loop index. Engine
+                 * (map6_s04_2.c:3664-3693): the fence sectors are added at
+                 * rot.vy = master + 90 + i*45, i=1..7 (rot.vy += Q12_ANGLE
+                 * (45) after each add); the dolls (:3696-3716) at master +
+                 * i*90, i=0..3. The posed nodes carry the LOCAL animInst
+                 * (0..6 fence / 0..3 dolls — the ripper's _base_i per-
+                 * object counter starts 0), so the engine index i =
+                 * animInst + instBase (instRange[0] = 1 for SAK_POL_; 0
+                 * for the dolls — the case-12 horse precedent above).
+                 * Without the instBase term every SAK_POL_ sector is one
+                 * step (45 deg) low. */
+        rotDeg[1] = a->rot0[1] +
+                    a->rotStepDeg * (float)((inst > 0 ? inst : 0) + a->instBase) +
+                    (float)a->mvMaster * R2D;
         break;
     case 14: { /* ferrisWheel — map6_s04_2.c:3814-3845 VERBATIM:
                  * arm angle a = (master >> 12) + (-739 + i*307) Q12_ANGLE
@@ -10220,11 +10436,18 @@ static void sh1x_anim_pose(const Sh1x *sx, const Sh1xPropAnim *a, int inst,
             rotDeg[0] = (float)ang * R2D;
         }
         {
-            float rad = (float)ang * R2D * (float)M_PI / 180.0f;
-            float radius = a->isCabin ? 11.25f : 10.0f;
-            posEng[0] = 8.7f;
-            posEng[1] = radius * cosf(rad) - 13.8f;
-            posEng[2] = radius * sinf(rad) - 28.0f;
+            /* engine map6_s04_2.c:3816-3828 — the LUT + integer product:
+             * vy = Q12_MULT(Math_Cos(ang), Q12(10.0f|11.25f)) - Q12(13.8f),
+             * vz = Q12_MULT(Math_Sin(ang), ...) - Q12(28.0f), with
+             * Q12(x) = (s32)(x*4096) trunc: 46080/40960/56524/114688/
+             * 35635. V44 C-7: was float cosf/sinf — measured up to 6-7
+             * Q12 counts (1-2 LUT counts x the 10/11.25 radius). */
+            int radQ = a->isCabin ? 46080 : 40960; /* Q12(11.25f)|Q12(10.0f) */
+            posEng[0] = (float)35635 / 4096.0f;    /* Q12(8.7f)             */
+            posEng[1] = (float)((int)(((int64_t)sh_cos_q12(ang) * radQ) >> 12)
+                             - 56524) / 4096.0f;   /* - Q12(13.8f)          */
+            posEng[2] = (float)((int)(((int64_t)sh_sin_q12(ang) * radQ) >> 12)
+                             - 114688) / 4096.0f;  /* - Q12(28.0f)          */
         }
         *posReplaceMask = 7;
         break;
@@ -10235,11 +10458,23 @@ static void sh1x_anim_pose(const Sh1x *sx, const Sh1xPropAnim *a, int inst,
         int ryCnt = (int)((i << 12) / 12);
         rotDeg[1] = (float)(a->mvMaster2 + ryCnt) * R2D;
         {
-            float ry = rotDeg[1] * (float)M_PI / 180.0f;
-            float temp = (float)sh_sin_q12(aq + 1024) / 4096.0f * 4.0f; /*cos*/
-            posEng[0] = temp * sinf(ry) - 16.0f;
-            posEng[1] = (float)sh_sin_q12(aq) / 4096.0f * 4.0f - 1.5f;
-            posEng[2] = temp * cosf(ry) - 64.0f;
+            /* engine map6_s04_2.c:3859-3866 — the LUT + integer chain:
+             * temp_s0 = Q12_MULT(Math_Cos(angle), Q12(4.0f));
+             * vx = Q12_MULT(temp_s0, Math_Sin(rot.vy)) - Q12(16.0f);
+             * vz = Q12_MULT(temp_s0, Math_Cos(rot.vy)) - Q12(64.0f);
+             * vy = Q12_MULT(Math_Sin(angle), Q12(4.0f)) - Q12(1.5f)
+             * (Q12(4)=16384, Q12(16)=65536, Q12(64)=262144, Q12(1.5)=6144).
+             * V44 C-7: was float sinf/cosf on the ry product; rot.vy =
+             * D_800EBB38 + (i<<12)/12 is fed to the LUT directly. */
+            int temp_s0 = (int)(((int64_t)sh_cos_q12(aq) * 16384) >> 12);
+            posEng[0] = (float)((int)(((int64_t)temp_s0 *
+                          sh_sin_q12(a->mvMaster2 + ryCnt)) >> 12)
+                         - 65536) / 4096.0f;
+            posEng[1] = (float)((int)(((int64_t)sh_sin_q12(aq) * 16384) >> 12)
+                         - 6144) / 4096.0f;
+            posEng[2] = (float)((int)(((int64_t)temp_s0 *
+                          sh_cos_q12(a->mvMaster2 + ryCnt)) >> 12)
+                         - 262144) / 4096.0f;
             rotDeg[0] = -(float)aq * R2D;
         }
         *posReplaceMask = 7;
@@ -11093,21 +11328,30 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
                 continue;    /* outside the rect: the ride update FREEZES */
         }
         switch (a->driver) {
-        case 0: {  /* spinRng / spinConst — map0_s00_2.c:1263-1264:
-                    * vz += Q12_MULT_PRECISE(dt, Q12_ANGLE(rngBase) -
-                    * (Rng_Rand16() & mask)); spinConst (map1_s05.c:398-402)
-                    * carries ONLY rate — v27.2 (B-2): no parse-default
-                    * RNG poisoning for rate-only entries. */
-            float d;
+        case 0: {  /* spinRng / spinConst — map0_s00_2.c:1238,
+                    * map1_s02.c:1564-1570, map1_s05.c:383-387: the
+                    * accumulator is the engine's RAW Q12 angle count
+                    * (D_800E3AAC.vz / g_ObjRotC[i].vz / g_WorldObject[i]
+                    * .rotation.vy) and the increment is
+                    * Q12_MULT_PRECISE(g_DeltaTime, rate) with the per-frame
+                    * >>12 truncation — rate = Q12_ANGLE(rngBase) -
+                    * (Rng_Rand16() & mask); spinConst (map1_s05.c:383-387)
+                    * carries ONLY rate = Q12_ANGLE(rate) — v27.2 (B-2): no
+                    * parse-default RNG poisoning for rate-only entries.
+                    * V44 C-7: was float-degree accumulation ((float)dt*deg
+                    * — the ~0.13 counts/frame truncation residue at
+                    * -90deg/s compounded into a visible phase drift). */
+            int rateRaw;
             if (a->hasRng) {
-                d = a->rngBase;
+                rateRaw = fx_q12_angle(a->rngBase);
                 if (a->rngMask)
-                    d -= (float)(sh_rng_next() & a->rngMask)
-                         * (360.0f / 4096.0f);
+                    rateRaw -= (int)(sh_rng_next() & a->rngMask);
             } else {
-                d = a->rate;
+                rateRaw = fx_q12_angle(a->rate);
             }
-            a->cur[a->axis] += (float)dt * d;
+            /* cur[axis] holds the RAW Q12 angle count (bind init above) */
+            a->cur[a->axis] +=
+                (float)((int)(((int64_t)dtRaw * rateRaw) >> 12));
             break;
         }
         case 1: {  /* fanArray — map4_s02.c:131,140-149 VERBATIM: per-fan
@@ -11522,8 +11766,18 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
                 int rotVx = (int)(a->cur[0] * (4096.0f / 360.0f));
                 int cosV = sh_math_cos(rotVx);
                 int gx = (int)(((int64_t)1337 * cosV) >> 12);
-                int var = fx_q12_angle(atan2f(4096.0f, (float)gx)
-                                      * (180.0f / (float)M_PI));
+                /* engine map4_s03.c:1701: var = ratan2(Q12_ANGLE(360)=4096,
+                 * gx) — the PSX BIOS A(8F) 257-entry quarter-wave arc-tan
+                 * table. That table is EXTERN-ONLY in the decomp
+                 * (psyq/libgte.h:446) and no BIOS image ships with the
+                 * repos, so the port routes through the codebase's
+                 * documented r2_ratan2 approximation (float atan2
+                 * truncated to the same Q12 grid, sub-count) — V44 C-7
+                 * documented deviation (identical policy to the R2
+                 * self-view trackers that use the helper).
+                 * (The 1337 = the C-3 gravity fix, g_GravitySpeed =
+                 * Q12_MULT(526,10419), game_main.c:294.) */
+                int var = r2_ratan2(4096, gx);
                 int varA0 = 4096 - (int)(a->mvTimer * 2.0f * 4096.0f);
                 if (varA0 < 0) varA0 = 0;
                 a->fallTorque = (int)(((int64_t)varA0 *
@@ -12388,7 +12642,6 @@ static int fx_water_zone_collect(Frame *fb, const Renderer *R,
                             const int g4s3[3] = { 0, 0, 0 };     /* P3 */
                             const int g3s1[3] = { 4, 8, 4 };     /* P0 */
                             const int g3s2[3] = { 4, 8, 4 };     /* P1 */
-                            /* g3[0] OPAQUE (C,P0,P1) (24,22,12) — UNDER */
                             /* v37 (W1-5): both ring pairs depth-gated at
                              * their OT buckets — opaque pair 641, semi
                              * pair 639. V41 C-3: the buckets are MESH-rule
@@ -12405,14 +12658,10 @@ static int fx_water_zone_collect(Frame *fb, const Renderer *R,
                              * 20.0625 m and 640*8/256 = 20.0 m. Covered
                              * by NEARER opaque geometry exactly like the
                              * engine's OT walk. */
-                            if (cVis)
-                                fx_emit_prim(post, nPost, seq, maxPost,
-                                             641, 0,
-                                             cScx, cScy, g3o0,
-                                             sxp[0], syp[0], g4o1,
-                                             sxp[1], syp[1], g4o1,
-                                             20.0625f);
-                            /* g4[0] OPAQUE (20,18,12)/(20,18,12)/(4,4,4)/(4,4,4) */
+                            /* g4[0] OPAQUE (20,18,12)/(20,18,12)/(4,4,4)/(4,4,4)
+                             * — emitted FIRST (V44 A-3: the engine's add
+                             * order, lens_flare.c:812) so the g3 below
+                             * takes the higher seq = painted first.     */
                             fx_emit_prim(post, nPost, seq, maxPost,
                                          641, 0,
                                          sxp[0], syp[0], g4o0,
@@ -12425,15 +12674,20 @@ static int fx_water_zone_collect(Frame *fb, const Renderer *R,
                                          sxp[2], syp[2], g4o2,
                                          sxp[3], syp[3], g4o3,
                                          20.0625f);
-                            /* g3[1] SEMI (C,P0,P1) (8,8,4)/(4,8,4)/(4,8,4) — UNDER */
+                            /* g3[0] OPAQUE (C,P0,P1) (24,22,12) — UNDER:
+                             * emitted AFTER g4[0] (AddPrim(spD0,g4[0])
+                             * then AddPrim(spD0,g3[0]), lens_flare.c:812-
+                             * 813 — head insert => g3 draws FIRST =
+                             * beneath the wedge)                            */
                             if (cVis)
                                 fx_emit_prim(post, nPost, seq, maxPost,
-                                             639, 1,
-                                             cScx, cScy, g3s0,
-                                             sxp[0], syp[0], g3s1,
-                                             sxp[1], syp[1], g3s2,
-                                             20.0f);
-                            /* g4[1] SEMI (4,8,4)/(4,8,4)/(0,0,0)/(0,0,0) */
+                                             641, 0,
+                                             cScx, cScy, g3o0,
+                                             sxp[0], syp[0], g4o1,
+                                             sxp[1], syp[1], g4o1,
+                                             20.0625f);
+                            /* g4[1] SEMI (4,8,4)/(4,8,4)/(0,0,0)/(0,0,0)
+                             * — emitted FIRST (V44 A-3, lens_flare.c:814) */
                             fx_emit_prim(post, nPost, seq, maxPost,
                                          639, 1,
                                          sxp[0], syp[0], g4s0,
@@ -12446,6 +12700,17 @@ static int fx_water_zone_collect(Frame *fb, const Renderer *R,
                                          sxp[2], syp[2], g4s2,
                                          sxp[3], syp[3], g4s3,
                                          20.0f);
+                            /* g3[1] SEMI (C,P0,P1) (8,8,4)/(4,8,4)/(4,8,4) — UNDER:
+                             * emitted AFTER g4[1] (AddPrim(spD4,g4[1])
+                             * then AddPrim(spD4,g3[1]), lens_flare.c:814-
+                             * 815)                                          */
+                            if (cVis)
+                                fx_emit_prim(post, nPost, seq, maxPost,
+                                             639, 1,
+                                             cScx, cScy, g3s0,
+                                             sxp[0], syp[0], g3s1,
+                                             sxp[1], syp[1], g3s2,
+                                             20.0f);
                         }
                     }
                 }
@@ -12617,7 +12882,7 @@ static void fx_pass(Frame *fb, const Renderer *R, const CamPose *cam) {
             FX_TO_PX(scrX + ox - half), FX_TO_PY(scrY + oy + half),
             FX_TO_PX(scrX + ox + half), FX_TO_PY(scrY + oy + half),
             (const unsigned char *)kFlareCore, 64, 64, kFlareClutCore,
-            prim, prim, prim, flareGate);
+            prim, prim, prim, flareGate, 1);
     }
     /* core quad 2: fixed color 0x10, half-size 11 (lens_flare.c:338-365) */
     fx_blit_sprite_quad(fb,
@@ -12626,7 +12891,7 @@ static void fx_pass(Frame *fb, const Renderer *R, const CamPose *cam) {
         FX_TO_PX(scrX - 11), FX_TO_PY(scrY + 11),
         FX_TO_PX(scrX + 11), FX_TO_PY(scrY + 11),
         (const unsigned char *)kFlareCore, 64, 64, kFlareClutCore,
-        0x10, 0x10, 0x10, flareGate);
+        0x10, 0x10, 0x10, flareGate, 1);
     }   /* V53: end of the visible-branch core quads                   */
     /* core quad 3 (lens_flare.c:367-396): grey min(rate*2,1)*48, offset
      * hensin*9/2? engine FP_MULTIPLY(hensin, 9, Q12_SHIFT-1) = h*9/2   */
@@ -12642,7 +12907,7 @@ static void fx_pass(Frame *fb, const Renderer *R, const CamPose *cam) {
             FX_TO_PX(scrX + ox - half), FX_TO_PY(scrY + oy + half),
             FX_TO_PX(scrX + ox + half), FX_TO_PY(scrY + oy + half),
             (const unsigned char *)kFlareCore, 64, 64, kFlareClutCore,
-            prim, prim, prim, 0.0f);
+            prim, prim, prim, 0.0f, 1);
     }
 
     if (nowRate != 0) {
@@ -12683,7 +12948,7 @@ static void fx_pass(Frame *fb, const Renderer *R, const CamPose *cam) {
             fx_blit_sprite_quad(fb, cxp[0], cyp[0], cxp[1], cyp[1],
                                 cxp[2], cyp[2], cxp[3], cyp[3],
                                 (const unsigned char *)kFlareStreak, 32, 32,
-                                kFlareClutStreak, prim, prim, prim, 0.0f);
+                                kFlareClutStreak, prim, prim, prim, 0.0f, 1);
         }
 
         /* ghost 1 (lens_flare.c:447-459): RGB Q12_MULT(now,32/48/32) —
@@ -12700,7 +12965,7 @@ static void fx_pass(Frame *fb, const Renderer *R, const CamPose *cam) {
                 FX_TO_PX(px + half), FX_TO_PY(py + half),
                 (const unsigned char *)kFlareGhost, 64, 64, kFlareClutGhost,
                 fx_q12_mul(nowRate, 32), fx_q12_mul(nowRate, 48),
-                fx_q12_mul(nowRate, 32), 0.0f);
+                fx_q12_mul(nowRate, 32), 0.0f, 1);
         }
         /* ghost 2 (lens_flare.c:462-475): RGB ((u32)now*7)>>9,
          * ((u32)now*19)>>11, Q12_MULT(now,24) — M1: the v30 blue had the
@@ -12720,11 +12985,14 @@ static void fx_pass(Frame *fb, const Renderer *R, const CamPose *cam) {
                 FX_TO_PX(px - half), FX_TO_PY(py + half),
                 FX_TO_PX(px + half), FX_TO_PY(py + half),
                 (const unsigned char *)kFlareGhost, 64, 64, kFlareClutGhost,
-                r, g, b, 0.0f);
+                r, g, b, 0.0f, 1);
         }
         /* ghost 3 (lens_flare.c:477-487): RGB (u32)now>>6,
          * Q12_MULT(now,24), ((u32)now*47)>>11 — M1: the v30 green had
-         * the extra >>4; tpage 76 window 0..63 clut+6                  */
+         * the extra >>4; tpage 76 window 0..63 clut+6 — tpage 76 =
+         * 0b1001100: ABR bits 5-6 = 2 = SUBTRACTIVE B-F (the only non-
+         * 44/45 tpage in the flare chain; lens_flare.c:481 + swanstation
+         * gpu_types.h:56-57) — V44 A-1: sprAbr 2                         */
         {
             unsigned urate = (unsigned)nowRate;
             int r = (int)(urate >> 6);
@@ -12736,7 +13004,7 @@ static void fx_pass(Frame *fb, const Renderer *R, const CamPose *cam) {
                 FX_TO_PX(scrX - 10), FX_TO_PY(scrY + 10),
                 FX_TO_PX(scrX + 10), FX_TO_PY(scrY + 10),
                 (const unsigned char *)kFlareGhost3, 64, 64, kFlareClutCore,
-                r, g, b, 0.0f);
+                r, g, b, 0.0f, 2);
         }
     }
     /* V42 C-2: visF now drives the occluded-branch depth gate above
@@ -12900,6 +13168,19 @@ static void fx_water_static_tile(int sel, unsigned char out[32][32][3]) {
             out[y][x][1] = (unsigned char)(((c >> 5) & 31) << 3);
             out[y][x][2] = (unsigned char)(((c >> 10) & 31) << 3);
         }
+}
+
+/* V44 (A-2): the engine water OT bucket's far edge — (((zQ8 + bias)>>3)
+ * + 1)*8 Q8 in metres. The engine OT-inserts every water prim at the
+ * BIASED bucket (zQ8+128)>>3 (map5_s00.c:167/234) / ((zQ8+0x100)>>3)
+ * (water.c:439/698) while the meshes insert at their plain (SZ>>3)
+ * bucket (bodyprog_80056D8C.c:855, otShift=1) — so a mesh hides the
+ * water iff meshBucket <= waterBucket, i.e. opaque geometry up to
+ * B+8 Q8 (0.53125 m / 1.03125 m) FARTHER than the water prim still
+ * paints over it. The C-3/#35 far-edge gate, per-prim bucket form. */
+static float sh_water_ot_gate(float depthM, int biasQ8) {
+    int zq8 = (int)(depthM * 256.0f);
+    return (float)((((zq8 + biasQ8) >> 3) + 1) * 8) / 256.0f;
 }
 
 /* the water quad rasterizer: a world-space POLY_FT4 sampling a 32x32 RGB
@@ -13487,7 +13768,12 @@ static void sh1x_school_water_draw(Frame *fb, const Renderer *R,
                 cr[3] = cg[3] = cb[3] = rowsB[k + 1][1];
                 fx_blit_wsheet_gt4(fb, sxq, syq, 1, 64, vNear, 95,
                                    vNear + vSpan, cr, cg, cb,
-                                   avgZ);   /* own depth (the v37 gate) */
+                                   /* V44 (A-2): the engine OT bucket is
+                                    * ((avg4zQ8 + 0x100)>>3) (water.c:698) —
+                                    * the far-edge gate, not the plain
+                                    * own depth (the v37 gate under-
+                                    * occluded: near-side only).          */
+                                   sh_water_ot_gate(avgZ, 0x100));
             }
         }
     }
@@ -13716,14 +14002,15 @@ static void sh1x_school_water_draw(Frame *fb, const Renderer *R,
                     sh_light_query_pos(R->env, a->wfX[q], a->wfY[q],
                                        a->wfZ[q]), br,
                     a->wfX[q], a->wfY[q], a->wfZ[q]);
-        /* depthM = the prim's OWN average depth — the engine's
-         * established water-family gate (v37 W1-5: the ripple mesh/
-         * sprites pass dsum*0.25 with the (zQ8+128)>>3 OT note; the
-         * game's own +0x100 bucket bias (water.c:439) documents the
-         * OT-slot granularity, the painter gate uses the plain depth). */
+        /* V44 (A-2): the engine OT-inserts the droplet at
+         * ((zQ8 + 0x100) >> 3) (water.c:439) — the +0x100 Q8 bias is a
+         * 1.0 m = 32-bucket FAR-SHIFT (one OT slot = 8 Q8 = 3.125 cm,
+         * NOT "slot granularity"), so opaque geometry up to B+8 Q8 =
+         * 1.03125 m FARTHER than the droplet still paints over it. The
+         * old v37 gate fed the plain own depth (under-occlusion).     */
         fx_blit_wsheet_ft4(fb, sxq, syq, 0, u0, vv0, u1, vv0 + v17D,
                            br, br, br,
-                           (float)f160 / 256.0f);
+                           sh_water_ot_gate((float)f160 / 256.0f, 0x100));
     }
 }
 
@@ -13900,11 +14187,17 @@ static void sh1x_water_fx_draw(Frame *fb, const Renderer *R,
                         if (m0x > 200 || m0x < -200 ||
                             m0y > 160 || m0y < -160) continue;
                     }
-                    /* v37 (W1-5): the engine OT bucket ((zQ8+128)>>3,
-                     * map5_s00.c:166) — occluded by nearer opaque geometry */
+                    /* V44 (A-2): the engine OT bucket ((zQ8+128)>>3,
+                     * map5_s00.c:234) — the +128 Q8 = 0.5 m = 16-bucket
+                     * far-shift's far edge (meshes insert at their plain
+                     * (SZ>>3) bucket, bodyprog_80056D8C.c:855, so opaque
+                     * geometry up to 0.53125 m FARTHER still covers the
+                     * mesh quad — the v37 "nearer only" gate under-
+                     * occluded).                                              */
                     fx_blit_water_quad(fb, sxq, syq, tile,
                                        8 * mj, 8 * mi, 8 * mj + 7, 8 * mi + 7,
-                                       brt, 0, 0, 1, dsum * 0.25f);
+                                       brt, 0, 0, 1,
+                                       sh_water_ot_gate(dsum * 0.25f, 128));
                                        /* mesh: tpage 43 = ADD; prim color
                                        (field_160, 0, 0) r-only — map5_s00.c:
                                        223-224 (v32.3 audit fix: g was brt) */
@@ -13982,8 +14275,12 @@ static void sh1x_water_fx_draw(Frame *fb, const Renderer *R,
                 if (b < 0) b = 0;
                 if (b > 16) b = 16;
                 fx_blit_water_quad(fb, sxq, syq, rtile, 0, 0, 31, 31,
-                                   b, b, b, 2, dsum * 0.25f);  /* sprite:
-                                   tpage 75 = SUB, OT bucket (z+128)>>3 */
+                                   b, b, b, 2,
+                                   /* sprite: tpage 75 = SUB; V44 (A-2): the
+                                    * engine OT bucket (zQ8+128)>>3 (map5_s00.
+                                    * c:167) — the 0.5 m far-shift's far
+                                    * edge, not the plain own depth.       */
+                                   sh_water_ot_gate(dsum * 0.25f, 128));
             }
             if (getenv("FOGPOC_WATERDBG")) {
                 fprintf(stderr, "WATERDBG sel=%d t[]=", sel);
@@ -14433,6 +14730,24 @@ static void sh_tvpaint_draw_quad(Frame *fb, const Renderer *R,
                R->enginePixScale, R->enginePixScaleY);
 }
 
+/* ---- V44 (D-2 companion): the particle Q8 input lattice ----------------
+ * The engine never projects a raw Q12 weather-particle position: every
+ * gte_ldv0/rtps input is particlePosQ8 = Q12_TO_Q8(pos) (particle.c:2562-
+ * 2571 snow, :2773-2782 rain streak tail/head, :2907-2921 splash corners;
+ * fixed_point.h:399-400 = pos>>4, arithmetic shift), and gte_ldv3/rtpt of
+ * the splash corners likewise feeds Q12_TO_Q8(position0 -/+ c). This snap
+ * (Q12 -> Q8 -> back to Q12) puts the port's float world position on that
+ * exact lattice before projection — it moves BOTH the screen xy (stsxy of
+ * the same rtps) and the depth chain. RESIDUAL, documented: the RTPS-
+ * internal ((T<<12) + Sum R*V) >> 12 truncation (swanstation gte.cpp:659)
+ * is NOT modeled — it is sub-count here (< 1 Q8 unit of depth); and the
+ * port's float view matrix carries ~±0.6 Q8 counts of noise at 20 m vs
+ * the engine's s16-quantized matrix (see the D-3 family note at
+ * sh_billboard_colors). Bit-exactness would need the integer MAC chain. */
+static inline float sh_particle_pos_q8_snap(float pos_q12) {
+    return floorf(pos_q12 / 16.0f) * 16.0f;  /* Q12_TO_Q8, then back to Q12 */
+}
+
 static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
     const Scene *sc = R->sc;
     if (g_lightDump && R->env) {
@@ -14623,10 +14938,13 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
             /* world pos: engine x/z are camera-relative to the box origin;
              * y is engine-absolute (y-down, 0 = room floor datum) -> glTF
              * y-up: glTF_y = datumM - engine_y (datum = the walkway the
-             * camera track runs on — engine y=0, see AUDIT.md)            */
-            float wx = (float)(S->boxX + p->pos[0]) * (1.0f / 4096.0f);
-            float wy = S->datumM - (float)(p->pos[1]) * (1.0f / 4096.0f);
-            float wz = (float)(S->boxZ + p->pos[2]) * (1.0f / 4096.0f);
+             * camera track runs on — engine y=0, see AUDIT.md).
+             * V44 (D-2 companion): snapped to the Q8 lattice FIRST — the
+             * engine projects particlePosQ8 = Q12_TO_Q8(pos) (>>4), never
+             * the raw Q12 (see sh_particle_pos_q8_snap)                    */
+            float wx = sh_particle_pos_q8_snap((float)(S->boxX + p->pos[0])) * (1.0f / 4096.0f);
+            float wy = S->datumM - sh_particle_pos_q8_snap((float)(p->pos[1])) * (1.0f / 4096.0f);
+            float wz = sh_particle_pos_q8_snap((float)(S->boxZ + p->pos[2])) * (1.0f / 4096.0f);
             float cx = viewProj.m[0]*wx + viewProj.m[4]*wy + viewProj.m[8]*wz  + viewProj.m[12];
             float cy = viewProj.m[1]*wx + viewProj.m[5]*wy + viewProj.m[9]*wz  + viewProj.m[13];
             float cw = viewProj.m[3]*wx + viewProj.m[7]*wy + viewProj.m[11]*wz + viewProj.m[15];
@@ -14695,13 +15013,16 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
             const SnowPart *p = &S->p[i];
             if (p->state == 0) continue;          /* Spawn state not drawn  */
             /* world positions — engine Q12, y-down; glTF y = datum - y.
-             * pos = the streak HEAD (position0_0), pos1 = the TAIL.       */
-            float hx = (float)(S->boxX + p->pos[0]) * (1.0f / 4096.0f);
-            float hy = S->datumM - (float)(p->pos[1]) * (1.0f / 4096.0f);
-            float hz = (float)(S->boxZ + p->pos[2]) * (1.0f / 4096.0f);
-            float tx = (float)(S->boxX + p->pos1[0]) * (1.0f / 4096.0f);
-            float ty = S->datumM - (float)(p->pos1[1]) * (1.0f / 4096.0f);
-            float tz = (float)(S->boxZ + p->pos1[2]) * (1.0f / 4096.0f);
+             * pos = the streak HEAD (position0_0), pos1 = the TAIL.
+             * V44 (D-2 companion): Q8 lattice snap first (the engine pro-
+             * jects sp20/sp28 = Q12_TO_Q8(position1/position0), never the
+             * raw Q12 — see sh_particle_pos_q8_snap)                        */
+            float hx = sh_particle_pos_q8_snap((float)(S->boxX + p->pos[0])) * (1.0f / 4096.0f);
+            float hy = S->datumM - sh_particle_pos_q8_snap((float)(p->pos[1])) * (1.0f / 4096.0f);
+            float hz = sh_particle_pos_q8_snap((float)(S->boxZ + p->pos[2])) * (1.0f / 4096.0f);
+            float tx = sh_particle_pos_q8_snap((float)(S->boxX + p->pos1[0])) * (1.0f / 4096.0f);
+            float ty = S->datumM - sh_particle_pos_q8_snap((float)(p->pos1[1])) * (1.0f / 4096.0f);
+            float tz = sh_particle_pos_q8_snap((float)(S->boxZ + p->pos1[2])) * (1.0f / 4096.0f);
             /* project the TAIL first (the engine's first rtps — its OTZ
              * becomes the depth), then the HEAD                              */
             float tcx = viewProj.m[0]*tx + viewProj.m[4]*ty + viewProj.m[8]*tz  + viewProj.m[12];
@@ -14779,13 +15100,13 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
                 float cDepth = 0.0f;   /* corner-0 view depth (1st rtps)  */
                 static const int sgn[4][2] = { {-1,-1}, {-1,1}, {1,-1}, {1,1} };
                 for (int k = 0; k < 4; k++) {
-                    float wx = (float)(S->boxX + p->pos[0] + sgn[k][0] * c) * (1.0f / 4096.0f);
+                    /* V44 (D-2 companion): the engine projects the corners
+                     * as Q12_TO_Q8(position0.vx -/+ colorComp) etc.
+                     * (particle.c:2907-2921) — snap the corner Q12 to the
+                     * Q8 lattice first (see sh_particle_pos_q8_snap)       */
+                    float wx = sh_particle_pos_q8_snap((float)(S->boxX + p->pos[0] + sgn[k][0] * c)) * (1.0f / 4096.0f);
                     float wy = hy;   /* the engine uses pos.vy for all 4 */
-                    float wz = (float)(S->boxZ + p->pos[2] + sgn[k][1] * c) * (1.0f / 4096.0f);
-                    float ccx = viewProj.m[0]*wx + viewProj.m[4]*wy + viewProj.m[8]*wz  + viewProj.m[12];
-                    float ccy = viewProj.m[1]*wx + viewProj.m[5]*wy + viewProj.m[9]*wz  + viewProj.m[13];
-                    float ccw = viewProj.m[3]*wx + viewProj.m[7]*wy + viewProj.m[11]*wz + viewProj.m[15];
-                    if (ccw <= 1e-6f) { ok = 0; break; }
+                    float wz = sh_particle_pos_q8_snap((float)(S->boxZ + p->pos[2] + sgn[k][1] * c)) * (1.0f / 4096.0f);
                     if (k == 0) {
                         /* v43 (E-11-3/E-16-3) engine :2911-2919 — corner 0
                          * is the splash's FIRST rtps; its stszotz is the
@@ -14795,6 +15116,10 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
                         float cvz = view.m[2]*wx + view.m[6]*wy + view.m[10]*wz + view.m[14];
                         cDepth = -cvz;
                     }
+                    float ccx = viewProj.m[0]*wx + viewProj.m[4]*wy + viewProj.m[8]*wz  + viewProj.m[12];
+                    float ccy = viewProj.m[1]*wx + viewProj.m[5]*wy + viewProj.m[9]*wz  + viewProj.m[13];
+                    float ccw = viewProj.m[3]*wx + viewProj.m[7]*wy + viewProj.m[11]*wz + viewProj.m[15];
+                    if (ccw <= 1e-6f) { ok = 0; break; }
                     float psx2 = ((ccx / ccw) + 1.0f) * 0.5f * (float)fb->w;
                     float psy2 = (1.0f - ((ccy / ccw) + 1.0f) * 0.5f) * (float)fb->h;
                     if (R->opts.ps1)
@@ -14996,7 +15321,10 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
                     float vy = view.m[1]*wx + view.m[5]*wy + view.m[9]*wz + view.m[13];
                     float vz = view.m[2]*wx + view.m[6]*wy + view.m[10]*wz + view.m[14];
                     float d = -vz;                 /* PoC forward depth (m)  */
-                    int szQ8 = (int)floorf(d * 256.0f + 0.5f);
+                    /* V44 (D-3): the engine corner depth is the GTE
+                     * RotTransPers OTZ (integer, truncating — vw_calc.c:478
+                     * uses it as screenDepth-1); no +0.5                   */
+                    int szQ8 = (int)floorf(d * 256.0f);
                     /* Engine units (vw_calc.c:619-623, cross-calibrated with
                      * the sibling Vw_AabbVisibleInScreenCheck's 0x3FFE depth
                      * guard = 63 m at Q8): transformedZ = RotTransPers*4 =
@@ -15007,8 +15335,18 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
                      * near-plane guard: corners closer than 0.875 m or
                      * behind the camera get region-flagged for the
                      * near-plane span test instead; v40: NTSC 224 not the
-                     * PAL 240).                                    */
-                    if (szQ8 > 6400) nOutNear++;    /* all-beyond-25m cull  */
+                     * PAL 240).
+                     * V45 audit (E-1): RotTransPers returns OTZ = SZ>>2
+                     * (libgte smp_02.o: mfc2 $2,$19; sra $2,$2,2), so the
+                     * engine's *4 re-quantizes to SZ & ~3 — the corner is
+                     * outside-near iff 6400 < (SZ & ~3), i.e. SZ >= 6404:
+                     * the raw SZ 6401-6403 window (1.17 cm at 25 m) was
+                     * counted by the old `szQ8 > 6400` but NOT by the
+                     * engine. Mirrors the MASK site's (cq8 & ~3) idiom
+                     * (billboard.c:263-266). The far test is unaffected
+                     * (224 is a multiple of 4: szQ8 < 224 iff (szQ8 & ~3)
+                     * < 224 — both readings agree at every value).       */
+                    if ((szQ8 & ~3) > 6400) nOutNear++;  /* all-beyond-25m cull */
                     if (szQ8 < 224) nOutFar++;     /* v40: farPlane = SCREEN_GEOM_DIST = 224 (map.c:1479) */
                     else {
                         /* on-screen region flags (screen center +/- 160/120
@@ -15116,7 +15454,14 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
              * inside the same modelOrder range + visibility check
              * (map.c:1424-1446). */
             int parentBuf = it->buffer;
-            if (parentBuf < 0 && it->isBillboard &&
+            /* v43 (E-03-1): a MERGED neighbor's BILLBOARDS_g{g}_{j} anchor
+             * must NOT inherit the MAIN room's buffer g verdict — g restarts
+             * at 0 per room (ipd2gltf.py:6423-6424), so the atoi resolves a
+             * NEIGHBOR group against the MAIN map's subcell table + camera
+             * (the trees pop with the main camera; g >= main nBuffers drops
+             * outright). Merged anchors keep parentBuf -1 -> the always-drawn
+             * branch below (the merge block's own contract).                */
+            if (parentBuf < 0 && !it->nbMerged && it->isBillboard &&
                 strncmp(it->name, "BILLBOARDS_g", 12) == 0)
                 parentBuf = atoi(it->name + 12);
             if (parentBuf < 0) {
@@ -15220,7 +15565,7 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
                     float cz = 0.0f;
                     for (int q = 0; q < nv; q++) cz += xv[it->vbase + vi[q]].z;
                     cz /= (float)nv;
-                    int cq8 = (int)floorf(cz * 256.0f + 0.5f);
+                    int cq8 = (int)floorf(cz * 256.0f);  /* V44 D-3: RotTransPers OTZ<<2 truncates (billboard.c:263-266) */
                     int cq6 = cq8 >> 2;                 /* Q8 -> Q6 (Q6>>1 == Q8>>3) */
                     if (cq6 > 32 && (cq8 & ~3) < farCullQ8) /* engine: >32, STRICT far cull */
                         bucket = cq6 >> 1;
@@ -15229,7 +15574,10 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
                      * SZ (Q8); the engine far cull drops the WHOLE quad. */
                     int mz = 0;
                     for (int q = 0; q < nv; q++) {
-                        int q8 = (int)floorf(xv[it->vbase + vi[q]].z * 256.0f + 0.5f);
+                        /* V44 (D-3): per-vertex SZ = gte_stsz3 raw FIFO
+                         * (Q8, truncating — bodyprog_80056D8C.c:526-537,
+                         * consumed at :706-730 as the MAX-vertex cull)     */
+                        int q8 = (int)floorf(xv[it->vbase + vi[q]].z * 256.0f);
                         if (q8 > mz) mz = q8;
                     }
                     if (mz > 0 && mz <= farCullQ8) {    /* engine: <=0 skip; >field_1C skip */
@@ -15387,9 +15735,22 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
             if (a->z <= 0.05f || b->z <= 0.05f || c->z <= 0.05f) continue;
             {   /* engine far cull: max vertex SZ (Q8) > field_1C -> drop
                  * (per-quad at entry creation since v15; this per-tri guard
-                 * never fires for surviving entries — defensive only)      */
+                 * is redundant for the OPAQUE/BLEND entries — their creation
+                 * test is the SAME max-vertex conversion — and kept only as
+                 * a defensive guard for the MASK/billboard entries, whose
+                 * creation test is the CENTER depth (billboard.c:263-266).
+                 * V45 audit (E-4): the GTE SZ chain TRUNCATES (RTPS
+                 * PushSZ(z>>12), swanstation gte.cpp:659) — the +0.5 round
+                 * here diverged from the entry-creation site the moment PR
+                 * #149 (D-2/D-3) lands its truncation there: a quad whose
+                 * farthest vertex sits in the [trunc==farCullQ8, frac>=0.5]
+                 * band (~1.95 mm at the fog far plane) PASSED creation but
+                 * had its triangles dropped here — a hole the engine cannot
+                 * make (one SZ integer feeds both the cull and the bucket,
+                 * bodyprog_80056D8C.c:712-733 + :855-874). Truncate here
+                 * too, keeping the guard consistent with the family.      */
                 float zm = fmaxf(a->z, fmaxf(b->z, c->z));
-                if ((int)floorf(zm * 256.0f + 0.5f) > farCullQ8) continue;
+                if ((int)floorf(zm * 256.0f) > farCullQ8) continue;
             }
             /* STP textured prim: per-texel 0x0000 holes only (v14); fogged
              * with the SAME engine formula as opaque prims (see raster_tri)
@@ -15464,13 +15825,14 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
     sh1x_water_fx_draw(fb, R, cam);
     if (getenv("FOGPOC_FXDBG"))
         fprintf(stderr, "[fx] field_0=%d lensFlareInt=%d lightModeGate=%d "
-                "fi=%d spotInt=%d nowRate=%d tgt=%d sync=%d\n",
+                "fi=%d spotInt=%d nowRate=%d tgt=%d sync=%d angZ=%d scrL=(%d,%d,%d)\n",
                 R->env->field_0, R->env->cur.flashlightLensFlareIntensity,
                 (R->env->field_0 == SHENUM_1) &&
                 (R->env->cur.flashlightLensFlareIntensity != 0),
                 R->env->flashlightIntensity, R->env->light.intensity,
                 g_flaresys.nowEffRate, g_flaresys.tgtEffRate,
-                g_flaresys.syncDrawExecF);
+                g_flaresys.syncDrawExecF, g_flaresys.scrLAngZ,
+                g_flaresys.scrLPos[0], g_flaresys.scrLPos[1], g_flaresys.scrLPos[2]);
 
     /* ---- v4: WorldGfx_2dEffectsDraw screen-brightness overlay -------------
      * Full-screen additive semi-trans G4 at the FRONT of the OT (drawn last,
