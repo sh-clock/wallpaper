@@ -345,7 +345,9 @@ public final class Constants {
     /**
      * Auto Mode time check on the DEVICE clock (Calendar.getInstance()
      * uses the device timezone). Default daytime is 06:00 (inclusive) to
-     * 18:00 (exclusive): day uses env mode 1, night uses env mode 6.
+     * 18:00 (exclusive): day uses env mode 1, night uses env mode 3
+     * (w62-E m9: the v9 F27 user-mandated default — the "night street +
+     * FLASHLIGHT" preset; the old javadoc's 6 is stale).
      */
     public static boolean isDaytime() {
       Calendar now = Calendar.getInstance();
