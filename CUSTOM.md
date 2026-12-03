@@ -424,10 +424,22 @@ swanstation source text (zero-trust — comments were never believed):
 * gte_unr_divide vs swanstation UNRDivide (gte.cpp:414-456): VERBATIM
   (overflow guard + CLZ normalization + the whole table chain).
 * The raster modulate Fix #1 (((tr>>3)*vr)>>4) confirmed present.
-* Vulkan support stack: vk/vulkan_loader.{cpp,h}, vk/types.h,
-  vk/vulkan_entry_points.h, vk/builders.cpp are BYTE-IDENTICAL to
-  swanstation; builders.h/util.{h,cpp} differ ONLY by the documented
-  include-path seam (sw_shim_deps.h shims the three util.cpp deps).
+* Vulkan support stack: vk/vulkan_loader.h, vk/types.h,
+  vk/vulkan_entry_points.h, vk/vulkan_entry_points.inl, vk/builders.cpp
+  are BYTE-IDENTICAL to swanstation; vk/vulkan_loader.cpp is NOT — it
+  differs only by the deliberate retro_atomic -> std::atomic seam (19
+  diff lines: `#include <retro_atomic.h>` -> `#include <atomic>`, the
+  two `retro_atomic_int_t vulkan_module_ref_count` declarations ->
+  `std::atomic_int vulkan_module_ref_count = {0}` (both the _WIN32 and
+  POSIX arms), 4x `retro_atomic_inc_int(&vulkan_module_ref_count)` ->
+  `vulkan_module_ref_count++` and 2x
+  `retro_atomic_fetch_sub_int(&vulkan_module_ref_count, 1) > 1` ->
+  `(--vulkan_module_ref_count) > 0`; the NDK build has no
+  libretro-common, so retro_atomic.h cannot be included — semantics
+  preserved: fetch_sub's old-value>1 is the same "refs remain" test as
+  the pre-decrement's new-value>0); builders.h/util.{h,cpp} differ ONLY
+  by the documented include-path seam (sw_shim_deps.h shims the three
+  util.cpp deps).
 * ApplyDithering GLSL (both flavors) is CHARACTER-FOR-CHARACTER
   swanstation gpu_hw_shadergen.cpp:866-880.
 * sh1_jni.c / Sh1Native.java / Sh1WallpaperService.java: clean — the
