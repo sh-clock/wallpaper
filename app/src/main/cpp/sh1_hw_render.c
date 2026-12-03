@@ -939,9 +939,19 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
             const SnowPart *p = &S->p[i];
             if (p->hide) continue;               /* engine: type_1F >= 240  */
             if (p->state == 0) continue;         /* Spawn state not drawn   */
-            float wx = (float)(S->boxX + p->pos[0]) * (1.0f / 4096.0f);
-            float wy = S->datumM - (float)(p->pos[1]) * (1.0f / 4096.0f);
-            float wz = (float)(S->boxZ + p->pos[2]) * (1.0f / 4096.0f);
+            /* world pos: engine x/z are camera-relative to the box origin;
+             * y is engine-absolute (y-down, 0 = room floor datum) -> glTF
+             * y-up: glTF_y = datumM - engine_y (datum = the walkway the
+             * camera track runs on — engine y=0, see AUDIT.md).
+             * V44 (D-2 companion): snapped to the Q8 lattice FIRST — the
+             * engine projects particlePosQ8 = Q12_TO_Q8(pos) (>>4), never
+             * the raw Q12 (see sh_particle_pos_q8_snap — fog_poc.c:14756).
+             * (w63b seam port: the engine SW loop got this in W61 0dd5787;
+             * the seam's duplicate loop was missed — same class as the
+             * W63 w4 snow-color seam miss.)                              */
+            float wx = sh_particle_pos_q8_snap((float)(S->boxX + p->pos[0])) * (1.0f / 4096.0f);
+            float wy = S->datumM - sh_particle_pos_q8_snap((float)(p->pos[1])) * (1.0f / 4096.0f);
+            float wz = sh_particle_pos_q8_snap((float)(S->boxZ + p->pos[2])) * (1.0f / 4096.0f);
             float cx = viewProj.m[0]*wx + viewProj.m[4]*wy + viewProj.m[8]*wz  + viewProj.m[12];
             float cy = viewProj.m[1]*wx + viewProj.m[5]*wy + viewProj.m[9]*wz  + viewProj.m[13];
             float cw = viewProj.m[3]*wx + viewProj.m[7]*wy + viewProj.m[11]*wz + viewProj.m[15];
@@ -1031,12 +1041,18 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
              i < S->addedCount + S->addedCount1 && i < SNOW_COUNT_MAX; i++) {
             const SnowPart *p = &S->p[i];
             if (p->state == 0) continue;          /* Spawn state not drawn  */
-            float hx = (float)(S->boxX + p->pos[0]) * (1.0f / 4096.0f);
-            float hy = S->datumM - (float)(p->pos[1]) * (1.0f / 4096.0f);
-            float hz = (float)(S->boxZ + p->pos[2]) * (1.0f / 4096.0f);
-            float tx = (float)(S->boxX + p->pos1[0]) * (1.0f / 4096.0f);
-            float ty = S->datumM - (float)(p->pos1[1]) * (1.0f / 4096.0f);
-            float tz = (float)(S->boxZ + p->pos1[2]) * (1.0f / 4096.0f);
+            /* world positions — engine Q12, y-down; glTF y = datum - y.
+             * pos = the streak HEAD (position0_0), pos1 = the TAIL.
+             * V44 (D-2 companion): Q8 lattice snap first (the engine pro-
+             * jects sp20/sp28 = Q12_TO_Q8(position1/position0), never the
+             * raw Q12 — see sh_particle_pos_q8_snap; w63b seam port, the
+             * W61 0dd5787 fix the seam's duplicate loop missed)           */
+            float hx = sh_particle_pos_q8_snap((float)(S->boxX + p->pos[0])) * (1.0f / 4096.0f);
+            float hy = S->datumM - sh_particle_pos_q8_snap((float)(p->pos[1])) * (1.0f / 4096.0f);
+            float hz = sh_particle_pos_q8_snap((float)(S->boxZ + p->pos[2])) * (1.0f / 4096.0f);
+            float tx = sh_particle_pos_q8_snap((float)(S->boxX + p->pos1[0])) * (1.0f / 4096.0f);
+            float ty = S->datumM - sh_particle_pos_q8_snap((float)(p->pos1[1])) * (1.0f / 4096.0f);
+            float tz = sh_particle_pos_q8_snap((float)(S->boxZ + p->pos1[2])) * (1.0f / 4096.0f);
             float tcx = viewProj.m[0]*tx + viewProj.m[4]*ty + viewProj.m[8]*tz  + viewProj.m[12];
             float tcy = viewProj.m[1]*tx + viewProj.m[5]*ty + viewProj.m[9]*tz  + viewProj.m[13];
             float tcw = viewProj.m[3]*tx + viewProj.m[7]*ty + viewProj.m[11]*tz + viewProj.m[15];
@@ -1092,9 +1108,14 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                 int ok = 1;
                 static const int sgn[4][2] = { {-1,-1}, {-1,1}, {1,-1}, {1,1} };
                 for (int k = 0; k < 4; k++) {
-                    float wx = (float)(S->boxX + p->pos[0] + sgn[k][0] * c) * (1.0f / 4096.0f);
-                    float wy = hy;
-                    float wz = (float)(S->boxZ + p->pos[2] + sgn[k][1] * c) * (1.0f / 4096.0f);
+                    /* V44 (D-2 companion): the engine projects the corners
+                     * as Q12_TO_Q8(position0.vx -/+ colorComp) etc.
+                     * (particle.c:2907-2921) — snap the corner Q12 to the
+                     * Q8 lattice first (see sh_particle_pos_q8_snap; w63b
+                     * seam port of the W61 fix)                           */
+                    float wx = sh_particle_pos_q8_snap((float)(S->boxX + p->pos[0] + sgn[k][0] * c)) * (1.0f / 4096.0f);
+                    float wy = hy;   /* the engine uses pos.vy for all 4 */
+                    float wz = sh_particle_pos_q8_snap((float)(S->boxZ + p->pos[2] + sgn[k][1] * c)) * (1.0f / 4096.0f);
                     float ccx = viewProj.m[0]*wx + viewProj.m[4]*wy + viewProj.m[8]*wz  + viewProj.m[12];
                     float ccy = viewProj.m[1]*wx + viewProj.m[5]*wy + viewProj.m[9]*wz  + viewProj.m[13];
                     float ccw = viewProj.m[3]*wx + viewProj.m[7]*wy + viewProj.m[11]*wz + viewProj.m[15];
