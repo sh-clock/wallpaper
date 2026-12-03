@@ -261,19 +261,36 @@ public final class Sh1Camdat {
           continue;   // path traversal attempt or empty — skipped
         }
         Model model = new Model(file);
-        model.fogOn = m.optBoolean("fogon", false);
-        model.nightOn = m.optBoolean("nighton", false);
+        model.fogOn = strictBool(m, "fogon", false);
+        model.nightOn = strictBool(m, "nighton", false);
         JSONObject env = m.optJSONObject("env");
         if (env != null) {
           JSONArray pair = env.optJSONArray("pair");
-          if (pair != null && pair.length() >= 2) {
-            model.envPair0 = clamp(pair.optInt(0, -1), -1, 20);
-            model.envPair1 = clamp(pair.optInt(1, -1), -1, 20);
+          /* W63 (s6 MINOR-3, the v43 E-04-1/WAJ-16(1) class): EXACTLY 2
+           * elements, both JSON numbers — the engine's pair gate (fog_poc.c:
+           * pair->count == 2 + JV_NUM on both elements) and the editor's
+           * (camtrack.html sanitizeEnv: Array.isArray && length === 2 &&
+           * typeof === 'number') DROP a 3+-element or wrong-typed pair;
+           * org.json's optInt coerced "6" -> 6 and the old >= 2 kept the
+           * first two of a 3-element pair — the UI then showed env rows
+           * the engine never boots. */
+          if (pair != null && pair.length() == 2
+              && pair.opt(0) instanceof Number && pair.opt(1) instanceof Number) {
+            model.envPair0 = clamp(((Number) pair.opt(0)).intValue(), 0, 20);
+            model.envPair1 = clamp(((Number) pair.opt(1)).intValue(), 0, 20);
           }
-          model.weatherTarget = clamp(env.optInt("weatherTarget", -1), -1, 8);
+          /* W63 (s6 MINOR-3): strict-number reads — org.json's optInt
+           * coerces a string "5" to 5 where the engine's JV_NUM gate and
+           * the editor's typeof === 'number' treat it as ABSENT; a
+           * hand-edited camdat then made this listing disagree with the
+           * engine by one notch. Accepted values clamp exactly like the
+           * strict Java twin CamtrackDoc (weatherTarget -1..8,
+           * dayEnv/nightEnv 0..20 for present values, -1 = the absent
+           * sentinel). */
+          model.weatherTarget = strictClamp(env, "weatherTarget", -1, -1, 8);
           // v9.6 (Camtrack v13): the Auto-Mode day/night presets
-          model.envDay = clamp(env.optInt("dayEnv", -1), -1, 20);
-          model.envNight = clamp(env.optInt("nightEnv", -1), -1, 20);
+          model.envDay = strictClamp(env, "dayEnv", -1, 0, 20);
+          model.envNight = strictClamp(env, "nightEnv", -1, 0, 20);
         }
         JSONArray tracks = m.optJSONArray("tracks");
         if (tracks != null) {
@@ -285,14 +302,14 @@ public final class Sh1Camdat {
             model.tracks.add(new Track(
                 tr.optString("id", ""),
                 tr.optString("name", "Track"),
-                tr.optBoolean("enabled", true),
+                strictBool(tr, "enabled", true),
                 // v9.5 (Camtrack v12): the per-track weather data — strict
                 // number clamped to the engine's 0..8 D0B18 range, -1 absent
-                clamp(tr.optInt("weatherTarget", -1), -1, 8),
+                strictClamp(tr, "weatherTarget", -1, -1, 8),
                 // v9.6 (Camtrack v13): the per-track day/night env
                 // overrides — strict numbers clamped to 0..20, -1 absent
-                clamp(tr.optInt("envDay", -1), -1, 20),
-                clamp(tr.optInt("envNight", -1), -1, 20)
+                strictClamp(tr, "envDay", -1, 0, 20),
+                strictClamp(tr, "envNight", -1, 0, 20)
             ));
           }
         }
@@ -318,6 +335,25 @@ public final class Sh1Camdat {
 
   private static int clamp(int v, int lo, int hi) {
     return v < lo ? lo : (v > hi ? hi : v);
+  }
+
+  /**
+   * W63 (s6 MINOR-3): strict-typed readers mirroring the engine's gates —
+   * the C (fog_poc.c camdat_load) requires JV_NUM/JV_BOOL per field and the
+   * editor (camtrack.html sanitizeEnv/sanitizeTrack) the typeof equivalent;
+   * org.json's optInt/optBoolean COERCE wrong-typed values ("5" -> 5,
+   * "true" -> true), which made this UI listing/selection disagree with
+   * the engine on hand-edited camdats. A wrong-typed value takes the
+   * default here exactly like the engine treats it as absent.
+   */
+  private static boolean strictBool(JSONObject o, String key, boolean def) {
+    Object v = o.opt(key);
+    return v instanceof Boolean ? (Boolean) v : def;
+  }
+
+  private static int strictClamp(JSONObject o, String key, int def, int lo, int hi) {
+    Object v = o.opt(key);
+    return v instanceof Number ? clamp(((Number) v).intValue(), lo, hi) : def;
   }
 
   /** BYOA check: which models have their GLB in the device-protected sh1 dir */
