@@ -45,10 +45,10 @@ FAMILIES = [
     ("kickSwing",                      "SUFE00",  "kickSwing",    None, "ab"),
     ("slideDoor/ERFDFE",               "ERFDFE",  "slideDoor",    None, "ab"),
     ("slideDoor/HP0100",               "HP0100",  "slideDoor",    None, "ab"),
-    ("scrollBelt",                     "ER02FC",  "scrollBelt",  "REAL_HID", "ab"),
     ("stoneChoreo/ERFCFC",             "ERFCFC",  "stoneChoreo",  "STONE1_H", "seq"),
+    ("stoneChoreo/ER02FC (the belt-room stone)", "ER02FC", "stoneChoreo", "REAL_HID", "seq"),
     ("binSpin",                        "ER03FD",  "binSpin",      None, "ab"),
-    ("gravityScatter",                 "ER01FE",  "gravityScatter",None, "ab"),
+    ("gravityScatter",                 "ER01FE",  "gravityScatter",None, "boot"),
     ("fallOnce",                       "SPU03FD", "fallOnce",      None, "ab"),
     ("translate",                      "ER0201",  "translate",     None, "ab"),
     ("rngWalk",                        "DRU0100", "rngWalk",      None, "ab"),
@@ -56,11 +56,12 @@ FAMILIES = [
     ("lightFlicker",                        "SU00FF",  "lightFlicker", None, "seq"),
     ("spinConst",                      "SU00FF",  "spinConst",    None, "ab"),
     ("particles/waterfall SUFFFE",     "SUFFFE",  "particles",    None, "waterfall"),
-    ("cutscene/ER00FE (demo gates)",   "ER00FE",  "cutscene",     None, "ab"),
+    ("cutscene/ER00FE (demo gates)",   "ER00FE",  "cutscene",     None, "boot"),
     ("waterFloor (the sewer water)",   "DR01FE",  "waterFloor",   None, "ab"),
 ]
 SKIP = {
     "sineBob": "the UMA horse models are NOT in the room IPD (the game streams them; the rip lacks the file) — the ripper emits MISSING_OBJECT placeholders; the driver + its mvMaster accumulator are exercised by the carouselSpin pass (the same master table)",
+    "scrollBelt": "the belt riders (REAL/URA/UNDER) are ENDING-SEQUENCE flag-gated on the PS1 (map7_s03_3.c:8290-8345: WorldObjects_Add(Real/Ura/Under) only under D_800F4818/19/1A — runtime globals the ending state machine raises) — NOTHING belt-shaped draws at plain boot, so a visual A/B of the belt is impossible engine-truthfully. The family's pre-W66 green was the MAP7 transient boot rain (masked at the camdat layer by the bootWeather-0 fix this suite now runs under), never the belt. The scroll counter tick itself stays engine-true (fog_poc.c case 20 advances D_800F48A4 unconditionally); the room's VISIBLE animation (the stoneChoreo floor stone, 1s cycle) is now covered by its own family below",
 }
 
 def glb_json(p):
@@ -254,6 +255,30 @@ for name, room, driver, hint, mode in FAMILIES:
         # tolerating the corrected distant-family coverage.
         verdict = 'PASS' if maxd > 0.02 else 'FAIL (static)'
         results.append((name, room, verdict + ' [seq max-diff]', maxd))
+        continue
+    if mode == 'boot':
+        # W66: the BOOT ONE-SHOT families (gravityScatter beans, cutscene
+        # door-fly) complete their motion inside the first ~0.4 s of session
+        # time and then REST — the old t=1 vs t=11 A/B could only see them
+        # via the (now-masked) MAP7 transient boot rain, never the driver.
+        # Measured on the PR branch: ER01FE 42% @ [0,0.4] then 0.000% for
+        # every window after t=0.4; ER00FE 89% @ [0,0.4] then 0.000%.
+        # Early window (0.05, 0.45): mid-flight vs settled.
+        ok = True
+        for t, fn in ((0.05, f'b_{room}_t005.png'), (0.45, f'b_{room}_t045.png')):
+            r = run_shot(glbp, camargs, t, fn)
+            if r.returncode != 0:
+                results.append((name, room, 'RUN FAIL: ' + r.stderr.strip()[-100:], 0.0)); ok = False; break
+        if not ok: continue
+        p1 = os.path.join(POC, 'shots', f'b_{room}_t005.png')
+        p2 = os.path.join(POC, 'shots', f'b_{room}_t045.png')
+        if not os.path.exists(p1) or not os.path.exists(p2):
+            results.append((name, room, 'NO OUTPUT', 0.0)); continue
+        pct = diff_pct(p1, p2)
+        verdict = 'PASS' if pct > 0.05 else 'FAIL (static)'
+        results.append((name, room, verdict + ' [boot one-shot]', pct))
+        Image.open(p1).save(os.path.join(OUT, f'b_{room}_t005.png'))
+        Image.open(p2).save(os.path.join(OUT, f'b_{room}_t045.png'))
         continue
     ok = True
     for t, fn in ((1, f'a_{room}_t1.png'), (11, f'a_{room}_t11.png')):
