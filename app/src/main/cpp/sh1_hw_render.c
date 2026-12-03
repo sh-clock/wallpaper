@@ -956,14 +956,45 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                 gte_snap_screen(&sx, &sy, R->enginePixScale, R->enginePixScaleY);
 
             int otz = (int)floorf(depth * 64.0f);   /* w10 (V44 D-2): stszotz truncates (sra 2) — no +0.5 */
-            int snowBase = R->env ? sh_env_snow_base(R->env)[0] : SNOW_PRIM_BASE;
-            int prim = (int)((unsigned)(snowBase -
+            /* The flake prim color — decomp particle.c:2590-2599, BOTH
+             * branches: D_800C39A0 == 1||4 grades ONE channel (SnowColor.r
+             * minus the fog term -> gray); every OTHER drawCase carries
+             * the FULL WorldEnv SnowColor r/g/b — the COLORED path (e.g.
+             * ER03FD {9,9} field_16=3 -> drawCase 3 -> {64,32,16} amber).
+             * v4: SnowColor = func_8003EDB8 = field_1C[isFlashlightOn]
+             * .field_21 (the slot by flashlight BOOLEAN — instant flip,
+             * NOT blended).
+             * Engine stores into u8 — the ==1||4 subtraction can wrap
+             * past ~13.7m; exact u8 semantics kept (1px additive far
+             * flakes — engine behaviour, see AUDIT.md).
+             * (w4 twin-seam note: this HW copy of the snow emit loop
+             * MUST track render_frame's — fog_poc.c:14988-15030 is the
+             * twin source of truth for this block.)                          */
+            int primR, primG, primB;
+            if (S->drawCase == 1 || S->drawCase == 4) {
+                int snowBase = R->env ? sh_env_snow_base(R->env)[0]
+                                      : SNOW_PRIM_BASE;
+                int prim = (int)((unsigned)(snowBase -
                               (engine_fog_80055A50(R->fog, otz) >> 2)) & 0xFFu);
+                primG = primB = primR = prim;
+            } else {
+                /* particle.c:2594-2599 — the colored path verbatim: full
+                 * SnowColor r/g/b, no fog term. SNOW_PRIM_BASE fallback =
+                 * MAP_EFFECTS_INFOS[1].field_21 {48,48,48} (all-equal —
+                 * the no-env boot is gray either way).                    */
+                const uint8_t *snowCol = R->env ? sh_env_snow_base(R->env)
+                                               : NULL;
+                primR = snowCol ? snowCol[0] : SNOW_PRIM_BASE;
+                primG = snowCol ? snowCol[1] : SNOW_PRIM_BASE;
+                primB = snowCol ? snowCol[2] : SNOW_PRIM_BASE;
+            }
             int zHalf = otz >> 1;
             if (p->state >= 2) {
                 if (p->state < 31) {
-                    prim -= (prim * (int)p->state) >> 5;   /* resting fade  */
-                    prim &= 0xFF;                          /* engine u8     */
+                    primR -= (primR * (int)p->state) >> 5;  /* resting fade  */
+                    primG -= (primG * (int)p->state) >> 5;
+                    primB -= (primB * (int)p->state) >> 5;
+                    primR &= 0xFF; primG &= 0xFF; primB &= 0xFF; /* engine u8 */
                 } else {
                     continue;              /* engine resets state and returns */
                 }
@@ -978,7 +1009,8 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
             pe.fd.sx = (int)sx; pe.fd.sy = (int)sy;
             pe.fd.sizePx = size * snowScale;
             pe.fd.u0t = u0t; pe.fd.clutRow = clutRow;
-            pe.fd.prim = prim; pe.fd.depth = depth;
+            pe.fd.primR = primR; pe.fd.primG = primG; pe.fd.primB = primB;
+            pe.fd.depth = depth;
             post[nPost++] = pe; nFlake++;
 
             if (R->snowDump) {
@@ -987,9 +1019,9 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                           ? -1 : (fd_depth_ge_z(depth, fb, px, py) ? 1 : 0);
                 fprintf(R->snowDump,
                         "flake i=%d state=%d wx=%.3f wy=%.3f wz=%.3f sx=%d sy=%d "
-                        "depth=%.3f otz=%d clut=%d prim=%d occ=%d\n",
+                        "depth=%.3f otz=%d clut=%d prim=%d,%d,%d occ=%d\n",
                         i, p->state, wx, wy, wz, px, py, depth, otz, clutRow,
-                        prim, occ);
+                        primR, primG, primB, occ);
             }
         }
 
