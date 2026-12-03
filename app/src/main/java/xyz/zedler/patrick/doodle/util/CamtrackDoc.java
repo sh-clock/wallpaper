@@ -886,7 +886,7 @@ public final class CamtrackDoc {
         tr.pitchMaxDeg = CamtrackJson.jnum(raw, "pitchMaxDeg", 10);
         /* v48 WAJ-16 (4): the v45 F-1 round-trip fix — the C parses
          * lookMode BEFORE the type switch (fog_poc.c:3607-3614) and the
-         * JS twin (camtrack.html:7032, 7077-7078) parses the trio for fixed too;
+         * JS twin (camtrack.html:7182-7184) parses the trio for fixed too;
          * normalDirection / lazyRateDegS are already parsed for every
          * type above. The fixed domain is the same list as line/polyline. */
         tr.lookMode = pickLook(raw, TYPE_FIXED);
