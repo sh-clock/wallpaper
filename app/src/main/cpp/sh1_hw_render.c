@@ -1443,9 +1443,13 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                                (VC->sx - VA->sx) * (VB->sy - VA->sy);
                     if (n1 >= 0.0f) {
                         const RVert *VD = xv + it->vbase + vi[3];
-                        float n2 = (VD->sx - VA->sx) * (VB->sy - VA->sy) -
-                                   (VB->sx - VA->sx) * (VD->sy - VA->sy);
-                        if (n2 >= 0.0f) bad = 1;
+                        /* engine: gte_ldsxy0(xy[v3]) then nclip ->
+                         * NCLIP(v3,v1,v2) = cross(v1-v3, v2-v3), anchored
+                         * at v3 (=D). With the v11 emission
+                         * vi=(v0,v2,v1,v3): B=v2, C=v1, D=v3. */
+                        float n2 = (VC->sx - VD->sx) * (VB->sy - VD->sy) -
+                                   (VB->sx - VD->sx) * (VC->sy - VD->sy);
+                        if (n2 >= 0.0f) bad = 1;   /* engine: quad skipped */
                     }
                 }
             }
