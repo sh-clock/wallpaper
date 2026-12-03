@@ -1039,15 +1039,25 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
             if (R->opts.ps1)
                 gte_snap_screen(&tsx, &tsy, R->enginePixScale, R->enginePixScaleY),
                 gte_snap_screen(&hsx, &hsy, R->enginePixScale, R->enginePixScaleY);
-            int otz = (int)floorf(tDepth * 64.0f);   /* w10 (V44 D-2): gte_stszotz truncates — no +0.5 */
+            /* GTE SZ = Q8 view depth; OTZ (stszotz) = SZ>>2 -> 64/m; the
+             * engine's STREAK/DRIP depth comes from the FIRST projection
+             * (the tail); the SPLASH overrides bucket/clut/depth with its
+             * own corner-0 projection below (particle.c:2907-2932).
+             * V44 (D-2): the chain truncates — no +0.5 (snow note above);
+             * particle.c:2785 gte_stszotz then :2809 depth >>= 1.
+             * v43 (E-11-3/E-16-3): the cull is PER-BRANCH on each branch's
+             * OWN depth (engine :2813 streak / :2993 splash / :3084 drip) —
+             * NOT a shared gate                        */
+            int otz = (int)floorf(tDepth * 64.0f);
             int zHalf = otz >> 1;
-            if (!(zHalf > 32 && zHalf < 2047)) continue;
             int clutRow = (zHalf > 63 && zHalf < 256)
                               ? 104 + (zHalf >> 5) : 104;
             PostEnt pe;
             memset(&pe, 0, sizeof(pe));
             pe.bucket = zHalf; pe.seq = seq++; pe.item = -1; pe.tri0 = -1; pe.ntri = 0;
             if (p->state == 1) {
+                /* engine :2813 — cull on the TAIL depth (first rtps)    */
+                if (!(zHalf > 32 && zHalf < 2047)) continue;
                 int r, g, b;
                 if (S->drawCase == 1 || S->drawCase == 4) {
                     int base = R->env ? sh_env_rain_base(R->env)[0] : 14;
@@ -1069,11 +1079,15 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                 post[nPost++] = pe; nFlake++;
             } else if (p->type == 2 || p->type == 242) {
                 if (p->state >= 17) continue;
-                int sp64 = (S->rainIntensity < 27000) ? 3 :
-                           (S->rainIntensity < 135000) ? 4 : 5;
+                /* sp64: the splash growth rate — the tier snapshotted at
+                 * the HEAD of snow_tick (engine particle.c:839-854,
+                 * PRE-ramp: tier of E32D0 after the previous tick's ramp,
+                 * 1393-1394 — not the current post-ramp intensity)       */
+                int sp64 = S->sp64;
                 int c = p->state << sp64;
                 int cx[4], cy[4];
                 int ok = 1;
+                float cDepth = 0.0f;   /* corner-0 view depth (1st rtps)  */
                 static const int sgn[4][2] = { {-1,-1}, {-1,1}, {1,-1}, {1,1} };
                 for (int k = 0; k < 4; k++) {
                     /* V44 (D-2 companion): the engine projects the corners
@@ -1084,6 +1098,15 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                     float wx = sh_particle_pos_q8_snap((float)(S->boxX + p->pos[0] + sgn[k][0] * c)) * (1.0f / 4096.0f);
                     float wy = hy;   /* the engine uses pos.vy for all 4 */
                     float wz = sh_particle_pos_q8_snap((float)(S->boxZ + p->pos[2] + sgn[k][1] * c)) * (1.0f / 4096.0f);
+                    if (k == 0) {
+                        /* v43 (E-11-3/E-16-3) engine :2911-2919 — corner 0
+                         * is the splash's FIRST rtps; its stszotz is the
+                         * splash's depth (NOT the streak tail). Computed
+                         * from the Q8-SNAPPED corner (the engine's rtps
+                         * input is Q12_TO_Q8(position0.vx - colorComp))    */
+                        float cvz = view.m[2]*wx + view.m[6]*wy + view.m[10]*wz + view.m[14];
+                        cDepth = -cvz;
+                    }
                     float ccx = viewProj.m[0]*wx + viewProj.m[4]*wy + viewProj.m[8]*wz  + viewProj.m[12];
                     float ccy = viewProj.m[1]*wx + viewProj.m[5]*wy + viewProj.m[9]*wz  + viewProj.m[13];
                     float ccw = viewProj.m[3]*wx + viewProj.m[7]*wy + viewProj.m[11]*wz + viewProj.m[15];
@@ -1096,6 +1119,17 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                     cy[k] = (int)psy2;
                 }
                 if (!ok) continue;
+                /* v43 (E-11-3/E-16-3): engine :2932/:2993/:2999-3005/:3042 —
+                 * the splash's OT bucket, CLUT row and occlusion depth come
+                 * from CORNER 0 (its own first rtps), never the streak tail;
+                 * the quantization TRUNCATES (V44 D-2 — no +0.5 in the SZ
+                 * chain) */
+                otz = (int)floorf(cDepth * 64.0f);
+                zHalf = otz >> 1;
+                if (!(zHalf > 32 && zHalf < 2047)) continue;
+                clutRow = (zHalf > 63 && zHalf < 256)
+                              ? 104 + (zHalf >> 5) : 104;
+                pe.bucket = zHalf;   /* engine :3042 — addPrim at corner-0 depth */
                 int cc = c >> (sp64 - 3);
                 int color = 0x80 - cc;
                 int r = color, g = color, b = color;
@@ -1113,10 +1147,12 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                 pe.rfd.x3 = cx[3]; pe.rfd.y3 = cy[3];
                 pe.rfd.clutRow = clutRow;
                 pe.rfd.primR = r; pe.rfd.primG = g; pe.rfd.primB = b;
-                pe.rfd.depth = tDepth;
+                pe.rfd.depth = cDepth;
                 post[nPost++] = pe; nFlake++;
             } else {
                 if (p->state >= 49) continue;
+                /* engine :3084 — cull on the TAIL depth (first rtps)    */
+                if (!(zHalf > 32 && zHalf < 2047)) continue;
                 int cc = (p->state < 31) ? (int)p->state : 0x20;
                 pe.kind = 4;
                 pe.rfd.x0 = (int)tsx; pe.rfd.y0 = (int)tsy;  /* tail */
