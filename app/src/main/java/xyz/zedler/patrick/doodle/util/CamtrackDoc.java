@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p><b>Parse</b> mirrors the v13 editor's {@code sanitizeDoc()} /
  * {@code sanitizeTrack()} (which the ENGINE's own camdat parser in
- * cpp/fog_poc.c mirrors field-for-field): per-field defaults, strict-number
+ * cpp/sh1_camdat.c mirrors field-for-field): per-field defaults, strict-number
  * presence rules, the same clamps (fov 5..140, lazyRate 1..720, speed
  * floors, radius/size floors, turns 0.05..20, lanes round-then-clamp
  * 2..64, weatherTarget -1..8 (V53: -1 = un-authored — the boot recipe
@@ -256,7 +256,7 @@ public final class CamtrackDoc {
         case TYPE_FIXED:
           /* v48 WAJ-16 (4): the v45 F-1 domain — the same list as
            * line/polyline (camdat_parse_look_typed's fixed row:
-           * def = LOOK_PATH, allowCenter = 0, fog_poc.c:3549). The
+           * def = LOOK_PATH, allowCenter = 0, sh1_camdat.c:159). The
            * editor UI still hides the look picker for fixed tracks
            * (its own !TYPE_FIXED guard in CamtrackEditorActivity). */
           return new String[]{LOOK_PATH, LOOK_LAZY, LOOK_POINT, LOOK_FIXED,
@@ -674,7 +674,7 @@ public final class CamtrackDoc {
     }
     /* V53 (W58 F2): weatherTarget -1..8 — -1 = nothing authored (no
      * runtime D0B18 transition armed; the C twin keeps -1 as absent too,
-     * fog_poc.c:3880-3890). The old 0..8 clamp coerced an authored -1
+     * sh1_camdat.c:410, 492-494). The old 0..8 clamp coerced an authored -1
      * into 0 = an explicit weather-off (a spurious transition-to-none). */
     if (CamtrackJson.isNum(CamtrackJson.jget(e, "weatherTarget"))) {
       env.weatherTarget = clampInt(
@@ -704,7 +704,7 @@ public final class CamtrackDoc {
       env.engine = (Boolean) CamtrackJson.jget(e, "engine");
     }
     /* v48 WAJ-16 (6): the anims demo toggle — boolean-only, else absent
-     * (the JS twin camtrack.html:6936 and the C, fog_poc.c:3915) */
+     * (the JS twin camtrack.html:6936 and the C, sh1_camdat.c:519) */
     if (CamtrackJson.isBool(CamtrackJson.jget(e, "animsDemo"))) {
       env.animsDemo = (Boolean) CamtrackJson.jget(e, "animsDemo");
     }
@@ -735,7 +735,7 @@ public final class CamtrackDoc {
     tr.enabled = CamtrackJson.jbool(raw, "enabled", true);
     tr.fovDeg = clamp(CamtrackJson.jnum(raw, "fovDeg", 60), 5, 140);
     /* V53 (W58 F2): -1..8 like the env-level field (camtrack.html:7007-
-     * 7008, the C track parse fog_poc.c:3621-3634) — an authored -1 means
+     * 7008, the C track parse sh1_camdat.c:225-236) — an authored -1 means
      * "nothing armed, the boot recipe persists" and must round-trip. */
     tr.weatherTarget = optionalClamp(raw, "weatherTarget", -1, 8);
     tr.envDay = optionalClamp(raw, "envDay", 0, 20);
@@ -783,7 +783,7 @@ public final class CamtrackDoc {
       }
       case TYPE_CURVE:
       case TYPE_POLYLINE: {
-        /* v48 WAJ-16 (3): fog_poc.c:3691-3705 / the JS twin (camtrack.html:7065-7072) —
+        /* v48 WAJ-16 (3): sh1_camdat.c:296-302 / the JS twin (camtrack.html:7065-7072) —
          * the <2 / >64 tests apply to the RAW points[] count and ONE
          * coerced slot is kept per RAW entry (a malformed entry -> the
          * [0,1,0] default anchor). The old drop-then-validate dropped the
@@ -866,7 +866,7 @@ public final class CamtrackDoc {
       }
       default: {  // fixed
         /* v40 audit (B-B10, ported to the Java twin by the v45 audit H-2):
-         * the C parser's default is {1,1,0} (fog_poc.c:3776
+         * the C parser's default is {1,1,0} (sh1_camdat.c:380
          * `if (!jvec3(raw, "position", p)) { p[0] = 1; p[1] = 1; p[2] = 0; }`)
          * and the reference editor's (camtrack.html:7166-7170) — the old [0,1,0]
          * was the only default mismatch: a hand-edited fixed track without
@@ -885,7 +885,7 @@ public final class CamtrackDoc {
         tr.pitchMinDeg = CamtrackJson.jnum(raw, "pitchMinDeg", -10);
         tr.pitchMaxDeg = CamtrackJson.jnum(raw, "pitchMaxDeg", 10);
         /* v48 WAJ-16 (4): the v45 F-1 round-trip fix — the C parses
-         * lookMode BEFORE the type switch (fog_poc.c:3607-3614) and the
+         * lookMode BEFORE the type switch (sh1_camdat.c:217) and the
          * JS twin (camtrack.html:7182-7184) parses the trio for fixed too;
          * normalDirection / lazyRateDegS are already parsed for every
          * type above. The fixed domain is the same list as line/polyline. */
@@ -1096,7 +1096,7 @@ public final class CamtrackDoc {
          * same lookMode / normalDirection / lazyRateDegS trio every other
          * type emits (camtrack.html:6873-6875). lookAt is deliberately
          * NOT written (the C's fixed parse never reads it,
-         * fog_poc.c:3774-3798); a makeTrack fixed track (lookMode null)
+         * sh1_camdat.c:378-402); a makeTrack fixed track (lookMode null)
          * writes nothing, like the JS's undefined dropping out of
          * JSON.stringify. */
         if (tr.lookMode != null) {
@@ -1457,11 +1457,11 @@ public final class CamtrackDoc {
 
   /**
    * vec3(v, def) — the ELEMENT-WISE jvec3 rule (the JS twin,
-   * camtrack.html:6984-6989, mirrors the C, fog_poc.c:612-619): ANY
+   * camtrack.html:6984-6989, mirrors the C, sh1_json.c:314-321): ANY
    * array with >= 3 elements is accepted and read element-wise —
    * number -> itself, true -> 1, anything else (string / false / null /
    * array / object) -> 0, exactly the C's calloc'd JValue.num
-   * (fog_poc.c:384, 519, 542). The old all-or-nothing rule defaulted
+   * (sh1_json.c:26-29, 162, 184-186). The old all-or-nothing rule defaulted
    * the WHOLE vector when any element was not a finite Double (e.g.
    * end: [5,"x",7] -> JS/C [5,0,7] vs the old Java default); def now
    * applies only when the value is not a >=3-element array.
