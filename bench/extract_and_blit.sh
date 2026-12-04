@@ -1,7 +1,15 @@
 #!/bin/bash
 # extract_and_blit.sh — v10.1 Phase I: extract the STRICT CENTER-CROP
 # presentation code (the crop statics + sh1_android_set_crop + and_blit)
-# VERBATIM from fog_poc.c into a header the desktop test compiles against.
+# VERBATIM from the engine's Android surface backend into a header the
+# desktop test compiles against.
+#
+# W67 note: the W66 core separation turned fog_poc.c into a 37-line unity
+# stub that #includes the 24 sh1_*.c components; the Android surface
+# backend (and_blit + the crop seam) now lives in sh1_main.c — the stub's
+# LAST include — so that component is this extractor's source. Compiling
+# the stub itself would work too (same TU), but the brace-counted
+# extraction runs on plain file text, so it names the component directly.
 #
 # Extraction is BRACE-COUNTED (not line-number based) so it stays valid
 # as the source evolves; the generated header records the source lines
@@ -11,10 +19,12 @@
 # usage: extract_and_blit.sh [src] [out] [legacy]
 #   legacy = "legacy" extracts the v10.0-baseline math (and_clear_* +
 #   and_blit) for the contrast assertions that prove the test battery
-#   would have caught the v10.0 bugs.
+#   would have caught the v10.0 bugs. (The v10.0 functions no longer
+#   exist anywhere in the tree — historical contrast reference only.)
 set -e
-SRC="${1:-/home/z/my-project/v10_1/sh1-wallpaper-doodle/app/src/main/cpp/fog_poc.c}"
-OUT="${2:-/home/z/my-project/v10_1/bench/and_blit_extracted.h}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SRC="${1:-$ROOT/app/src/main/cpp/sh1_main.c}"
+OUT="${2:-$ROOT/bench/and_blit_extracted.h}"
 MODE="${3:-new}"
 [ -f "$SRC" ] || { echo "missing source: $SRC" >&2; exit 1; }
 
@@ -43,7 +53,7 @@ if [ "$MODE" = "legacy" ]; then
     echo
     cat /tmp/and_blit_block.c
   } > "$OUT"
-  echo "EXTRACTED (legacy): $OUT  [$SRC:$START-$END, $(wc -l < /tmp/and_blit_block.c) lines]"
+  echo "EXTRACTED (legacy): $OUT  [$(basename "$SRC"):$START-$END, $(wc -l < /tmp/and_blit_block.c) lines]"
   exit 0
 fi
 
@@ -98,5 +108,5 @@ BLIT_END=$((BLIT_START + $(wc -l < /tmp/and_blit_block.c) - 1))
 } > "$OUT"
 
 echo "EXTRACTED: $OUT"
-echo "  crop state:  fog_poc.c:$CROP_START-$CROP_END ($(wc -l < /tmp/and_crop_block.c) lines)"
-echo "  and_blit:    fog_poc.c:$BLIT_START-$BLIT_END ($(wc -l < /tmp/and_blit_block.c) lines)"
+echo "  crop state:  $(basename "$SRC"):$CROP_START-$CROP_END ($(wc -l < /tmp/and_crop_block.c) lines)"
+echo "  and_blit:    $(basename "$SRC"):$BLIT_START-$BLIT_END ($(wc -l < /tmp/and_blit_block.c) lines)"
