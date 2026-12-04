@@ -966,7 +966,9 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
             if (R->opts.ps1)
                 gte_snap_screen(&sx, &sy, R->enginePixScale, R->enginePixScaleY);
 
-            int otz = (int)floorf(depth * 64.0f);   /* w10 (V44 D-2): stszotz truncates (sra 2) — no +0.5 */
+            /* GTE: SZ = Q8 view depth (256/m); OTZ (stszotz) = SZ>>2 = 64/m;
+             * w10 (V44 D-2): stszotz is an arithmetic >>2 (truncate) — no +0.5 */
+            int otz = (int)floorf(depth * 64.0f);
             /* The flake prim color — decomp particle.c:2590-2599, BOTH
              * branches: D_800C39A0 == 1||4 grades ONE channel (SnowColor.r
              * minus the fog term -> gray); every OTHER drawCase carries
@@ -979,8 +981,10 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
              * past ~13.7m; exact u8 semantics kept (1px additive far
              * flakes — engine behaviour, see AUDIT.md).
              * (w4 twin-seam note: this HW copy of the snow emit loop
-             * MUST track render_frame's — fog_poc.c:14988-15030 is the
-             * twin source of truth for this block.)                          */
+             * MUST track render_frame's — sh1_water.c:1983-2078 (the
+             * split twin's snow emit loop; the old cite fog_poc.c:14988-
+             * 15030 was the pre-split monolith) is the twin source of
+             * truth for this block.)                                */
             int primR, primG, primB;
             if (S->drawCase == 1 || S->drawCase == 4) {
                 int snowBase = R->env ? sh_env_snow_base(R->env)[0]
@@ -1024,6 +1028,7 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
             pe.fd.depth = depth;
             post[nPost++] = pe; nFlake++;
 
+            /* FOGPOC_SNOWDUMP: debug — flake world/screen/occlusion state */
             if (R->snowDump) {
                 int px = (int)sx, py = (int)sy;
                 int occ = (px < 0 || px >= fb->w || py < 0 || py >= fb->h)
@@ -1054,6 +1059,8 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
             float tx = sh_particle_pos_q8_snap((float)(S->boxX + p->pos1[0])) * (1.0f / 4096.0f);
             float ty = S->datumM - sh_particle_pos_q8_snap((float)(p->pos1[1])) * (1.0f / 4096.0f);
             float tz = sh_particle_pos_q8_snap((float)(S->boxZ + p->pos1[2])) * (1.0f / 4096.0f);
+            /* project the TAIL first (the engine's first rtps — its OTZ
+             * becomes the depth), then the HEAD                              */
             float tcx = viewProj.m[0]*tx + viewProj.m[4]*ty + viewProj.m[8]*tz  + viewProj.m[12];
             float tcy = viewProj.m[1]*tx + viewProj.m[5]*ty + viewProj.m[9]*tz  + viewProj.m[13];
             float tcw = viewProj.m[3]*tx + viewProj.m[7]*ty + viewProj.m[11]*tz + viewProj.m[15];
@@ -1083,22 +1090,25 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
              * NOT a shared gate                        */
             int otz = (int)floorf(tDepth * 64.0f);
             int zHalf = otz >> 1;
+            /* clut: far 0x1A30 (row 104) / mid rows 104+(depth>>5) */
             int clutRow = (zHalf > 63 && zHalf < 256)
                               ? 104 + (zHalf >> 5) : 104;
             PostEnt pe;
             memset(&pe, 0, sizeof(pe));
             pe.bucket = zHalf; pe.seq = seq++; pe.item = -1; pe.tri0 = -1; pe.ntri = 0;
             if (p->state == 1) {
+                /* ---- falling streak (Particle_RainDraw state 1) ---- */
                 /* engine :2813 — cull on the TAIL depth (first rtps)    */
                 if (!(zHalf > 32 && zHalf < 2047)) continue;
                 int r, g, b;
                 if (S->drawCase == 1 || S->drawCase == 4) {
+                    /* color = E325C.r - (func_80055A50(OTZ) >> 5), u8 wrap */
                     int base = R->env ? sh_env_rain_base(R->env)[0] : 14;
                     r = g = b = (int)((unsigned)(base -
                         (engine_fog_80055A50(R->fog, otz) >> 5)) & 0xFFu);
                 } else {
                     const uint8_t *base = R->env ? sh_env_rain_base(R->env)
-                                                 : NULL;
+                                                 : /* field_25 default */ NULL;
                     r = base ? base[0] : 14;
                     g = base ? base[1] : 14;
                     b = base ? base[2] : 30;
@@ -1111,13 +1121,16 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                 pe.rfd.depth = tDepth;
                 post[nPost++] = pe; nFlake++;
             } else if (p->type == 2 || p->type == 242) {
+                /* ---- landing splash (type 2/242, state 2..16) ---- */
                 if (p->state >= 17) continue;
                 /* sp64: the splash growth rate — the tier snapshotted at
                  * the HEAD of snow_tick (engine particle.c:839-854,
                  * PRE-ramp: tier of E32D0 after the previous tick's ramp,
                  * 1393-1394 — not the current post-ramp intensity)       */
                 int sp64 = S->sp64;
-                int c = p->state << sp64;
+                int c = p->state << sp64;         /* the Q12 corner radius */
+                /* the 4 ground corners: (x-c,y,z-c) (x-c,y,z+c)
+                 * (x+c,y,z-c) (x+c,y,z+c) — projected                    */
                 int cx[4], cy[4];
                 int ok = 1;
                 float cDepth = 0.0f;   /* corner-0 view depth (1st rtps)  */
@@ -1163,6 +1176,8 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                 clutRow = (zHalf > 63 && zHalf < 256)
                               ? 104 + (zHalf >> 5) : 104;
                 pe.bucket = zHalf;   /* engine :3042 — addPrim at corner-0 depth */
+                /* color = 0x80 - (c >> (sp64-3)); drawCase 2/6 + flashlight
+                 * -> r = color*2; then the state fade r -= r*state>>4    */
                 int cc = c >> (sp64 - 3);
                 int color = 0x80 - cc;
                 int r = color, g = color, b = color;
@@ -1172,7 +1187,7 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                 r -= (r * (int)p->state) >> 4;
                 g -= (g * (int)p->state) >> 4;
                 b -= (b * (int)p->state) >> 4;
-                r &= 0xFF; g &= 0xFF; b &= 0xFF;
+                r &= 0xFF; g &= 0xFF; b &= 0xFF;   /* setRGB0 u8 semantics */
                 pe.kind = 3;
                 pe.rfd.x0 = cx[0]; pe.rfd.y0 = cy[0];
                 pe.rfd.x1 = cx[1]; pe.rfd.y1 = cy[1];
@@ -1183,6 +1198,7 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                 pe.rfd.depth = cDepth;
                 post[nPost++] = pe; nFlake++;
             } else {
+                /* ---- type 3: the roof/puddle DRIP streak ---- */
                 if (p->state >= 49) continue;
                 /* engine :3084 — cull on the TAIL depth (first rtps)    */
                 if (!(zHalf > 32 && zHalf < 2047)) continue;
@@ -1303,7 +1319,10 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                     float vy = view.m[1]*wx + view.m[5]*wy + view.m[9]*wz + view.m[13];
                     float vz = view.m[2]*wx + view.m[6]*wy + view.m[10]*wz + view.m[14];
                     float d = -vz;                 /* PoC forward depth (m)  */
-                    int szQ8 = (int)floorf(d * 256.0f + 0.5f);
+                    /* V44 (D-3): the engine corner depth is the GTE
+                     * RotTransPers OTZ (integer, truncating — vw_calc.c:478
+                     * uses it as screenDepth-1); no +0.5                   */
+                    int szQ8 = sh_f2i_sat(floorf(d * 256.0f));  /* w64-s2: the defined saturated conversion — a hostile chunkX+subchunkRange corner reaches d*256 past INT_MAX (UBSAN, reproduced on the hostile-chunk GLB); saturated INT_MAX counts nOutNear (the PS1 PushSZ far verdict), the raw x86 INT_MIN counted nOutFar — either way the buffer is culled invisible */
                     /* Engine units (vw_calc.c:619-623, cross-calibrated with
                      * the sibling Vw_AabbVisibleInScreenCheck's 0x3FFE depth
                      * guard = 63 m at Q8): transformedZ = RotTransPers*4 =
@@ -1314,8 +1333,18 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                      * near-plane guard: corners closer than 0.875 m or
                      * behind the camera get region-flagged for the
                      * near-plane span test instead; v40: NTSC 224 not the
-                     * PAL 240).                                    */
-                    if (szQ8 > 6400) nOutNear++;    /* all-beyond-25m cull  */
+                     * PAL 240).
+                     * V45 audit (E-1): RotTransPers returns OTZ = SZ>>2
+                     * (libgte smp_02.o: mfc2 $2,$19; sra $2,$2,2), so the
+                     * engine's *4 re-quantizes to SZ & ~3 — the corner is
+                     * outside-near iff 6400 < (SZ & ~3), i.e. SZ >= 6404:
+                     * the raw SZ 6401-6403 window (1.17 cm at 25 m) was
+                     * counted by the old `szQ8 > 6400` but NOT by the
+                     * engine. Mirrors the MASK site's (cq8 & ~3) idiom
+                     * (billboard.c:263-266). The far test is unaffected
+                     * (224 is a multiple of 4: szQ8 < 224 iff (szQ8 & ~3)
+                     * < 224 — both readings agree at every value).       */
+                    if ((szQ8 & ~3) > 6400) nOutNear++;  /* all-beyond-25m cull */
                     if (szQ8 < 224) nOutFar++;     /* v40: farPlane = SCREEN_GEOM_DIST = 224 (map.c:1479) */
                     else {
                         /* on-screen region flags (screen center +/- 160/120
@@ -1423,7 +1452,14 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
              * inside the same modelOrder range + visibility check
              * (map.c:1424-1446). */
             int parentBuf = it->buffer;
-            if (parentBuf < 0 && it->isBillboard &&
+            /* v43 (E-03-1): a MERGED neighbor's BILLBOARDS_g{g}_{j} anchor
+             * must NOT inherit the MAIN room's buffer g verdict — g restarts
+             * at 0 per room (ipd2gltf.py:6423-6424), so the atoi resolves a
+             * NEIGHBOR group against the MAIN map's subcell table + camera
+             * (the trees pop with the main camera; g >= main nBuffers drops
+             * outright). Merged anchors keep parentBuf -1 -> the always-drawn
+             * branch below (the merge block's own contract).                */
+            if (parentBuf < 0 && !it->nbMerged && it->isBillboard &&
                 strncmp(it->name, "BILLBOARDS_g", 12) == 0)
                 parentBuf = atoi(it->name + 12);
             if (parentBuf < 0) {
@@ -1496,14 +1532,23 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                     float cz = 0.0f;
                     for (int q = 0; q < nv; q++) cz += xv[it->vbase + vi[q]].z;
                     cz /= (float)nv;
-                    int cq8 = (int)floorf(cz * 256.0f + 0.5f);
+                    int cq8 = sh_f2i_sat(floorf(cz * 256.0f));  /* V44 D-3: RotTransPers OTZ<<2 truncates (billboard.c:263-266); v6 (W63): the defined saturated conversion — an all-behind MASK quad's cz = -1e9 sentinel overflowed the raw cast (UBSAN float-cast-overflow on the SHIPPED THRF9FD t=10.5); saturated INT_MIN = the practical cvttss2si drop it always had */
                     int cq6 = cq8 >> 2;
                     if (cq6 > 32 && (cq8 & ~3) < farCullQ8) /* engine: >32, STRICT far cull */
                         bucket = cq6 >> 1;
                 } else {
                     int mz = 0;
                     for (int q = 0; q < nv; q++) {
-                        int q8 = (int)floorf(xv[it->vbase + vi[q]].z * 256.0f + 0.5f);
+                        /* V44 (D-3): per-vertex SZ = gte_stsz3 raw FIFO
+                         * (Q8, truncating — bodyprog_80056D8C.c:526-537,
+                         * consumed at :706-730 as the MAX-vertex cull)     */
+                        int q8 = sh_f2i_sat(floorf(xv[it->vbase + vi[q]].z * 256.0f));
+                        /* v6 (W63): defined saturated conversion — the
+                         * 4th corner's sx is never checked (only VA/VB/VC
+                         * above), so a behind-camera VD feeds its -1e9
+                         * sentinel here (SU0203 t=5.5 fired UBSAN on the
+                         * raw cast); the saturated INT_MIN keeps the
+                         * practical drop it always had. */
                         if (q8 > mz) mz = q8;
                     }
                     if (mz > 0 && mz <= farCullQ8) {
@@ -1615,9 +1660,32 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                 ic >= (uint32_t)it->vcount) continue;
             RVert *a = xv + it->vbase + ia, *b = xv + it->vbase + ib, *c = xv + it->vbase + ic;
             if (a->z <= 0.05f || b->z <= 0.05f || c->z <= 0.05f) continue;
-            {
+            {   /* engine far cull: max vertex SZ (Q8) > field_1C -> drop
+                 * (per-quad at entry creation since v15; this per-tri guard
+                 * is redundant for the OPAQUE/BLEND entries — their creation
+                 * test is the SAME max-vertex conversion — and kept only as
+                 * a defensive guard for the MASK/billboard entries, whose
+                 * creation test is the CENTER depth (billboard.c:263-266).
+                 * V45 audit (E-4): the GTE SZ chain TRUNCATES (RTPS
+                 * PushSZ(z>>12), swanstation gte.cpp:659) — the +0.5 round
+                 * here diverged from the entry-creation site the moment PR
+                 * #149 (D-2/D-3) lands its truncation there: a quad whose
+                 * farthest vertex sits in the [trunc==farCullQ8, frac>=0.5]
+                 * band (~1.95 mm at the fog far plane) PASSED creation but
+                 * had its triangles dropped here — a hole the engine cannot
+                 * make (one SZ integer feeds both the cull and the bucket,
+                 * bodyprog_80056D8C.c:712-733 + :855-874). Truncate here
+                 * too, keeping the guard consistent with the family.      */
                 float zm = fmaxf(a->z, fmaxf(b->z, c->z));
-                if ((int)floorf(zm * 256.0f + 0.5f) > farCullQ8) continue;
+                /* w64-s2: the defined saturated conversion — a MASK quad
+                 * whose entry passed the CENTER-depth far cull with
+                 * cancelling far-front/-sentinel corner depths reaches
+                 * this guard with zm*256 past INT_MAX (UBSAN, reproduced
+                 * on the mask-cancel GLB); saturated INT_MAX > farCullQ8
+                 * drops the tri — exactly the PS1 SZ3-saturation verdict
+                 * (PushSZ clamps [0,0xFFFF] -> OTZ 0x3FFF -> far-cull
+                 * drop).                                              */
+                if (sh_f2i_sat(floorf(zm * 256.0f)) > farCullQ8) continue;
             }
             hw_push_tri(a, b, c, t->w, t->h, quadPass, &R->opts,
                         R->opts.ps1, R->dither, R->enginePixScale,
@@ -1799,13 +1867,14 @@ void sh1_hw_render(LiveApp *A, const CamPose *cam) {
     sh1x_water_fx_draw(fb, R, cam);
     if (getenv("FOGPOC_FXDBG"))
         fprintf(stderr, "[fx] field_0=%d lensFlareInt=%d lightModeGate=%d "
-                "fi=%d spotInt=%d nowRate=%d tgt=%d sync=%d\n",
+                "fi=%d spotInt=%d nowRate=%d tgt=%d sync=%d angZ=%d scrL=(%d,%d,%d)\n",
                 R->env->field_0, R->env->cur.flashlightLensFlareIntensity,
                 (R->env->field_0 == SHENUM_1) &&
                 (R->env->cur.flashlightLensFlareIntensity != 0),
                 R->env->flashlightIntensity, R->env->light.intensity,
                 g_flaresys.nowEffRate, g_flaresys.tgtEffRate,
-                g_flaresys.syncDrawExecF);
+                g_flaresys.syncDrawExecF, g_flaresys.scrLAngZ,
+                g_flaresys.scrLPos[0], g_flaresys.scrLPos[1], g_flaresys.scrLPos[2]);
     if (R->env && R->env->screenBrightness > 0) {
         int br5 = R->env->screenBrightness >> 3;
         uint8_t *rgb = fb->rgb;
