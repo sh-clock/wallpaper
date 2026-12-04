@@ -662,4 +662,51 @@ public class CamtrackDocTest {
     Assert.assertTrue(CamtrackDoc.parse(trackDoc("\"weatherTarget\": 9,"))
         .serialize().contains("\"weatherTarget\": 8"));
   }
+
+  @Test
+  public void v70FixCamRoundTripsOnFixedTracksOnly() {
+    // v14 (W70): the GAME fixed-camera reference (the index into the
+    // booted GLB's SH1X.cameras.fixedAngles — the decomp g_MapOverlayHdr
+    // .cameraPaths tables) round-trips on FIXED tracks verbatim; absent
+    // stays absent; a non-fixed track drops it (the JS twin's
+    // trackToJSON gate, camtrack.html; the engine resolver warns +
+    // ignores non-fixed references — camdat_resolve_fixcams)
+    CamtrackDoc doc = CamtrackDoc.parse(
+        "{\"models\":[{\"file\":\"a.glb\",\"tracks\":[{"
+        + "\"type\":\"fixed\",\"name\":\"game cam\",\"fixCam\":1,"
+        + "\"position\":[53,4.3,53.2],\"lookMode\":\"point\","
+        + "\"lookAt\":[50.18,0.7,52.01],\"fovDeg\":53.1301}]}]}");
+    Assert.assertEquals(Integer.valueOf(1),
+        doc.models.get(0).tracks.get(0).fixCam);
+    String out = doc.serialize();
+    Assert.assertTrue("fixCam must round-trip: " + out,
+        out.contains("\"fixCam\": 1"));
+    CamtrackDoc again = CamtrackDoc.parse(out);
+    Assert.assertEquals(Integer.valueOf(1),
+        again.models.get(0).tracks.get(0).fixCam);
+    // absent stays absent (never a spurious -1/0)
+    CamtrackDoc noField = CamtrackDoc.parse(
+        "{\"models\":[{\"file\":\"a.glb\",\"tracks\":[{"
+        + "\"type\":\"fixed\",\"position\":[0,1,0]}]}]}");
+    Assert.assertNull(noField.models.get(0).tracks.get(0).fixCam);
+    Assert.assertFalse("absent must stay absent: " + noField.serialize(),
+        noField.serialize().contains("\"fixCam\""));
+    // a non-fixed track carrying fixCam drops it on emit (the JS twin's
+    // fixed-only gate; the C parses it for all types but the resolver
+    // only applies it to fixed tracks)
+    CamtrackDoc lineDoc = CamtrackDoc.parse(
+        "{\"models\":[{\"file\":\"a.glb\",\"tracks\":[{"
+        + "\"type\":\"line\",\"fixCam\":1,\"start\":[0,1,0],"
+        + "\"end\":[1,1,0],\"speedMS\":2,\"lookMode\":\"path\"}]}]}");
+    String lout = lineDoc.serialize();
+    Assert.assertFalse("non-fixed tracks must not emit fixCam: " + lout,
+        lout.contains("\"fixCam\""));
+    // out-of-range clamps like the C (sh1_camdat.c camdat_load_track)
+    CamtrackDoc bigDoc = CamtrackDoc.parse(
+        "{\"models\":[{\"file\":\"a.glb\",\"tracks\":[{"
+        + "\"type\":\"fixed\",\"fixCam\":9999,"
+        + "\"position\":[0,1,0]}]}]}");
+    Assert.assertEquals(Integer.valueOf(999),
+        bigDoc.models.get(0).tracks.get(0).fixCam);
+  }
 }

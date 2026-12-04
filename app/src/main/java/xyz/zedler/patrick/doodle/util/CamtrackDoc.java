@@ -193,6 +193,12 @@ public final class CamtrackDoc {
     public Integer envDay;
     /** v13 per-track night env override; null = inherit the model preset */
     public Integer envNight;
+    /** v14 (W70): the GAME fixed-camera reference — the index into the
+     * booted GLB's SH1X.cameras.fixedAngles (the decomp g_MapOverlayHdr
+     * .cameraPaths tables; the engine re-resolves position/lookAt/fovDeg
+     * from the GLB's own table — camdat_resolve_fixcams, sh1_camdat.c).
+     * null = absent (the authored fields stand). Fixed-type tracks only. */
+    public Integer fixCam;
 
     public String loopMode;
 
@@ -740,6 +746,7 @@ public final class CamtrackDoc {
     tr.weatherTarget = optionalClamp(raw, "weatherTarget", -1, 8);
     tr.envDay = optionalClamp(raw, "envDay", 0, 20);
     tr.envNight = optionalClamp(raw, "envNight", 0, 20);
+    tr.fixCam = optionalClamp(raw, "fixCam", -1, 999);
     tr.loopMode = pick(CamtrackJson.jstr(raw, "loopMode", null),
         new String[]{LOOP_LOOP, LOOP_PINGPONG, LOOP_ONCE},
         Track.defaultLoopMode(type));
@@ -1120,6 +1127,13 @@ public final class CamtrackDoc {
     }
     if (tr.envDay != null) {
       o.put("envDay", (double) clampInt(tr.envDay, 0, 20));
+    }
+    if (tr.fixCam != null && TYPE_FIXED.equals(tr.type)) {
+      /* v14 (W70): the C twin clamps -1..999 (sh1_camdat.c
+       * camdat_load_track); FIXED-type only — the same gate as the JS
+       * twin's trackToJSON (camtrack.html) and the engine's resolver
+       * (a non-fixed reference is warned + ignored at playback) */
+      o.put("fixCam", (double) clampInt(tr.fixCam, -1, 999));
     }
     if (tr.envNight != null) {
       o.put("envNight", (double) clampInt(tr.envNight, 0, 20));
