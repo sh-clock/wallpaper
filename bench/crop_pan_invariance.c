@@ -71,9 +71,12 @@ int __android_log_print(int prio, const char *tag, const char *fmt, ...) {
 /* ---- include the REAL engine (single translation unit) ---------------
  * __ANDROID__ is defined so the seam + and_blit + run_window_android are
  * compiled; the harness never calls run_window_android (only the desktop
- * --shot path through the engine's own main).                     */
+ * --shot path through the engine's own main). W68-a4: the old
+ * ../work/app/... path died with the v10-era work tree — the engine lives
+ * at ../app/src/main/cpp (the W66/W67 split kept it a single TU: the
+ * unity stub #includes the sh1_*.c components from its own dir). */
 #define main fog_poc_main
-#include "../work/app/src/main/cpp/fog_poc.c"
+#include "../app/src/main/cpp/fog_poc.c"
 #undef main
 
 int main(int argc, char **argv) {

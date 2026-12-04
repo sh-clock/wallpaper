@@ -3,7 +3,9 @@
  * CENTER-CROP presentation (TASK 3 + TASK 4).
  *
  * The and_blit + sh1_android_set_crop below are VERBATIM extractions
- * from the SHIPPED fog_poc.c (bench/extract_and_blit.sh, brace-counted,
+ * from the SHIPPED sh1_main.c (the unity component that carries the
+ * Android surface backend since the W66 core separation;
+ * bench/extract_and_blit.sh, brace-counted,
  * provenance in and_blit_extracted.h) — this tests the REAL code, never
  * a re-implementation. The v10.0-baseline math is included the same way
  * (old_and_blit_extracted.h) purely as the CONTRAST reference: the final
@@ -407,7 +409,7 @@ int main(void) {
   };
 
   printf("== v10.1 STRICT CENTER-CROP presentation proof ==\n");
-  printf("   (and_blit VERBATIM from the shipped fog_poc.c)\n\n");
+  printf("   (and_blit VERBATIM from the shipped sh1_main.c)\n\n");
 
   int combos = 0;
   for (size_t i = 0; i < sizeof(fbs) / sizeof(fbs[0]); i++) {

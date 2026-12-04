@@ -5,8 +5,12 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # v9.9: the engine TU now also compiles the hardware renderers:
-#   - fog_poc.c      — the byte-frozen engine (desktop golden-md5 proven;
-#                      the SH1_HW_RENDER gate at its end includes
+#   - fog_poc.c      — the unity-build stub of the 24 sh1_*.c engine
+#                      components (W66 core separation; desktop
+#                      golden-md5 proven — cat(components) == the
+#                      pre-split monolith byte-identical). The
+#                      SH1_HW_RENDER gate at the stub's LAST include
+#                      (sh1_main.c, the unity TU's end) includes
 #                      sh1_hw_render.c INTO the TU so the renderer sees
 #                      the engine's static types — same composition the
 #                      desktop harness audits)
@@ -27,7 +31,8 @@ target_include_directories(sh1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # JNI symbols for the doodle host class: xyz.zedler.patrick.doodle.service.Sh1Native
 # (see sh1_jni.c — same C source as the standalone build, different symbol root)
-# SH1_HW_RENDER: compiles the hardware-backend seam (see fog_poc.c's end)
+# SH1_HW_RENDER: compiles the hardware-backend seam (the gate at the
+# unity TU's end — sh1_main.c's end, via the fog_poc.c stub)
 target_compile_definitions(sh1 PRIVATE
     SH1_JNI_CLASS=xyz_zedler_patrick_doodle_service_Sh1Native
     SH1_HW_RENDER=1

@@ -1,6 +1,6 @@
-/* AUTO-EXTRACTED VERBATIM from fog_poc.c — DO NOT EDIT.
- * crop state:   lines 9633-9643
- * and_blit:     lines 9830-9979
+/* AUTO-EXTRACTED VERBATIM from sh1_main.c — DO NOT EDIT.
+ * crop state:   lines 1183-1193
+ * and_blit:     lines 1380-1529
  * Regenerate: bench/extract_and_blit.sh
  */
 

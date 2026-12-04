@@ -531,8 +531,11 @@ public class CamtrackDocTest {
   /* recipe)". PoC contract: sanitizeEnv camtrack.html:6926-6928,        */
   /* sanitizeTrack :7007-7008, trackToJSON :6879-6881, weatherName(-1)   */
   /* :4553-4562, modelWeather default :4496/:5862-5863; C twins          */
-  /* fog_poc.c track :3609-3618 / env :3865-3876 (identical in the       */
-  /* wallpaper twin :3473-3484 / :3732-3742). The old 0..8 parse+serial- */
+  /* sh1_camdat.c track parse / env parse (W68-a4: the old monolith      */
+  /* fog_poc.c :3609-3618 / :3865-3876 refs went stale with the W66/W67  */
+  /* core separation — the parse now physically lives in the            */
+  /* sh1_camdat.c component; identical in the wallpaper twin). The old  */
+  /* 0..8 parse+serial- */
   /* ize clamp coerced an authored -1 to 0 = a spurious D0B18(0)         */
   /* weather-off that clobbered the room's boot recipe at boot.          */
 
@@ -583,7 +586,9 @@ public class CamtrackDocTest {
   public void v53AbsentFieldIsTheBootRecipeDefault() {
     // absent weatherTarget -> ABSENT at the document level (sanitizeEnv
     // sets the field only when authored; the C env parse leaves
-    // cd->envWeatherTarget at its -1 absent default, fog_poc.c:3732).
+    // cd->envWeatherTarget at its -1 absent default, sh1_camdat.c:410
+    // — W68-a4: was cited as fog_poc.c:3732, stale since the W66/W67
+    // core separation moved the parse into the sh1_camdat.c component).
     // Two absent shapes: no env block at all, and an env WITHOUT the
     // field — neither may materialize a 0 (or the old Java UI default 2)
     CamtrackDoc doc = CamtrackDoc.parse(envDoc(null));
