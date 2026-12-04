@@ -607,7 +607,14 @@ static int sh_progress_weight(int val, int min, int max) {
     #undef SH_F6F0_INT_BITS
 }
 
-/* v33.8-WP (v10_7 graft): the S32 transition arm (func_8003F170) */
+/* v33.8-WP (v10_7 graft): the S32 transition arm (func_8003F170).
+ * W74-a5: __ANDROID__-gated — the ONLY caller is live_apply_env_transition
+ * (sh1_hud.c, the Android Auto-Mode boundary seam), so a plain host-bench
+ * build (bench/build_host_engine.sh, no __ANDROID__) otherwise warns
+ * 'sh_env_transition_start defined but not used'. (sh_clz32 +
+ * sh_progress_weight stay ungated: sh_env_tick calls them on every
+ * platform.) */
+#ifdef __ANDROID__
 static void sh_env_transition_start(ShEnv *env, int presetIdx0, int presetIdx1) {
     env->isFlashlightUnavailable = (presetIdx0 == presetIdx1);
     env->envEC[0] = env->env1C[0];     /* field_EC = field_1C (snapshot)  */
@@ -620,6 +627,7 @@ static void sh_env_transition_start(ShEnv *env, int presetIdx0, int presetIdx1) 
     env->progressQ12 = env->progressMin;
     env->transT = 0;                   /* the event step timer restarts   */
 }
+#endif /* __ANDROID__ (the Android Auto-Mode boundary seam is the only caller) */
 
 static void sh_env_tick(ShEnv *env, int dtQ12, v3 camPos, Quat camQ) {
     /* v49: the LINE light's travel clock — the camtrack twin rides
