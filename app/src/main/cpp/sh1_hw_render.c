@@ -1,7 +1,8 @@
 /* sh1_hw_render.c — v9.9 hardware backends: the render_frame substitution.
  * ============================================================================
  * INCLUDED INTO the engine's translation unit (fog_poc.c) — see the
- * `#ifdef SH1_HW_RENDER` include gate at the end of fog_poc.c. It has
+ * `#ifdef SH1_HW_RENDER` include gate at the end of sh1_main.c
+ * (fog_poc.c's last include, so effectively the TU's end). It has
  * direct access to the engine's static types/functions, exactly like the
  * v9.8 desktop PoC harness (audit/v9_8/harness/gles) which proved this
  * architecture: PSNR 43.85..50.26 dB / 98.94..99.20% bit-exact / SSIM
