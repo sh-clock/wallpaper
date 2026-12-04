@@ -807,6 +807,20 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                    "software-twin territory; falling back for this frame", i);
             return 0;
         }
+        /* W71: the waterAdd (field_B_4==2) class — func_80059E34 case 2's
+         * ABR-1 B+F saturating ADD also reads dst (min(31, B5+F5) — not a
+         * plain replacer blend), and the per-texel CLUT STP gate (127
+         * blend / 255 opaque / 0 hole) has no HW arm. The SW twin's
+         * RP_ADD_TEX branches (sh1_water.c W71, sh1_raster.c W71 — the
+         * corrected STP branch key) draw it engine-verbatim; the same
+         * frame-fallback class as the waterLive gate above. Corpus:
+         * APU0002 DRL2_ILI + SPU0401 REF_NEAR (the RSU01FF/SC00FF rooms
+         * are not in the shipped corpus).                            */
+        if (sc->mat[i].waterAdd) {
+            HWLOGE("waterAdd material idx %d — the ABR-1 additive B+F floor "
+                   "is software-twin territory; falling back for this frame", i);
+            return 0;
+        }
     }
     if (g_lightDump && R->env) {
         const ShLight *Ld = &R->env->light;

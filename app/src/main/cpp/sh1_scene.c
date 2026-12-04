@@ -29,6 +29,14 @@ typedef struct {
     int alphaMode;            /* 0 = OPAQUE, 1 = MASK (billboard), 2 = BLEND (STP) */
     int waterLive;            /* v33: SH1X.waterLive — the DWAVE material the
                                * engine redirects to the animated tile   */
+    int waterAdd;             /* v46-2/W71: SH1X.waterAdd — the field_B_4==2
+                               * additive-glow floor material (func_80059D50(2)
+                               * -> func_80059E34 case 2: flat UNITY
+                               * packedColor 0x2E808080, semi ALWAYS, tpage
+                               * own|0x20 = 4bpp CLUT ABR-1 ADDITIVE, z-sorted
+                               * bucket; per-texel gate = the CLUT STP bit).
+                               * Corpus: APU0002 DRL2_ILI, RSU01FF FLOOR4_I,
+                               * SC00FF G_HIDE_I/R_HIDE_I, SPU0401 REF_NEAR */
     int waterLiveUvTile;       /* v45: 1 = the GLB's TEXCOORD_0 is TILE-relative
                                * (u/32, (v-224)/32 — the floor.uvUnits extras
                                * present); 0 = the v33..v44 legacy form
@@ -797,10 +805,12 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
             for (int k = 0; k < 16; k++) {
                 const JValue *cv = jat(cl, k);
                 /* v40 audit (D-F2): keep the FULL 16 bits — the ripper
-                 * emits the CLUT entry VERBATIM (& 0xFFFF). V44: the
-                 * waterFloor extras are RECORD-ONLY now (the renderer's
-                 * direct-color path never reads them — the v37 nibble
-                 * view was the UNUSED arg0==2 variant). */
+                 * emits the CLUT entry VERBATIM (& 0xFFFF). V44/W71: the
+                 * waterFloor extras are RECORD-ONLY (the DR rooms' water
+                 * floors are all field_B=0x10 -> func_80059E34(1) =
+                 * 15-bit DIRECT color, no CLUT; the arg0==2 4bpp-CLUT
+                 * variant lives in the APU/RSU/SC/SPU rooms, drawn by the
+                 * W71 waterAdd consumer, not by this block). */
                 if (cv) sx->waterFloorClut[k] = (unsigned short)((int)cv->num & 0xFFFF);
             }
         }
