@@ -7,7 +7,10 @@
 #   cg-<backend>.summary  total instruction count (Ir)
 #   cg-<backend>.top      function-level attribution (top functions)
 set -e
-BENCH=/home/z/my-project/v10/bench
+# W68-a4 fix: the hardcoded /home/z/my-project/v10/bench died with the
+# v10-era tree — derive the bench dir from this script's own location
+# (the build_host_engine.sh pattern).
+BENCH="$(cd "$(dirname "$0")" && pwd)"
 MESA=/home/z/mesa-local
 VG=$MESA/root/usr/bin/valgrind
 CG_ANNOTATE=$MESA/root/usr/bin/callgrind_annotate
@@ -17,6 +20,14 @@ export VK_ICD_FILENAMES=$MESA/root/usr/share/vulkan/icd.d/lvp_icd.json
 export VALGRIND_LIB=$MESA/root/usr/libexec/valgrind
 
 cd $BENCH
+# W68-a4: nothing in-repo builds battery_fog any more (the v10-era build
+# recipe is gone with the tree) — fail with a clear message instead of a
+# bare 'No such file'.
+[ -x ./battery_fog ] || {
+  echo "battery_fog not found in $BENCH — build it from bench/battery_bench.c first" >&2
+  echo "(gcc -O2 -std=c99 -I app/src/main/cpp -o bench/battery_fog bench/battery_bench.c -lm ... + the GL/VK backend deps for the gles/vk runs)" >&2
+  exit 1
+}
 
 run_one() {
   local name="$1"; shift
