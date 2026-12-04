@@ -2001,6 +2001,10 @@ static int cli_time_kv(const char *s, double *out) {
 
 int main(int argc, char **argv) {
     const char *glbPath = NULL, *camdatPath = NULL, *inputDir = NULL;
+    char *glbPathOwned = NULL;   /* W72: the camdat-discovery strdup
+                                    * (freed on every exit after the
+                                    * boot; the discovery boot used
+                                    * to leak it on ANY exit) */
     int camdatEnvOff = 0;  /* W59: --no-camdat-env — the camdat (auto or
                              * explicit) supplies the CAMERA TRACK ONLY; the
                              * room's own SH1X.env default boots (the anim
@@ -2995,7 +2999,7 @@ int main(int argc, char **argv) {
                 snprintf(try, sizeof(try), "%s%s", pfx[k], base);
                 if (file_exists(try)) {
                     char *dup = strdup(try);
-                    if (dup) glbPath = dup;
+                    if (dup) { glbPath = glbPathOwned = dup; }
                 }
             }
             if (inputDir && !glbPath) {
@@ -3003,7 +3007,7 @@ int main(int argc, char **argv) {
                 snprintf(try, sizeof(try), "%s/%s", inputDir, base);
                 if (file_exists(try)) {
                     char *dup = strdup(try);
-                    if (dup) glbPath = dup;
+                    if (dup) { glbPath = glbPathOwned = dup; }
                 }
             }
             if (glbPath)
@@ -3028,7 +3032,7 @@ int main(int argc, char **argv) {
 
     /* ---- load the scene DIRECTLY from the GLB ---- */
     Scene sc;
-    if (!scene_load_glb(&sc, glbPath)) return 1;
+    if (!scene_load_glb(&sc, glbPath)) { free(glbPathOwned); return 1; }
     {   /* v27 mapLink: merge the present neighbor GLBs (silent no-op when
          * the files are absent; interior rooms never stream) */
         int nb = sh1x_load_neighbors(&sc, glbPath);
@@ -3053,7 +3057,7 @@ int main(int argc, char **argv) {
      * vc_main.c port — docs/CAMERA_SYSTEM.md). */
     if (fixCamIdx >= 0) {
         const Sh1x *sx = &sc.sh1x;
-        if (!sx->hasCameras || sx->camFixCount <= 0) {
+        if (!sx->hasCameras) {
             fprintf(stderr, "--fixcam %d: this GLB has no SH1X.cameras "
                     "block (pre-v50 GLB? re-rip or refresh with tools/"
                     "glbs_extras_refresh.py --w70-cams)\n", fixCamIdx);
@@ -3061,6 +3065,19 @@ int main(int argc, char **argv) {
                                           * loaded scene (the audit-fleet
                                           * leak class the pre-existing
                                           * --track path still carries) */
+            free(glbPathOwned);         /* W72: + the owned GLB path */
+            return 1;
+        }
+        if (sx->camFixCount <= 0) {
+            /* W72: the block exists but parsed 0 usable cameras — a
+             * different failure than the absent block (a room whose
+             * zone table has no camera for its chunk; the camtrack
+             * tooltip's case). Same clean error exit. */
+            fprintf(stderr, "--fixcam %d: the SH1X.cameras block has no "
+                    "usable fixed camera (0 parsed — a room whose "
+                    "zone table has no camera for its chunk)\n", fixCamIdx);
+            scene_free(&sc);
+            free(glbPathOwned);         /* W72: + the owned GLB path */
             return 1;
         }
         if (fixCamIdx >= sx->camFixCount) {
@@ -3068,6 +3085,7 @@ int main(int argc, char **argv) {
                     "GLB (0..%d)\n", fixCamIdx, sx->camFixCount,
                     sx->camFixCount - 1);
             scene_free(&sc);
+            free(glbPathOwned);         /* W72: + the owned GLB path */
             return 1;
         }
         const Sh1xCam *fc = &sx->camFixed[fixCamIdx];
@@ -3094,6 +3112,7 @@ int main(int argc, char **argv) {
     Camdat cd;
     if (!camdat_load(&cd, camdatPath, glbPath)) {
         fprintf(stderr, "camdat %s: no usable track\n", camdatPath);
+        free(glbPathOwned);    /* W72: the owned GLB path */
         return 1;
     }
     /* v33.8: an auto-discovered camdat whose MATCHED model is exactly the
@@ -3116,12 +3135,15 @@ int main(int argc, char **argv) {
          * when it matches the booted room (the launcher's plain-default
          * contract; the user still selects other envs live). */
     }
+    /* W72: glbPath's last use was the camdatAuto match above "
+     * (glbPathOwned's single free point) */
+    free(glbPathOwned);
     if (trackSel >= 0) {                 /* --track N (like the editor's
                                           * track selection / play button) */
         if (trackSel >= cd.trackCount) {
             fprintf(stderr, "--track %d: only %d track(s) in camdat\n",
                     trackSel, cd.trackCount);
-            return 1;
+            return 1;   /* W72: the owned path was already freed above */
         }
         cd.activeTrack = trackSel;
     }
