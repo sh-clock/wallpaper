@@ -5,11 +5,13 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # v9.9: the engine TU now also compiles the hardware renderers:
-#   - fog_poc.c      — the unity-build stub of the 24 sh1_*.c engine
+#   - fog_poc.c      — the unity-build stub of the 25 sh1_*.c engine
 #                      components (W66 core separation; desktop
 #                      golden-md5 proven — cat(components) == the
-#                      pre-split monolith byte-identical). The
-#                      SH1_HW_RENDER gate at the stub's LAST include
+#                      pre-split monolith byte-identical; W78: + sh1_fire.c,
+#                      the W77 fire particle family, included after
+#                      sh1_rain.c exactly like the PoC Makefile's order).
+#                      The SH1_HW_RENDER gate at the stub's LAST include
 #                      (sh1_main.c, the unity TU's end) includes
 #                      sh1_hw_render.c INTO the TU so the renderer sees
 #                      the engine's static types — same composition the

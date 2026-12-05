@@ -114,6 +114,9 @@ static int live_action(LiveApp *A, LiveKey k, int down) {
          * snow_reset_seed — the seek re-sim needed the same
          * fresh-session first tick.) */
         snow_reset_seed(&A->snow, g_bootSnowSeed);
+        /* W77: the fire family restarts engine-fresh too (the same fixed
+         * seed, the emitter re-primed — the R == fresh-session contract) */
+        fire_reset(&A->fire);
         /* v41-ENGFX bug 3b (ported): the fresh-session flashlight fade —
          * the restart carried the env's converged flashlightIntensity
          * (4096) while a fresh session ramps 0->4096; mirror the boot. */
@@ -2033,6 +2036,8 @@ int main(int argc, char **argv) {
     int psxForced = -1;               /* v13: -1 CLI-silent (ps1 default on) */
     int ditherForced = -1;            /* v13: -1 CLI-silent                  */
     int snowForced = -1;              /* v13: -1 CLI-silent                  */
+    int fireForced = -1;              /* W77: -1 CLI-silent (--fire / --no-fire) */
+    unsigned fireSeed = FIRE_SEED_DEFAULT;   /* W77: --fire-seed            */
     int fogForced = -1;                /* -1: follow camdat.json fogon     */
     int nightForced = -1;              /* v4: -1 camdat nighton, 0 day, 1 night */
     int flashlightForced = -1;         /* v4: -1 camdat flashlighton            */
@@ -2388,6 +2393,21 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--env-dump") && i + 1 < argc) envDumpPath = argv[++i];
         else if (!strcmp(a, "--nosnow")) { snowEnabled = 0; snowForced = 0; }
         else if (!strcmp(a, "--snow")) { snowEnabled = 1; snowForced = 1; }
+        /* W77: the fire particle family (fire.c) — --fire force-enables it
+         * for the room's overlay even without the SH1X.envEffects gate
+         * (the test-render switch), --no-fire disables it. */
+        else if (!strcmp(a, "--no-fire")) { fireForced = 0; }
+        else if (!strcmp(a, "--fire")) { fireForced = 1; }
+        else if (!strcmp(a, "--fire-seed") && i + 1 < argc) {
+            const char *v = argv[++i];
+            char *end = NULL;
+            unsigned long n = strtoul(v, &end, 0);
+            if (end == v || *end != '\0') {
+                fprintf(stderr, "bad --fire-seed (not a number: '%s')\n", v);
+                return 1;
+            }
+            fireSeed = (unsigned)n;
+        }
         else if (!strcmp(a, "--snow-seed") && i + 1 < argc) {
             /* V41 audit (E-8): the NULL-endptr strtoul accepted trailing
              * garbage exactly like atoi — validate the end pointer (the
@@ -2778,6 +2798,10 @@ int main(int argc, char **argv) {
                    "  --env-dump FILE  per-tick env/light state audit dump\n"
                    "  --nosnow         disable the engine snow particles\n"
                    "  --snow-seed N    snow RNG seed (engine boot seed is unknown; default 1)\n"
+                   "  --fire           W77: force-enable the fire particle family for the\n"
+                   "                   room's overlay (default: on iff SH1X.envEffects.effectTexFlag\n"
+                   "                   contains Fire); --no-fire disables it\n"
+                   "  --fire-seed N    fire RNG seed (engine boot seed is unknown; default 1)\n"
                    "  --t SECONDS      start time on the camera track\n"
                    "  --cam x y z tx ty tz [fov]   fixed debug camera override\n"
                    "                   (also ONE word, the same 6-7 values separated\n"
@@ -3713,6 +3737,26 @@ int main(int argc, char **argv) {
      * the old pre-reset assignment was clobbered by SNOW_SEED_DEFAULT at
      * snow_reset's head (--snow-seed rendered identically to the default). */
     snow_reset_seed(&A.snow, snowSeed);
+    /* ---- W77: the FIRE particle family (src/maps/common/particles/fire.c,
+     * the MAP1_S05 / MAP3_S05 / MAP4_S01 boiler fires). Gated on the GLB's
+     * SH1X.envEffects.effectTexFlag containing "Fire" (the --env-fx refresh
+     * block) AND a known overlay binding (SH1X.env.overlay -> the verbatim
+     * s_MapOverlayHdr_5C config); --fire forces it on for the overlay even
+     * without the block (the test-render switch), --no-fire forces it off.
+     * The seed is set BEFORE the init (the emitter start draws from it). */
+    g_fireSeed = fireSeed;
+    fire_init(&A.fire, sc.sh1x.fireOverlay);
+    A.fire.enabled = sc.sh1x.hasEnvEffects && sc.sh1x.envFlagIsFire &&
+                     sc.sh1x.fireOverlay >= 0;
+    if (fireForced >= 0) A.fire.enabled = fireForced && sc.sh1x.fireOverlay >= 0;
+    printf("[fire] %s (SH1X.envEffects.effectTexFlag=%s, overlay=%s, buffer=%d, "
+           "boot field_1=%d, seed=%u, sheet=%s)\n",
+           A.fire.enabled ? "enabled" : "disabled",
+           sc.sh1x.hasEnvEffects ? (sc.sh1x.envFlagIsFire ? "Fire" : "non-Fire") : "absent",
+           sc.sh1x.fireOverlay == 0 ? "MAP1_S05" : sc.sh1x.fireOverlay == 1 ? "MAP3_S05" :
+           sc.sh1x.fireOverlay == 2 ? "MAP4_S01" : "none",
+           A.fire.count, g_fireBootMode, g_fireSeed,
+           g_fireTexSrc ? "SH1X.fireTex" : "fire_tim_data.h");
     /* the env light anchors to the virtual camera (HERO, per the task
      * spec); establish the initial env state (the engine runs
      * Gfx_EffectsUpdate on the first frame; dt = 0 keeps the flashlight
@@ -3817,6 +3861,7 @@ int main(int argc, char **argv) {
     A.R.dbgItem = dbgItem; A.R.fpDump = fpDump;
     A.R.snowDump = snowDump;
     A.R.snow = A.snow.enabled ? &A.snow : NULL;
+    A.R.fire = A.fire.enabled ? &A.fire : NULL;
     frame_alloc(&A.fb, w, h);
     A.argb = (uint32_t *)malloc((size_t)w * h * 4);
     A.play.t = tStart; A.play.speed = 1.0;
@@ -3850,6 +3895,10 @@ int main(int argc, char **argv) {
         turn_init(&P.turn);
         Snow Ss = A.snow;
         Ss.ticksDone = 0; Ss.lastTickT = 0;
+        /* W77: the fire copy for the deterministic r2 shot */
+        Fire Fs = A.fire;
+        Fs.ticksDone = 0; Fs.lastTickT = 0;
+        fire_reset(&Fs);
         /* v41 gate: the seed passes into the reset below */
         snow_reset_seed(&Ss, snowSeed);
         ShEnv Es = A.env;
@@ -3857,6 +3906,7 @@ int main(int argc, char **argv) {
         Es.envDump = NULL;
         Renderer R = A.R;
         R.snow = Ss.enabled ? &Ss : NULL;
+        R.fire = Fs.enabled ? &Fs : NULL;
         R.env = &Es;
         R.fog = &Es.fog;
         R2View Vr = A.r2;
@@ -3889,6 +3939,7 @@ int main(int argc, char **argv) {
                 else
                     snow_sync_live(&Ss, P.t, cp.pos, cp.forward, track, NULL);
             }
+            if (Fs.enabled) fire_sync_live(&Fs, P.t);
             sh_pose_lookat_set(&cp.ev);   /* V53: the frame's look-at */
             sh_env_sync_live(&Es, P.t, cp.pos, cp.q, 0);
             fx_flare_walk_tick(&R, &cp); /* W60: the per-tick flare exec+ease */
@@ -4026,6 +4077,10 @@ int main(int argc, char **argv) {
         turn_init(&P.turn);
         Snow Ss = A.snow;                 /* copy the freshly-reset state  */
         Ss.ticksDone = 0; Ss.lastTickT = 0;
+        /* W77: the fire copy for the deterministic shot */
+        Fire Fs = A.fire;
+        Fs.ticksDone = 0; Fs.lastTickT = 0;
+        fire_reset(&Fs);
         /* v41 gate: the seed passes into the reset below */
         snow_reset_seed(&Ss, snowSeed);
         ShEnv Es = A.env;                 /* fresh env simulation (v4)     */
@@ -4033,6 +4088,7 @@ int main(int argc, char **argv) {
         Es.envDump = NULL;                /* per-shot dump not supported   */
         Renderer R = A.R;
         R.snow = Ss.enabled ? &Ss : NULL;
+        R.fire = Fs.enabled ? &Fs : NULL;
         R.env = &Es;
         /* v8 FIX (latent v7 shot-path bug): R.fog must follow the SIMULATED
          * env (Es), not the boot-state A.env.fog. For every v7-reachable
@@ -4077,6 +4133,7 @@ int main(int argc, char **argv) {
                 else
                     snow_sync_live(&Ss, P.t, cp.pos, cp.forward, track, NULL);
             }
+            if (Fs.enabled) fire_sync_live(&Fs, P.t);
             sh_pose_lookat_set(&cp.ev);   /* V53: the frame's look-at */
             sh_env_sync_live(&Es, P.t, cp.pos, cp.q, 0);
             fx_flare_walk_tick(&R, &cp); /* W60: the per-tick flare exec+ease */

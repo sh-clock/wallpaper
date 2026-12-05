@@ -85,10 +85,12 @@ HwBatch g_hwBatch;
 
 typedef struct {
     int kind;              /* 1 snow, 2/4 rain streak/drip, 3 splash,
-                            * 5 TV paint quad (tri0 = g_hwTvq index)  */
+                            * 5 TV paint quad (tri0 = g_hwTvq index),
+                            * 7 fire quad (W77 — fdraw)               */
     int tri0;              /* kind 5: the tvq[] index (SW: post[bi].tri0) */
     SnowFlakeDraw fd;
     RainFlakeDraw rfd;
+    FireDraw fdraw;        /* W77: kind 7 (the SW PostEnt.fdraw twin)   */
 } HwSprite;
 
 /* WA2-3 seam: the batch-owned TV paint quad copy — the SW's tvq[24] is
@@ -159,6 +161,26 @@ static int hw_sprite_push(int kind, const SnowFlakeDraw *fd,
     s->tri0 = tri0;
     if (fd) s->fd = *fd;
     if (rfd) s->rfd = *rfd;
+    return 1;
+}
+
+/* W77: the kind-7 fire quad — the engine's own fire_blit_quad is a CPU
+ * raster (the SW OT walk's kind-7 arm), DEFERRED to hw_replay_sprites
+ * exactly like the weather sprites/TV quads; the FireDraw rides the
+ * sprite record (hw_sprite_push's signature stays the weather twin's). */
+static int hw_fire_push(const FireDraw *fd) {
+    if (g_hwNSprite >= g_hwCapSprite) {
+        size_t cap = g_hwCapSprite ? g_hwCapSprite * 2 : 1024;
+        HwSprite *s = (HwSprite *)realloc(g_hwSprites,
+                                          cap * sizeof(HwSprite));
+        if (!s) return 0;
+        g_hwSprites = s; g_hwCapSprite = cap;
+    }
+    HwSprite *s = &g_hwSprites[g_hwNSprite++];
+    memset(s, 0, sizeof(*s));
+    s->kind = 7;
+    s->tri0 = -1;
+    s->fdraw = *fd;
     return 1;
 }
 
@@ -616,11 +638,43 @@ static void hw_push_tri(const RVert *vA, const RVert *vB, const RVert *vC,
     if ((size_t)g_hwBatch.nInst + 1 > g_hwBatch.capInst ||
         (size_t)g_hwBatch.nVert + 3 > g_hwBatch.capVert)
         return;                              /* reserve covers real counts */
+    /* w77 — THE GPU PRIMITIVE SIZE LIMITS, the raster_tri twin's CPU-side
+     * verdict (gpu_sw_backend.cpp:452-455: any pairwise |dx| >= 1024 or a
+     * top-to-bottom span >= 512 ENGINE px -> the polygon is NOT drawn).
+     * The no-near-clip stretch (transform_item2) feeds exactly this class
+     * of saturated-corner polygons, so the GPU backend must drop them the
+     * same way or it paints a stretched wall the console shows nothing of.
+     * Pairwise spans are order-independent, so the raw corner order serves
+     * (raster_tri runs the same test on its CCW-canonicalized corners).   */
+    {
+        float sX = engScaleX > 1e-6f ? engScaleX : 1.0f;
+        float sY = engScaleY > 1e-6f ? engScaleY : 1.0f;
+        float ex0 = vA->sx / sX, ex1 = vB->sx / sX, ex2 = vC->sx / sX;
+        float eyTop = fminf(vA->sy, fminf(vB->sy, vC->sy)) / sY;
+        float eyBot = fmaxf(vA->sy, fmaxf(vB->sy, vC->sy)) / sY;
+        if (fabsf(ex1 - ex0) >= (float)GPU_MAX_PRIMITIVE_WIDTH ||
+            fabsf(ex2 - ex1) >= (float)GPU_MAX_PRIMITIVE_WIDTH ||
+            fabsf(ex2 - ex0) >= (float)GPU_MAX_PRIMITIVE_WIDTH ||
+            (eyBot - eyTop) >= (float)GPU_MAX_PRIMITIVE_HEIGHT)
+            return;
+    }
     HwVert *Vv[3];
     Vv[0] = &g_hwBatch.verts[g_hwBatch.nVert];
     Vv[1] = &g_hwBatch.verts[g_hwBatch.nVert + 1];
     Vv[2] = &g_hwBatch.verts[g_hwBatch.nVert + 2];
     const RVert *V[3] = {vA, vB, vC};
+    /* w77 (the raster_tri z substitution twin): a behind-camera corner
+     * carries the GTE's saturated SZ3 = 0 (transform_item2) — the z pass
+     * interpolates the corner z into fb->z (the flake-occlusion reference),
+     * so the stretched part must not dip to 0 (it would occlude every flake
+     * in front of the wall): the saturated corner takes the triangle's FRONT
+     * depth, the quad's MAX-vertex bucket the engine orders it by.       */
+    {
+        float zmax = fmaxf(V[0]->z, fmaxf(V[1]->z, V[2]->z));
+        if (V[0]->z <= 0.0f) Vv[0]->z = zmax; else Vv[0]->z = V[0]->z;
+        if (V[1]->z <= 0.0f) Vv[1]->z = zmax; else Vv[1]->z = V[1]->z;
+        if (V[2]->z <= 0.0f) Vv[2]->z = zmax; else Vv[2]->z = V[2]->z;
+    }
     for (int k = 0; k < 3; k++) {
         Vv[k]->sx = V[k]->sx;
         Vv[k]->sy = V[k]->sy;
@@ -632,7 +686,6 @@ static void hw_push_tri(const RVert *vA, const RVert *vB, const RVert *vC,
         Vv[k]->orr = (float)V[k]->ocol[0];
         Vv[k]->og = (float)V[k]->ocol[1];
         Vv[k]->ob = (float)V[k]->ocol[2];
-        Vv[k]->z = V[k]->z;
     }
     HwInst instTmp;
     memset(&instTmp, 0, sizeof(instTmp));
@@ -891,9 +944,15 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
         }
     }
     RVert *xv = (RVert *)calloc((size_t)(sc->vertCount ? sc->vertCount : 1), sizeof(RVert));
+    /* w77: the projection focal length in ENGINE pixels = the GTE's H
+     * (ReadGeomScreen(); 224 at the game fov) derived from the SAME
+     * perspective matrix the vertices project through — the SW render_frame
+     * twin (sh1_water.c): feeds Gfx_BillboardDraw's 1/OTZ sprite half-sizes
+     * (transform_item2).                                              */
+    const float geomScreenH = 112.0f * proj.m[5];
     for (int i = 0; i < nItems; i++) {
         transform_item2(R, &sc->item[i], &view, &viewProj,
-                        xv + sc->item[i].vbase, NULL);
+                        xv + sc->item[i].vbase, NULL, geomScreenH);
         if (R->fpDump && i == 0) {
             const DrawItem *it = &sc->item[i];
             for (int k = 0; k < it->vcount && k < 6; k++) {
@@ -920,7 +979,8 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
             nQuadMax += sc->item[i].icount / 3 + 1;
     }
     PostEnt *post = (PostEnt *)malloc(sizeof(PostEnt) *
-                                      (size_t)(nQuadMax + SNOW_COUNT_MAX + 65));
+                                      (size_t)(nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX + 65));
+    int nPostCap = nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX + 65;   /* W77: + the fire family */
     /* v43 (the branch-update, twin fog_poc.c:13203-13204 verbatim): the +65
      * headroom (64 FxPrim slots + 1) is the alloc's own worst-case guard —
      * the TV collect (24 max) + the quad loop's unguarded pushes must stay
@@ -1229,6 +1289,131 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
         if (R->snowDump) fprintf(R->snowDump, "frame end nFlake=%d\n", nFlake);
     }
 
+    /* ---- W77: collect the FIRE family — the SW render_frame twin's block
+     * (sh1_water.c, fire.c func_64 / func_68) VERBATIM; only the entry
+     * consumer differs (the kind-7 quad is DEFERRED to hw_replay_sprites
+     * below, where the engine's own fire_blit_quad runs on the CPU after
+     * the GPU readback exactly like the weather sprites). ---- */
+    int nFireCand = 0, nFireCull = 0;
+    if (R->fire && R->fire->enabled && R->dbgItem < 0) {
+        const Fire *F = R->fire;
+        float scaleX = R->enginePixScale > 1e-6f ? R->enginePixScale : 1.0f;
+        float scaleY = R->enginePixScaleY > 1e-6f ? R->enginePixScaleY : 1.0f;
+        for (int i = 0; i < F->count && nPost < nPostCap; i++) {
+            const FirePart *p = &F->p[i];
+            if (p->drawSkip) continue;                 /* engine: return 0 */
+            if (p->state < 8 || p->state > 11) continue;
+            float wx = sh_particle_pos_q8_snap((float)p->wx) * (1.0f / 4096.0f);
+            float wy = -sh_particle_pos_q8_snap((float)p->vy) * (1.0f / 4096.0f);
+            float wz = -sh_particle_pos_q8_snap((float)p->wz) * (1.0f / 4096.0f);
+            float cx = viewProj.m[0]*wx + viewProj.m[4]*wy + viewProj.m[8]*wz  + viewProj.m[12];
+            float cy = viewProj.m[1]*wx + viewProj.m[5]*wy + viewProj.m[9]*wz  + viewProj.m[13];
+            float cw = viewProj.m[3]*wx + viewProj.m[7]*wy + viewProj.m[11]*wz + viewProj.m[15];
+            if (cw <= 1e-6f) continue;
+            float vz = view.m[2]*wx + view.m[6]*wy + view.m[10]*wz + view.m[14];
+            float depth = -vz;
+            if (depth <= 0.05f) continue;
+            float sx = (cx / cw + 1.0f) * 0.5f * (float)fb->w;
+            float sy = (1.0f - (cy / cw + 1.0f) * 0.5f) * (float)fb->h;
+            if (R->opts.ps1)
+                gte_snap_screen(&sx, &sy, R->enginePixScale, R->enginePixScaleY);
+            /* the GTE integer sXY (absolute engine px) and its
+             * center-relative form (the fire culls compare the latter) */
+            int ex = (int)floorf(sx / scaleX);
+            int ey = (int)floorf(sy / scaleY);
+            int rx = ex - 160, ry = ey - 112;
+            int SZ = (int)floorf(depth * 256.0f);     /* gte_stsz: Q8 depth */
+            nFireCand++;
+            if (SZ <= 0 || (SZ >> 3) >= FIRE_OT_SIZE) { nFireCull++; continue; }
+            if (rx > 200 || rx < -200 || ry > 160 || ry < -160) { nFireCull++; continue; }
+
+            PostEnt pe;
+            memset(&pe, 0, sizeof(pe));
+            pe.bucket = SZ >> 3; pe.seq = seq++; pe.kind = 7; pe.item = -1; pe.tri0 = -1; pe.ntri = 0;
+            FireDraw *fd = &pe.fdraw;
+            fd->depth = depth;
+            fd->primR = p->primR; fd->primG = p->primG; fd->primB = p->primB;
+            if (p->kind == 0 || p->kind == 1) {
+                /* ---- func_64 (states 8 / 10): the centered square ---- */
+                int var_s1 = (p->kind == 0 && !p->smallSize)
+                           ? (int)(F->sD8 / SZ)               /* field_D8 / SZ   */
+                           : (int)((FIRE_GEOM_SCREEN * 4) / SZ); /* field_2C*4 / SZ */
+                if (var_s1 < 2) var_s1 = 2;                   /* MAX(var_s1, 2)  */
+                int hc = (var_s1 + 1) >> 1;                  /* halfSizeCeil    */
+                int hf = -(var_s1 >> 1);                      /* halfSizeFloor   */
+                int c0x = 160 + rx + hc, c0y = 112 + ry + hc;   /* x0: (+ceil, +ceil)  */
+                int c1x = 160 + rx + hf, c1y = 112 + ry + hc;   /* x1: (+floor, +ceil) */
+                int c2x = 160 + rx + hc, c2y = 112 + ry + hf;   /* x2: (+ceil, +floor) */
+                int c3x = 160 + rx + hf, c3y = 112 + ry + hf;   /* x3: (+floor, +floor)*/
+                fd->x0 = (int)floorf((float)c0x * scaleX); fd->y0 = (int)floorf((float)c0y * scaleY);
+                fd->x1 = (int)floorf((float)c1x * scaleX); fd->y1 = (int)floorf((float)c1y * scaleY);
+                fd->x2 = (int)floorf((float)c2x * scaleX); fd->y2 = (int)floorf((float)c2y * scaleY);
+                fd->x3 = (int)floorf((float)c3x * scaleX); fd->y3 = (int)floorf((float)c3y * scaleY);
+                if (p->kind == 1) {
+                    /* state 10 puff: u 0..7 v 120..127, clut 0x24E (row 1),
+                     * tpage 0x4D -> ABR-2 */
+                    fd->u0 = 0;  fd->v0 = 0;  fd->u1 = 7;  fd->v1 = 0;
+                    fd->u2 = 0;  fd->v2 = 7;  fd->u3 = 7;  fd->v3 = 7;
+                    fd->clutRow = 1; fd->ablend = 2;
+                } else {
+                    /* the flame tiers: field_B < 2 -> u 0..63 v 128..191
+                     * (tpage 0x6D); == 2 -> u 64..127 v 128..191 (0x6D);
+                     * >= 3 -> tpage 0x6E u 64..127 v 192..255 = sheet
+                     * u 128..191 v 72..135. clut 0x20E (row 0), ABR-3. */
+                    int u0 = p->tier == 0 ? 0 : p->tier == 1 ? 64 : 128;
+                    int v0 = p->tier == 2 ? 72 : 8;
+                    fd->u0 = u0;     fd->v0 = v0;
+                    fd->u1 = u0 + 63; fd->v1 = v0;
+                    fd->u2 = u0;     fd->v2 = v0 + 63;
+                    fd->u3 = u0 + 63; fd->v3 = v0 + 63;
+                    fd->clutRow = 0; fd->ablend = 3;
+                }
+            } else {
+                /* ---- func_68 (states 9 / 11): the 2*var_s1 square or 1x1 ---- */
+                int var_s1 = (int)((int64_t)p->sizeNum * FIRE_GEOM_SCREEN / SZ);
+                int ax = 160 + rx, ay = 112 + ry;
+                int c0x, c0y, c1x, c1y, c2x, c2y, c3x, c3y;
+                if (var_s1 != 0) {
+                    c0x = ax - var_s1; c0y = ay - var_s1;
+                    c1x = ax + var_s1; c1y = ay - var_s1;
+                    c2x = ax - var_s1; c2y = ay + var_s1;
+                    c3x = ax + var_s1; c3y = ay + var_s1;
+                } else {
+                    c0x = ax;     c0y = ay;
+                    c1x = ax + 1; c1y = ay;
+                    c2x = ax;     c2y = ay + 1;
+                    c3x = ax + 1; c3y = ay + 1;
+                }
+                fd->x0 = (int)floorf((float)c0x * scaleX); fd->y0 = (int)floorf((float)c0y * scaleY);
+                fd->x1 = (int)floorf((float)c1x * scaleX); fd->y1 = (int)floorf((float)c1y * scaleY);
+                fd->x2 = (int)floorf((float)c2x * scaleX); fd->y2 = (int)floorf((float)c2y * scaleY);
+                fd->x3 = (int)floorf((float)c3x * scaleX); fd->y3 = (int)floorf((float)c3y * scaleY);
+                if (p->kind == 2) {
+                    /* state 9 ember: u 0..63 v 192..255, clut 0x24E (row 1),
+                     * tpage 0x4D -> ABR-2 */
+                    fd->u0 = 0;  fd->v0 = 72; fd->u1 = 63; fd->v1 = 72;
+                    fd->u2 = 0;  fd->v2 = 135; fd->u3 = 63; fd->v3 = 135;
+                    fd->clutRow = 1; fd->ablend = 2;
+                } else {
+                    /* state 11 smoke: u 0..7 v 120..127, clut 0x20E (row 0),
+                     * tpage 0x0D -> ABR-0 */
+                    fd->u0 = 0;  fd->v0 = 0;  fd->u1 = 7;  fd->v1 = 0;
+                    fd->u2 = 0;  fd->v2 = 7;  fd->u3 = 7;  fd->v3 = 7;
+                    fd->clutRow = 0; fd->ablend = 0;
+                }
+            }
+            post[nPost++] = pe; nFlake++;
+            if (R->snowDump)
+                fprintf(R->snowDump, "fire i=%d state=%d kind=%d tier=%d flags=%d age=%d age2=%d "
+                        "vx=%d vz=%d angle=%d wx=%d wy=%d wz=%d sxy=(%d,%d) SZ=%d prim=%d,%d,%d abl=%d\n",
+                        i, p->state, p->kind, p->tier, p->flags, p->age, p->age2,
+                        p->vx, p->vz, p->angle, p->wx, p->vy, p->wz, rx, ry, SZ,
+                        fd->primR, fd->primG, fd->primB, fd->ablend);
+        }
+        if (R->snowDump)
+            fprintf(R->snowDump, "fire frame: live=%d candidates=%d culled=%d drawn=%d\n",
+                    F->activeCount, nFireCand, nFireCull, nFireCand - nFireCull);
+    }
 
     /* ==================================================================
      * v24 — the WorldMap_Draw SUBCELL WINDOW (engine-verbatim).
@@ -1523,9 +1708,18 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                 const RVert *VA = xv + it->vbase + vi[0];
                 const RVert *VB = xv + it->vbase + vi[1];
                 const RVert *VC = xv + it->vbase + vi[2];
-                if (VA->sx < -1e8f || VB->sx < -1e8f || VC->sx < -1e8f) {
-                    bad = 1;
-                } else {
+                /* w77: no behind-camera sentinel exists any more (the PS1
+                 * stretch, transform_item2) — a behind corner carries its
+                 * PushSXY-saturated SXY exactly like the GTE, and NCLIP reads
+                 * the SXY FIFO (gte.cpp:900-911), so the cull below runs on
+                 * the saturated coordinates verbatim: a stretched quad that
+                 * winds backwards on screen is culled like the hardware's,
+                 * one that winds forwards draws stretched. An ALL-behind quad
+                 * (every corner saturated, OTZ 0) is dropped by the MAX-vertex
+                 * bucket test below either way. The old `sx < -1e8f` pre-check
+                 * dropped every quad with ONE behind corner — the near-plane
+                 * clip the PS1 never does. (The SW render_frame twin.) */
+                {
                     float n1 = (VB->sx - VA->sx) * (VC->sy - VA->sy) -
                                (VC->sx - VA->sx) * (VB->sy - VA->sy);
                     if (n1 >= 0.0f) {
@@ -1543,10 +1737,28 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
             int bucket = -1;
             if (!bad) {
                 if (ams == 1) {
+                    /* MASK: engine Gfx_BillboardDraw — ANCHOR-depth bucket
+                     * (w77, the SW render_frame twin): billboard.c:263 projects
+                     * ONE point per quad (the ring offset + height = the
+                     * diamond's BOTTOM vertex, corner 3 of the converter's
+                     * [top,right,left,bottom] emission); the old corner MEAN
+                     * sat up to half the diamond height behind the anchor.
+                     * A behind-camera anchor carries SZ3 = 0 -> OTZ 0 -> the
+                     * `> 32' test drops the quad. Non-cluster MASK quads keep
+                     * the v11 corner mean. */
                     float cz = 0.0f;
-                    for (int q = 0; q < nv; q++) cz += xv[it->vbase + vi[q]].z;
-                    cz /= (float)nv;
-                    int cq8 = sh_f2i_sat(floorf(cz * 256.0f));  /* V44 D-3: RotTransPers OTZ<<2 truncates (billboard.c:263-266); v6 (W63): the defined saturated conversion — an all-behind MASK quad's cz = -1e9 sentinel overflowed the raw cast (UBSAN float-cast-overflow on the SHIPPED THRF9FD t=10.5); saturated INT_MIN = the practical cvttss2si drop it always had */
+                    int bbAnchor = -1;
+                    if (it->vcount == 48 || it->vcount == 20) {
+                        for (int q = 0; q < nv; q++)
+                            if ((vi[q] & 3) == 3) { bbAnchor = (int)vi[q]; break; }
+                    }
+                    if (bbAnchor >= 0) {
+                        cz = xv[it->vbase + bbAnchor].z;
+                    } else {
+                        for (int q = 0; q < nv; q++) cz += xv[it->vbase + vi[q]].z;
+                        cz /= (float)nv;
+                    }
+                    int cq8 = sh_f2i_sat(floorf(cz * 256.0f));  /* V44 D-3: RotTransPers OTZ<<2 truncates (billboard.c:263-266); v6 (W63): the defined saturated conversion. w77: a behind anchor is the SZ3 = 0 saturation (z = 0, transform_item2), no sentinel is left to overflow */
                     int cq6 = cq8 >> 2;
                     if (cq6 > 32 && (cq8 & ~3) < farCullQ8) /* engine: >32, STRICT far cull */
                         bucket = cq6 >> 1;
@@ -1593,8 +1805,7 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
      * AFTER the walk = ON TOP of the water floor (the octagonal blob
      * 'lens effect above the water'). */
     fx_lens_exec(fb, R, cam);
-    fx_water_zone_collect(fb, R, cam, post, &nPost, &seq,
-                          nQuadMax + SNOW_COUNT_MAX + 65);
+    fx_water_zone_collect(fb, R, cam, post, &nPost, &seq, nPostCap);
 
     qsort(post, (size_t)nPost, sizeof(PostEnt), postent_cmp);
 
@@ -1606,6 +1817,15 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
         return 0;
     }
     for (int bi = 0; bi < nPost; bi++) {
+        if (post[bi].kind == 7) {           /* W77: the fire quad — the SW OT
+                                              * walk's kind-7 arm, DEFERRED */
+            if (!hw_fire_push(&post[bi].fdraw)) {
+                free(xv); free(post);
+                free(sh1xItemMask);
+                return 0;
+            }
+            continue;
+        }
         if (post[bi].kind == 5) {           /* v36: the TV paint quad   */
             /* DEFERRED like the weather sprites — the engine's own blit
              * (sh_tvpaint_draw_quad) runs on the CPU after the GPU
@@ -1673,7 +1893,16 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
             if (ia >= (uint32_t)it->vcount || ib >= (uint32_t)it->vcount ||
                 ic >= (uint32_t)it->vcount) continue;
             RVert *a = xv + it->vbase + ia, *b = xv + it->vbase + ib, *c = xv + it->vbase + ic;
-            if (a->z <= 0.05f || b->z <= 0.05f || c->z <= 0.05f) continue;
+            /* w77 — THE PS1 HAS NO NEAR PLANE (the SW render_frame twin): in
+             * ps1 mode a stretched triangle is submitted with whatever SXY
+             * its corners carry (a behind corner = the PushSXY edge, SZ3 0)
+             * and the GPU-size-limit / degenerate verdicts fall to the push
+             * (hw_push_tri, the raster_tri twin). The quad-level OT cull at
+             * entry creation already carries the engine's verdicts (an
+             * all-behind quad has MAX-vertex OTZ 0 and never reaches here).
+             * The --modern pipeline keeps the discard (its 1/z interpolation
+             * divides by the corner depth). */
+            if (!R->opts.ps1 && (a->z <= 0.05f || b->z <= 0.05f || c->z <= 0.05f)) continue;
             {   /* engine far cull: max vertex SZ (Q8) > field_1C -> drop
                  * (per-quad at entry creation since v15; this per-tri guard
                  * is redundant for the OPAQUE/BLEND entries — their creation
@@ -1730,6 +1959,10 @@ static void hw_replay_sprites(Frame *fb, const Renderer *R) {
         else if (s->kind == 5) {           /* v36: the TV paint quad   */
             if (s->tri0 >= 0 && s->tri0 < g_hwNTvq)
                 sh_tvpaint_draw_quad(fb, R, &g_hwTvq[s->tri0]);
+        }
+        else if (s->kind == 7) {           /* W77: the fire quad — the SW OT
+                                              * walk's kind-7 arm verbatim */
+            fire_blit_quad(fb, &s->fdraw);
         }
         else if (s->kind == 6) {           /* v43: the water ring/glint */
             if (s->tri0 >= 0 && s->tri0 < g_nFxPrims) {

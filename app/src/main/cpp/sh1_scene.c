@@ -107,8 +107,10 @@ typedef struct {
 /* v50 (W70): one derived fixed-angle camera — SH1X.cameras.fixedAngles
  * (the game's own settled FIX_ANG camera, computed by the ripper with
  * the verbatim vc_main.c port — docs/CAMERA_SYSTEM.md). eye/watch are
- * GLB space (meters), the fov the PS1-exact 53.1301 (SetGeomScreen 240)
- * unless a DMS projection overrides it. lensFlareIdx is e_LensFlareType
+ * GLB space (meters), the fov the PS1-exact 53.1301 (SetGeomScreen(
+ * gsScreenHeight)=224 on the NTSC 320x224 raster — draw.c:35 +
+ * screen/data.h:43-50; 240 is the PAL branch) unless a DMS projection
+ * overrides it. lensFlareIdx is e_LensFlareType
  * (include/bodyprog/view/enums.h:7-12: Default=0..Preset4=5).           */
 typedef struct {
     float eye[3];                   /* camera position, GLB meters         */
@@ -118,7 +120,7 @@ typedef struct {
     int zone;                       /* the overlay's camera_paths index    */
     int isolated;                   /* shadowed zone — derived isolated   */
 } Sh1xCam;
-#define SH1X_MAX_FIXED_CAMS 32      /* largest overlay table: 28 (map0_s00) */
+#define SH1X_MAX_FIXED_CAMS 32      /* largest overlay FIX_ANG table: 26 (map0_s00, the VER_USA build — the un-gated pre-W70-audit parse counted 28 incl. 2 PAL-only entries) */
 typedef struct {
     int dx, dz;                     /* grid delta to this neighbor         */
     char room[16];                  /* neighbor room name (probe file)      */
@@ -222,16 +224,23 @@ typedef struct {
     int mvVel;                      /* gravityScatter fall velocity          */
     int mvState;                    /* stoneChoreo state / cutscene sub-state */
     float mvTimer;                  /* the discrete-step accumulator (v43:
-                                     * was INT — the per-tick += (float)
-                                     * (dt*30.0) with dt=1/30 adds 0.9999
-                                     * -> TRUNCATES TO +0 EVERY TICK, so the
-                                     * while (mvTimer >= 1.0f) step loops of
-                                     * doorRattle/kickSwing/gravityScatter/
-                                     * fallOnce NEVER RAN (the rattle never
-                                     * kicked, the kick never stepped; only
-                                     * the 0.1-clamped seek ticks ever
-                                     * fired). FLOAT restores the engine's
-                                     * one-step-per-30Hz-frame discipline)   */
+                                     * was INT. The v43 commit's numeric
+                                     * story was FALSE (V45 A-F3): with
+                                     * dt=1/30 the addend (float)(dt*30.0)
+                                     * is EXACTLY 1.0f, so the INT already
+                                     * stepped +1 per tick — the while
+                                     * (mvTimer >= 1.0f) loops of doorRattle/
+                                     * kickSwing/gravityScatter DID run.
+                                     * The genuinely dead accumulator was
+                                     * case 18 fallOnce's seconds-domain
+                                     * += (float)dt (addend 0.0333 -> INT
+                                     * stuck at 0, freezing the engine's
+                                     * varA0 = MAX(0, Q12(1)-timer*2) ramp
+                                     * at 4096, map4_s03.c:1693-1731). FLOAT
+                                     * steps identically at integral rates,
+                                     * strictly more correct at fractional
+                                     * ones (e.g. the wallpaper twin's
+                                     * per-display-frame ticks).          */
     int posPerInstN;                /* fanArray posed positions (glTF m)     */
     float posPerInst[16][3];
     int rotY180From;                /* fanArray: i>=this gets +180 deg y     */
@@ -348,22 +357,26 @@ typedef struct {
 /* TV2 pixels (800..863, 0..255) CLUT rows 5..6; TV3 pixels             */
 /* (768..831, 384..511) CLUT rows 10..11 — the CLUT bank at x 448.      */
 /* Sampling is SwanStation's Palette4Bit path VERBATIM (gpu_sw_backend.  */
-/* cpp ShadePixel, v41 audit D-1: the engine's tpage word is 4bpp —     */
-/* map4_s03.c:1281-1283 |0x20 sets ABR-1, mode bits 7-8 stay 0; the     */
-/* old Palette8Bit model read the wrong halfwords): texel(u,v) ->       */
-/* halfword(tpX + u/4, tpY + v) -> the nibble -> palette VRAM           */
-/* (448 + idx, clutRow). The palette STRIP rows 0..11 span x 448..703:  */
-/* entry 0..15 = the TV's own CLUT row; 16..255 = dead data under 4bpp  */
-/* (kept for GLB compat — the ripper's reconstruction of the room's     */
-/* streamed texture slots at tpages 8..10, unreachable: a 4bpp idx      */
-/* is <= 15, so only strip columns 0..15 are ever fetched).             */
+/* cpp ShadePixel): texel(u,v) -> halfword(tpX + u/4, tpY + v) -> the    */
+/* nibble -> palette VRAM (448 + idx, clutRow). The engine draws the     */
+/* paint quads 4bpp: tpage (field_0 & 0x1F) | 0x20 leaves mode bits      */
+/* 7-8 = 0 (the 0x20 is ABR-1 additive, INERT — func_800D88C8 never      */
+/* setSemiTrans's the paint prims, they composite opaque; 8bpp would     */
+/* be 0x80), and the TV TIMs are 4bpp files (flag 0x08, 16-entry         */
+/* CLUTs). The palette STRIP rows 0..11 span x 448..703: entry 0..15 =   */
+/* the TV's own CLUT row; 16..255 = DEAD DATA under 4bpp (the nibble     */
+/* idx <= 15 -> VRAM x 448..463 only; the room's streamed texture slots  */
+/* at tpages 8..10 x 512..703, map.c:152-167, are kept for GLB compat —  */
+/* the ripper emits the reconstructed strip from the room's own first    */
+/* three TIMs; the runtime LRU stream content VARIES in-game; the        */
+/* approximation is documented in the EXTRAs src).                      */
 /* ==================================================================== */
 #define TV_SCREENS 10
 #define TV_STYLES  16
 typedef struct {
-    int tp;   /* tpage bits (field_0 & 0x1F; |0x20 = ABR-1 (inert — the
-                 paint prims are opaque, no setSemiTrans; v41 D-1:
-                 mode bits 7-8 = 0 -> 4bpp, NOT 8bpp)                     */
+    int tp;                 /* tpage bits (field_0 & 0x1F; |0x20 = ABR-1 */
+                            /* additive, INERT (prims opaque); mode bits */
+                            /* 7-8 = 0 -> 4bpp (8bpp would be 0x80)      */
     int clutWord;           /* the RAW clut id (field_2): x=(w&0x3F)<<4=448, row=w>>6 */
     int u0, v0;             /* field_4 / field_5 (the UV window base)   */
     int du, dv;             /* field_6 / field_7 (the window size)      */
@@ -389,11 +402,10 @@ static void sh_tvpaint_free(TvPaint *tvp) {
 /* the modeled VRAM halfwords the paint's UV windows can touch — the TV
  * TIM uploads (everything else = 0: fresh-boot stale VRAM) */
 static unsigned short sh_tvpaint_vram(int x, int y) {
-    /* v41 audit D-2: TV1's pixel rect is 64 halfwords x 256 rows
-     * (fs_queue.c:657 x = 0 + 13*64 = 832..895) — the old `< 864`
-     * clip left the right 32 halfwords unmodeled (style 4's u 128..255
-     * window reads hw 864..895 at 4bpp). The k-indexing already spans
-     * the full row (g_tv1Idx[256][128], k <= 126). */
+    /* TV1: tpage 29 -> x = ((29 & 0xF) << 6) = 832, y = ((29 << 4) & 0x100)
+     * = 256 (fs_queue.c:657); the TIM's pixel rect is 64 halfwords wide
+     * -> the upload spans x 832..895 (the FULL row — g_tv1Idx[256][128]
+     * already carries it; only the clip was halved). */
     if (x >= 832 && x < 896 && y >= 256 && y < 512) {
         int k = (x - 832) * 2;
         return (unsigned short)(g_tv1Idx[y - 256][k] |
@@ -426,12 +438,6 @@ static const unsigned char *sh_tvpaint_plane(TvPaint *tvp, int st) {
     for (int v = 0; v < 256; v++) {
         int y = by + v;
         for (int u = 0; u < 256; u++) {
-            /* v41 audit D-1: the paint tpage is 4bpp (map4_s03.c:1281-
-             * 1283 — |0x20 = ABR-1, mode bits 7-8 = 0); SwanStation's
-             * Palette4Bit branch: x = tpX + u/4, nibble = (hw >>
-             * ((u%4)*4)) & 0x0F, palette at clutX + idx. The old 8bpp
-             * sampler (u/2 + byte idx) read wrong halfwords and idx
-             * >15 — the strip's 16-entry CLUT row only. */
             int x = bx + (u >> 2);
             unsigned short hw = sh_tvpaint_vram(x, y);
             int idx = (hw >> ((u & 3) * 4)) & 0xF;
@@ -462,6 +468,10 @@ typedef struct {
     /* v3 FX (all optional — zeroed = feature off, v2 behavior) */
     int hasEnvEffects;             /* 1 = effectTexFlag present            */
     int envFlagIsWaterRefract;      /* DR/DRU shimmer flag                  */
+    int envFlagIsFire;             /* W77: effectTexFlag contains "Fire"     */
+    int fireOverlay;               /* W77: 0 MAP1_S05 (Fire|Ef), 1 MAP3_S05,
+                                     * 2 MAP4_S01 (Fire) — from env.overlay; */
+                                     /* -1 = an unknown Fire overlay           */
     int hasDrWave;                 /* v45: the waterRefract payload loaded */
     Sh1xWaterZone waterZones[4];    /* s_WaterZone, max 4 (decomp has <=2)  */
     int nWaterZones;
@@ -469,13 +479,16 @@ typedef struct {
     int hasMapLink;
     Sh1xPropAnim anims[64];          /* v26.2: full catalog (see ripper) */
     int nAnims;
-    /* ---- v38 (synced from the PoC engine): the live-path driver tick
-     * discipline. v26.2's sh1x_anims_sync derived dt from the camtrack
-     * PHASE via a FUNCTION-STATIC lastT and the wallpaper render loop
-     * NEVER called it (only the deterministic paths did) — the SH1X
-     * propAnim drivers / water FX never ticked in the live wallpaper.
-     * The dt now keys on the SESSION clock (monotonic, never wraps) and
-     * the R-restart restores the engine-fresh snapshot below.          */
+    /* ---- v38: the live-path driver tick discipline ----
+     * v26.2's sh1x_anims_sync derived dt from the camtrack PHASE via a
+     * FUNCTION-STATIC lastT. Two defects: (1) the realtime window /
+     * benchmark loops never called it AT ALL (only --shot/--r2shot did) —
+     * RUN_SU0203.bat's 'no fan spin'; (2) the phase WRAPS at the cycle
+     * boundary and restarts/scrubs jump it, so phase-derived dt went
+     * negative (one held tick per wrap — a 33 ms anim hitch each cycle).
+     * The dt now keys on the SESSION clock (monotonic — the engine's own
+     * g_DeltaTime game counter analog, never wraps) stored per-Scene, and
+     * the R-restart restores this engine-fresh snapshot. */
     double animsLastSessionT;
     Sh1xPropAnim animsFresh[64];   /* engine-fresh (restart restore point) */
     float userLightOffset[3];       /* Game_FlashlightAttribsSet local      */
@@ -497,24 +510,24 @@ typedef struct {
     char envSrc[80];
     TvPaint tvp;                     /* v36: the tvPaint EXTRAs (map4_s03)  */
     /* v37: SH1X.waterFloor — the ROOM's first fullPage texture slot's CLUT
-     * row 0 (16 entries, raw 15-bit). The DWAVE floor redirect
-     * (func_8008E4EC, lens_flare.c:497-502, img0 {tPage{0,13}} all-zero
-     * -> Material_FsImageApply materials.c:130-160: field_E=45 4bpp page
-     * 13 x 832 ABR-1 additive, field_10=0 -> CLUT (0,0)) makes the floor
-     * quads read the live tile AS 4bpp NIBBLES through THIS palette —
-     * the slot-0 palette = the room's first fullPage material's TIM
-     * (WorldMap_TexturesInit map.c:137-190: slot i's CLUT strip at
-     * (16*i, 0); Texture_Get materials.c:178-222 assigns slots in PLM
-     * material-table order; LmFilter_IsHalfPage map.c:1226-1241 = the
-     * 'H'-name-suffix split). */
+     * row 0 (16 entries, raw 15-bit). V44 (the VIN water-CLUT research):
+     * RECORD-ONLY — the shipped DR rooms' water-floor models are all
+     * field_B=0x10 -> func_80059E34(1) = 15-bit DIRECT color (no CLUT);
+     * this palette would only feed the arg0==2 4bpp-CLUT variant, which
+     * the DR corpus never models (the class lives in APU/RSU/SC/SPU
+     * rooms — W71). Parsed for the SH1X extras contract; the renderer
+     * never reads it. */
     int hasWaterFloorClut;
     unsigned short waterFloorClut[16];
     /* v39: SH1X.waterTex parsed (the school Water rooms — the sheet is
      * global; this flag is the boot-print/audit marker) */
     int hasWaterTex;
+    int hasFireTex;                  /* W77: SH1X.fireTex parsed            */
     /* v50 (W70): SH1X.cameras — the game's own fixed-camera system (the
-     * decomp g_MapOverlayHdr.cameraPaths tables: 43 overlays, 2358 zone
-     * records, 593 FIX_ANG). The verbatim zones ride the GLB for audit /
+     * decomp g_MapOverlayHdr.cameraPaths tables: 43 overlays, 2312 zones,
+     * 591 FIX_ANG — the VER_USA build census, tools/gen_camera_table.py;
+     * the pre-audit 2358/593 counted both branches of the tables' #if
+     * release conditionals). The verbatim zones ride the GLB for audit /
      * re-derivation (counts kept here); the derived fixedAngles are the
      * player-facing cameras: --fixcam N (the PoC CLI), the camdat fixCam
      * track reference, the camtrack editor's suggestions.               */
@@ -567,6 +580,30 @@ static int g_waterTileEverUpdated;             /* fwd: first-composite gate */
 static unsigned char g_waterTexIdx[128][128];
 static unsigned short g_waterTexClut[2][16];
 static int g_waterTexInit = 0;   /* 0 = not yet; 1 = defaults; 2 = EXTRAs */
+
+/* W77: the FIRE sheet (FIRE.TIM — the Fire effect, Map_EffectTexturesLoad
+ * env_effects.c:209-212: image -> VRAM (832,120) 4bpp, CLUT rows ->
+ * (224,8)/(224,9)). fire_tim_data.h carries the compiled-in sheet (the
+ * VERBATIM TIM when tools/extract_fire_tim.py was given one, else the
+ * documented procedural FALLBACK); the GLB's SH1X.fireTex EXTRAs (W77
+ * ripper, _room_fire_tex) OVERRIDE it at load — the waterTex contract.
+ * g_fireTexIdx[v][u] = the nibble at sheet texel (u, v) = (VRAM x - 832,
+ * VRAM y - 120); the addressed regions span u 0..191, v 0..135. */
+#define FIRE_TEX_W   256
+#define FIRE_TEX_H   136
+static unsigned char g_fireTexIdx[FIRE_TEX_H][FIRE_TEX_W];
+static unsigned short g_fireTexClut[2][16];
+static int g_fireTexInit = 0;   /* 0 = not yet; 1 = defaults; 2 = EXTRAs */
+static int g_fireTexSrc = 0;    /* 0 = fire_tim_data.h, 1 = SH1X.fireTex  */
+
+static void sh_firetex_default(void) {
+    if (g_fireTexInit) return;
+    memset(g_fireTexIdx, 0, sizeof(g_fireTexIdx));
+    for (int v = 0; v < 136; v++)
+        memcpy(g_fireTexIdx[v], g_fireTimIdx[v], 192);
+    memcpy(g_fireTexClut, g_fireTimClut, sizeof(g_fireTexClut));
+    g_fireTexInit = 1;
+}
 
 static void sh_watertex_default(void) {
     if (g_waterTexInit) return;
@@ -634,15 +671,21 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
     sx->chunkZ = jint(hdr, "chunkZ", 0);
     const JValue *tbl = jarr(hdr, "subcellTable");
     /* subcellTable entries are [start, count] pairs of NUMBERS, not objects.
-     * V45 audit (B-1 + B-6): an older first pass stored `ent ? jint(ent,
-     * 0, -1) : -1` — jint's 2nd parameter is a KEY string (const char*),
-     * so the literal 0 passed a NULL key and jget() reached `strcmp(...key,
-     * NULL)` on the first child of any OBJECT-form entry (the natural
-     * hand-edited {"start":s,"count":c} spelling) — a segfault, ASan-proven,
-     * reachable through scene_load_glb_q on ANY GLB including the silent
-     * mapLink neighbor probe. This twin still had that loop (w7-audit
-     * C5-6); replaced with PoC's form. Non-array / absent entries keep the
-     * memset-0 {start=0, count=0} defaults (the "draw nothing" cell). */
+     * V45 audit (B-1 + B-6): this loop REPLACED an older first pass that
+     * stored `ent ? jint(ent, 0, -1) : -1` — jint's 2nd parameter is a KEY
+     * string (const char*), so the literal 0 passed a NULL key and jget()
+     * reached `strcmp(obj->items[i]->key, NULL)` on the first child of any
+     * OBJECT-form entry (the natural hand-edited {"start":s,"count":c}
+     * spelling of the pair) — a segfault, ASan-proven, reachable through
+     * scene_load_glb_q on ANY GLB including the silent mapLink neighbor
+     * probe (sh1x_load_neighbors loads every <room>.glb next to the active
+     * room). The old loop was also vestigial: the converter emits every
+     * entry as a 2-element array (ipd2gltf.py `subcellTable` emitter), and
+     * THIS loop fully overwrites both fields for exactly those entries;
+     * for anything else it stored a broken pair ([0]=-1 sentinel + [1]=
+     * element 1) that no shipped file exercises. Deleted — non-array /
+     * absent entries now keep the memset-0 {start=0, count=0} defaults
+     * (the consumer's "draw nothing" empty cell) instead.                  */
     for (int z = 0; z < 5; z++) {
         const JValue *row = jat(tbl, z);
         for (int x = 0; x < 5; x++) {
@@ -722,6 +765,9 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
         sx->hasEnvEffects = 1;
         const char *fl = jstr(ee, "effectTexFlag", "");
         sx->envFlagIsWaterRefract = !strcmp(fl, "WaterRefract");
+        /* W77: the Fire family ("Fire" / "Fire|Ef") — the fire.c driver
+         * gate; the Water/WaterRefract/Blood/Glass rows stay off. */
+        sx->envFlagIsFire = strstr(fl, "Fire") != NULL;
     }
     /* v33 (S20): SH1X.env — the room-original WorldEnv pair (the ripper
      * resolves it from the decomp map overlay headers: field_16/field_17
@@ -766,7 +812,11 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
             sx->hasEnv = 1;
             sx->envIdx0 = p0;
             sx->envIdx1 = p1;
-            sx->envField16 = jint(envarr, "field16", 1);   /* w10: the drawCase arg — 1 the map0 form when the env omits it */
+            sx->envField16 = jint(envarr, "field16", 1);   /* w10: the drawCase arg
+                                                 * (field_16) — 1 the map0
+                                                 * form when the env omits
+                                                 * it (the camtrack twin's
+                                                 * r16 fallback)          */
             sx->envField17 = jint(envarr, "field17", 0);
             /* W76: the overlay's compiled particle families, verbatim from
              * particle.c:64-73 (an overlay in neither list compiles the
@@ -787,6 +837,14 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
             sx->envIsDark = 0;
             snprintf(sx->envSrc, sizeof(sx->envSrc), "%s",
                      jstr(envarr, "src", ""));
+            /* W77: the Fire config binding — the three fire overlays map to
+             * their verbatim s_MapOverlayHdr_5C init (sh1_fire.c). */
+            {
+                const char *ov = jstr(envarr, "overlay", "");
+                sx->fireOverlay = !strcmp(ov, "MAP1_S05") ? 0 :
+                                  !strcmp(ov, "MAP3_S05") ? 1 :
+                                  !strcmp(ov, "MAP4_S01") ? 2 : -1;
+            }
         }
     }
     const JValue *wz = jarr(sh, "waterZones");
@@ -813,8 +871,7 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
      * 16 RAW u16 5:5:5 entries of the room's slot-0 CLUT row 0 (the
      * emitter's rip-side derivation is cited there). V44: record-only —
      * the waterLive floor ALWAYS renders the 32x32 direct-color tile
-     * (the engine's func_80059E34(1) path) whatever this block says; the
-     * full-width parse stays for contract/audit tooling. */
+     * (the engine's func_80059E34(1) path) whatever this block says. */
     const JValue *wfl = jget(sh, "waterFloor");
     if (wfl && wfl->type == JV_OBJ) {
         const JValue *cl = jarr(wfl, "clut15");
@@ -823,12 +880,10 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
             for (int k = 0; k < 16; k++) {
                 const JValue *cv = jat(cl, k);
                 /* v40 audit (D-F2): keep the FULL 16 bits — the ripper
-                 * emits the CLUT entry VERBATIM (& 0xFFFF). V44/W71: the
-                 * waterFloor extras are RECORD-ONLY (the DR rooms' water
-                 * floors are all field_B=0x10 -> func_80059E34(1) =
-                 * 15-bit DIRECT color, no CLUT; the arg0==2 4bpp-CLUT
-                 * variant lives in the APU/RSU/SC/SPU rooms, drawn by the
-                 * W71 waterAdd consumer, not by this block). */
+                 * emits the CLUT entry VERBATIM (& 0xFFFF). V44: the
+                 * waterFloor extras are RECORD-ONLY now (the renderer's
+                 * direct-color path never reads them) — the full-width
+                 * parse stays for contract/audit tooling. */
                 if (cv) sx->waterFloorClut[k] = (unsigned short)((int)cv->num & 0xFFFF);
             }
         }
@@ -872,6 +927,51 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
                         nb);
         }
     }
+    /* W77: SH1X.fireTex — the FIRE.TIM sheet (4bpp nibbles, low nibble =
+     * even u, row-major from the VRAM (832,120) upload origin; the 2 CLUT
+     * rows). Overrides the compiled-in fire_tim_data.h (verbatim TIM or
+     * the documented fallback) exactly like waterTex. The addressed
+     * regions need >= 192 x 136; a smaller/shorter block is ignored. */
+    const JValue *ftx = jget(sh, "fireTex");
+    if (ftx && ftx->type == JV_OBJ) {
+        int fw = jint(ftx, "width", 0), fh = jint(ftx, "height", 0);
+        int bpp = jint(ftx, "bpp", 4);
+        int expect = (fw > 0 && fh > 0 && fw <= FIRE_TEX_W && fh <= FIRE_TEX_H)
+                     ? (fw * fh) / 2 : -1;
+        const char *b64 = jstr(ftx, "pixels", "");
+        unsigned char *sheet = expect > 0 ? (unsigned char *)malloc((size_t)expect) : NULL;
+        int nb = sheet ? sh_b64_decode(b64, sheet, expect) : -1;
+        const JValue *cl = jarr(ftx, "clut");
+        if (sheet && nb == expect && bpp == 4 && fw >= 192 && fh >= 136 && jcount(cl) >= 2) {
+            sh_firetex_default();
+            memset(g_fireTexIdx, 0, sizeof(g_fireTexIdx));
+            for (int v = 0; v < fh; v++) {
+                const unsigned char *row = sheet + (size_t)v * (fw / 2);
+                for (int ub = 0; ub < fw / 2; ub++) {
+                    g_fireTexIdx[v][ub * 2]     = row[ub] & 0xF;
+                    g_fireTexIdx[v][ub * 2 + 1] = row[ub] >> 4;
+                }
+            }
+            for (int r = 0; r < 2; r++) {
+                const JValue *cr = jat(cl, r);
+                for (int k = 0; k < 16 && cr; k++) {
+                    const JValue *cv = jat(cr, k);
+                    if (cv)
+                        g_fireTexClut[r][k] =
+                            (unsigned short)((int)cv->num & 0xFFFF);
+                }
+            }
+            g_fireTexInit = 2;
+            g_fireTexSrc = 1;
+            sx->hasFireTex = 1;
+        } else if (nb >= 0 || sheet) {
+            if (!quiet)
+                fprintf(stderr, "sh1x: fireTex: decoded %d bytes for %dx%d "
+                                "(expect >= 192x136 4bpp) — using the "
+                                "compiled-in default sheet\n", nb, fw, fh);
+        }
+        free(sheet);
+    }
     /* v45: SH1X.envEffects.waterRefract — the DR_WAVE payload (the sewer
      * water). The ripper emits the verbatim TIM: "pixels" = the 4096
      * img_data bytes (4bpp, LOW nibble = even u), "clut" = the 2 rows
@@ -882,7 +982,7 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
      * block (vramRect, the two layer windows, the ctr rule) is the
      * engine's func_8008E5B4 spec — already implemented verbatim in
      * fx_water_tile_update; the block is record/audit material for this
-     * consumer. */
+     * consumer (the formulas below cite it). */
     if (ee && ee->type == JV_OBJ && sx->envFlagIsWaterRefract) {
         const JValue *wr = jget(ee, "waterRefract");
         if (wr && wr->type == JV_OBJ) {
@@ -945,8 +1045,10 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
         }
     }
     /* ---- v50 (W70): SH1X.cameras — the game's own fixed cameras (the
-     * decomp g_MapOverlayHdr.cameraPaths tables; 43 overlays / 2358 zone
-     * records / 593 FIX_ANG; tools/gen_camera_table.py + the verbatim
+     * decomp g_MapOverlayHdr.cameraPaths tables; 43 overlays / 2312 zones
+     * / 591 FIX_ANG (the VER_USA build census — the pre-audit 2358/593
+     * parse kept both branches of the #if release conditionals);
+     * tools/gen_camera_table.py + the verbatim
      * vc_main.c settled port — docs/CAMERA_SYSTEM.md). The verbatim zone
      * table rides the GLB for audit/re-derivation (the engine keeps the
      * counts); the derived fixedAngles load as player-facing cameras
@@ -1321,11 +1423,11 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
         /* v43 (rot0 fix): the per-instance init moved HERE, pre-parse —
          * the v36 commit 6a9e8c1 put `rot0PerInstN = 0; instBase = 0;`
          * in the POST-parse init block (next to tvChannel), which KILLED
-         * the instRange/rot0PerInst parse just below: the carousel's
+         * the instRange/rot0PerInst parse just above: the carousel's
          * D_800EBAFC per-horse yaws (map6_s04_2.c:3636) and the UMA1_HID
          * global indices 6..9 (the i>=6 phase branch) never fired — all
-         * horses rendered at the family base rot0. (w7-audit C5-3: this
-         * twin still had the post-parse form.) */
+         * horses rendered at the family base rot0. Same pattern as
+         * posPerInstN's pre-parse init further up. */
         a->rot0PerInstN = 0; a->instBase = 0;   /* v36: sineBob instRange[0] */
         { const JValue *ir = jarr(e, "instRange");
             if (jcount(ir) >= 1)
@@ -1623,8 +1725,9 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
             sx->userLightRot[2] = (float)jat(lr, 2)->num;
         }
     }
-    /* v38: the engine-fresh driver snapshot (the restart restore point)
-     * + the session-tick clock zero — after every parse-time live init. */
+    /* v38: the engine-fresh driver snapshot (the R-restart restore point)
+     * + the session-tick clock zero — taken AFTER every parse-time live
+     * state init (the dampedSwing demo seeds, the tv/rngWalk zero init). */
     sx->animsLastSessionT = 0.0;
     memcpy(sx->animsFresh, sx->anims,
            sizeof(Sh1xPropAnim) * (size_t)sx->nAnims);

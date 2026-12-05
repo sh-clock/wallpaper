@@ -31,9 +31,7 @@
  * SUBTRACT the flat-(56,56,56)-modulated texel from the background
  * (ABR-2, tpage 0x14D bits 5-6); the alpha is 255 for every texel
  * because every DR_WAVE CLUT entry is STP-set -> every texel of the
- * composite blends. The v37 nibble view (fx_water_floor_rgba /
- * g_waterFloorTex) was func_80059E34's UNUSED arg0==2 variant (no
- * shipped DR room models it) — REMOVED. */
+ * composite blends. */
 static unsigned char g_waterLiveRGBA[32 * 32 * 4];
 
 /* v46-2/W71: the waterAdd (field_B_4==2) consumer — func_80059E34 case 2
@@ -46,11 +44,20 @@ static unsigned char g_waterLiveRGBA[32 * 32 * 4];
  * fixed org[640]). The per-texel gate is the CLUT entry's STP bit 15
  * (gpu_sw_backend.cpp:139-156) — the _WADD texture's alpha marks it
  * exactly (127 = STP-set = blend additively, 255 = STP-clear = opaque,
- * 0 = the 0x0000 hole). The fog veil is NONE; the depth fade is the
+ * 0 = the 0x0000 hole). The fog veil is NONE (the func_80059E34 packet
+ * replaces Gfx_MeshDraw's STP-branch veil draw); the depth fade is the
  * water-family far cull alone (the loop's farCullQ8 = MIN(0x79C<<3,
  * fog.far)). Corpus: APU0002 DRL2_ILI, RSU01FF FLOOR4_I, SC00FF
  * G_HIDE_I/R_HIDE_I, SPU0401 REF_NEAR — 5 objects in 4 rooms. */
 static void fx_water_live_rgba(void) {
+    /* the 32x32 composite as an RGB texture sampled 1:1. v37 had
+     * superseded this with the 4bpp nibble-through-room-CLUT view —
+     * V44 reverted that: the nibble view is func_80059E34's arg0==2
+     * variant, which NO shipped DR room models (every DR MIZ floor is
+     * field_B=0x10 -> arg0==1 15-bit DIRECT; the arg0==2 4bpp-CLUT class
+     * lives in the APU/RSU/SC/SPU rooms — the W71 waterAdd consumer,
+     * driven by the _WADD material extras, not by this tile); the direct
+     * view is the engine path for every waterLive model. */
     if (!g_waterTileEverUpdated)
         fx_water_tile_update(0);
     for (int y = 0; y < 32; y++)
@@ -60,6 +67,16 @@ static void fx_water_live_rgba(void) {
             d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = 255;
         }
 }
+
+/* v44 REMOVED: the v37 "engine floor view" (4bpp nibbles through the
+ * room's slot-0 CLUT — g_waterFloorTex / fx_water_floor_rgba). The VIN
+ * water-CLUT research proved that interpretation is func_80059E34's
+ * arg0==2 variant (var_a2=0x20, tpage mode 0x20), which NO shipped DR
+ * room uses: every MIZ water-floor model in the corpus is field_B=0x10
+ * -> func_80059E34(1) (var_a2=0x140 = 15-bit DIRECT color, flat
+ * 0x2E383838, fixed org[640]). The renderer now uses fx_water_live_rgba
+ * (the direct view) for every waterLive material; the SH1X.waterFloor
+ * extras remain in the GLBs (parsed for the contract, record-only). */
 
 /* v34: the water scroll counter advance moved to the TICK discipline.
  * D_800AFDAC (func_8008E5B4) advances per GAME FRAME while the LIGHT
@@ -1054,7 +1071,7 @@ static void sh1x_water_fx_draw(Frame *fb, const Renderer *R,
             /* v37 (W1-4): the per-GAME-FRAME t walk runs in the TICK
              * discipline (sh1x_water_ripple_tick — the same fix class as
              * the v34 scroll counter: map5_s00.c:94-99 walks per game
-             * frame; the old render-pass walk froze between shot
+             * frame; the old render-pass walk froze between --shot
              * frames). v41 (audit A-3): the SPAWN moved OUT of the tick
              * to sh1x_water_ripple_spawn — the engine's func_800CB0D8
              * runs from Map_WorldObjectsInit at MAP LOAD, before frame 1
@@ -1063,7 +1080,9 @@ static void sh1x_water_fx_draw(Frame *fb, const Renderer *R,
              * state; unseeded = no driver-21 entry was loaded. */
             if (!a->seeded) continue;
             /* the 5x5 mesh (func_800CB25C:166-231): grid x -93.5 +
-             * col*0.75, z 9.6 - row*0.75, y 0.5 (engine); 4x4 quads,
+             * col*0.75 (exact: engine Q12_TO_Q8(col*3072 - Q12(93.5))
+             * = (col*3072 - 382976)>>4, all multiples of 1/256), z the
+             * v45 (D-1) engine lattice below, y 0.5 (engine); 4x4 quads,
              * per-quad UV (u 224+8j .. 231+8j, v 160+sel*32+8i .. +7);
              * v37 (W1-7): brightness = !(func_80055D78(Q12(-92.0),
              * Q12(0.5), Q12(8.1)) < 129) * 8 — the VERBATIM light probe
@@ -1078,15 +1097,14 @@ static void sh1x_water_fx_draw(Frame *fb, const Renderer *R,
             int sel = a->wrSel[12];
             unsigned char tile[32][32][3];
             /* v41 (A-5): the lazy first-composite gate the material view
-             * already runs (fx_water_live_rgba — the V44 direct-color
-             * path; the v37 nibble view was removed) — g_waterTileRGB is
-             * static zero-init and ONLY
-             * fx_water_tile_update writes it, so an ungated sel-2 read
-             * before the first pass sampled BLACK (and the per-shot reset
-             * clears g_waterTileEverUpdated but NOT g_waterTileRGB — a
-             * multi-shot sel-2 read could sample the STALE previous-shot
-             * composite through this path while the material views
-             * recompute). Mirrors the material sites: composite(0).  */
+             * already runs (fx_water_live_rgba) — g_waterTileRGB is static
+             * zero-init and ONLY fx_water_tile_update writes it, so an
+             * ungated sel-2 read before the first pass sampled BLACK (and
+             * the per-shot reset clears g_waterTileEverUpdated but NOT
+             * g_waterTileRGB — a multi-shot sel-2 read could sample the
+             * STALE previous-shot composite through this path while the
+             * material view recomputes). Mirrors the material site:
+             * composite(0).  */
             if (sel == 2) {
                 if (!g_waterTileEverUpdated)
                     fx_water_tile_update(0);
@@ -1356,7 +1374,7 @@ static void sh1x_water_ripple_spawn(Sh1x *sx) {
  * draw: the walk lives inside the gated func_800CB25C, and only the
  * field_B != 0 SPRITES walk — they exist only after the load-time
  * spawn). Runs from the same tick sites as fx_water_scroll_sync (the
- * 30Hz discipline); the v32 render-pass walk froze between shot
+ * 30Hz discipline); the v32 render-pass walk froze between --shot
  * frames (the same defect class the v34 scroll-counter fix resolved).
  * v41 (audit A-3): the SPAWN itself moved to sh1x_water_ripple_spawn
  * (map load / per-shot fresh / R restart — the engine's
@@ -1450,7 +1468,14 @@ static int sh_tvpaint_collect(const Sh1x *sx, const mat4 *viewProj,
             fprintf(stderr, "TVPDBG anim '%s' gated=%d ch=%d slot0=%d\n",
                     a->object, a->gated, a->tvChannel, a->tvSlot[0]);
         if (a->gated) continue;
-        /* D_800DB924.pad++ (the flicker) — master != 0 only */
+        /* D_800DB924.pad++ (the flicker) — master != 0 only. ENGINE
+         * CADENCE (V45 D-4): the engine advances the pad once per 30 Hz
+         * GAME frame with nonzero dt (map4_s03.c:539-548: if (field_0
+         * != 0) { if (g_DeltaTime != Q12(0)) pad++; ... }); this collect
+         * runs per RENDERED frame — exact only under the default 30 fps
+         * presentation lock (maxFps=30, one present per tick — the
+         * v22 CLI default); --fps 60 doubles the 164/188 flicker cadence
+         * (the camtrack twin got the tick-grid fix in PR #132). */
         if (a->tvChannel != 0) {
             g_tvpaint_pad++;
             if ((int16_t)g_tvpaint_pad < 0) g_tvpaint_pad &= 0xFFFF;
@@ -1804,7 +1829,14 @@ static inline float sh_particle_pos_q8_snap(float pos_q12) {
  * the same saturate-INT_MAX-drops verdicts the PS1 PushSZ chain would
  * produce. (The snow ground-grid gnx/gnz casts and the chunkX*10240
  * multiply are the same hostile class but took their own minimal
- * domain/wrap guards — see those sites.) */
+ * domain/wrap guards — see those sites.)
+ * w77: the behind-camera SENTINEL (z = -1e9) is GONE — transform_item2 now
+ * gives a behind vertex the PS1's saturated SZ3 = 0 and PushSXY screen
+ * edge (the no-near-clip stretch), so the negative-overflow half of this
+ * family no longer occurs on the shipped corpus. sh_f2i_sat stays: it is
+ * the cvt.w.s model for the remaining HOSTILE far-vertex class (positive
+ * overflow) and the NaN case, and every depth conversion keeps it so the
+ * verdicts remain defined on any input. */
 static int sh_f2i_sat(float v) {
     if (v != v) return INT_MAX;              /* NaN -> 0x7FFFFFFF (MIPS FPU) */
     if (v >= 2147483648.0f) return INT_MAX;  /* cvt.w.s saturates, no UB */
@@ -1898,9 +1930,16 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
         }
     }
     RVert *xv = (RVert *)calloc((size_t)(sc->vertCount ? sc->vertCount : 1), sizeof(RVert));
+    /* w77: the projection focal length in ENGINE pixels = the GTE's H
+     * (ReadGeomScreen(); SCREEN_GEOM_DIST = gsScreenHeight = 224 at the game
+     * fov) derived from the SAME perspective matrix the vertices project
+     * through: focal = (fb_h/2) * proj[1][1] PoC px, / (fb_h/224) -> 112 *
+     * proj[1][1] = 112 / tan(fov/2) engine px (224 at fov 53.1301). Feeds
+     * Gfx_BillboardDraw's 1/OTZ sprite half-sizes (transform_item2).     */
+    const float geomScreenH = 112.0f * proj.m[5];
     for (int i = 0; i < nItems; i++) {
         transform_item2(R, &sc->item[i], &view, &viewProj,
-                        xv + sc->item[i].vbase, NULL);
+                        xv + sc->item[i].vbase, NULL, geomScreenH);
         if (R->fpDump && i == 0) {
             const DrawItem *it = &sc->item[i];
             for (int k = 0; k < it->vcount && k < 6; k++) {
@@ -1967,7 +2006,8 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
             nQuadMax += sc->item[i].icount / 3 + 1;
     }
     PostEnt *post = (PostEnt *)malloc(sizeof(PostEnt) *
-                                      (size_t)(nQuadMax + SNOW_COUNT_MAX + 65));
+                                      (size_t)(nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX + 65));
+    int nPostCap = nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX + 65;
     int nPost = 0, seq = 0;
     int nFlake = 0;
     const Snow *S = R->snow;
@@ -2022,8 +2062,14 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
             if (R->opts.ps1)
                 gte_snap_screen(&sx, &sy, R->enginePixScale, R->enginePixScaleY);
 
-            /* GTE: SZ = Q8 view depth (256/m); OTZ (stszotz) = SZ>>2 = 64/m;
-             * w10 (V44 D-2): stszotz is an arithmetic >>2 (truncate) — no +0.5 */
+            /* GTE: SZ = Q8 view depth (256/m); OTZ (stszotz) = SZ>>2 = 64/m.
+             * V44 (D-2): every step of the engine chain TRUNCATES —
+             * Q12_TO_Q8 >>4 (fixed_point.h:399), PushSZ(z>>12) (swanstation
+             * gte.cpp:659), gte_stszotz sra 2 (inline_o.h:883-889),
+             * zScreenStart >>= 1 (particle.c:2601). The old +0.5 rounded
+             * ~50% of flakes one otz step near (zHalf bucket ties vs mesh
+             * quads, the fog term one step farther, the cull/tier/clut
+             * edges flipping one step early).                             */
             int otz = (int)floorf(depth * 64.0f);
             /* The flake prim color — decomp particle.c:2590-2599, BOTH
              * branches: D_800C39A0 == 1||4 grades ONE channel (SnowColor.r
@@ -2262,6 +2308,139 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
             }
         }
         if (R->snowDump) fprintf(R->snowDump, "frame end nFlake=%d\n", nFlake);
+    }
+
+    /* ---- W77: collect the FIRE family (fire.c func_64 / func_68, the
+     * projection + size + OT half of the fused advance/draw). The engine
+     * adds these prims in func_8005E89C AFTER the weather particle update
+     * and BEFORE WorldGfx_Draw's mesh quads (game_sys_states.c:171, 184-189),
+     * so the seq order is TV -> flakes -> fire -> mesh. Projection: the
+     * particle world Q12 snaps to the Q8 lattice first (the engine's
+     * gte_ldv0 input is Q12_TO_Q8(sp12C) — sh_particle_pos_q8_snap), the
+     * center snaps on the GTE integer grid (gte_snap_screen), SZ = stsz =
+     * the Q8 view depth, OT bucket SZ>>3 (org[field_13C >> 3] — the mesh
+     * bucket space), the culls verbatim: SZ <= 0, SZ>>3 >= ORDERING_TABLE_
+     * SIZE, |sxy - center| > 200 / 160 (the engine's sXY is center-relative:
+     * OFX=OFY=0 on the world path). ---- */
+    int nFireCand = 0, nFireCull = 0;
+    if (R->fire && R->fire->enabled && R->dbgItem < 0) {
+        const Fire *F = R->fire;
+        float scaleX = R->enginePixScale > 1e-6f ? R->enginePixScale : 1.0f;
+        float scaleY = R->enginePixScaleY > 1e-6f ? R->enginePixScaleY : 1.0f;
+        for (int i = 0; i < F->count && nPost < nPostCap; i++) {
+            const FirePart *p = &F->p[i];
+            if (p->drawSkip) continue;                 /* engine: return 0 */
+            if (p->state < 8 || p->state > 11) continue;
+            float wx = sh_particle_pos_q8_snap((float)p->wx) * (1.0f / 4096.0f);
+            float wy = -sh_particle_pos_q8_snap((float)p->vy) * (1.0f / 4096.0f);
+            float wz = -sh_particle_pos_q8_snap((float)p->wz) * (1.0f / 4096.0f);
+            float cx = viewProj.m[0]*wx + viewProj.m[4]*wy + viewProj.m[8]*wz  + viewProj.m[12];
+            float cy = viewProj.m[1]*wx + viewProj.m[5]*wy + viewProj.m[9]*wz  + viewProj.m[13];
+            float cw = viewProj.m[3]*wx + viewProj.m[7]*wy + viewProj.m[11]*wz + viewProj.m[15];
+            if (cw <= 1e-6f) continue;
+            float vz = view.m[2]*wx + view.m[6]*wy + view.m[10]*wz + view.m[14];
+            float depth = -vz;
+            if (depth <= 0.05f) continue;
+            float sx = (cx / cw + 1.0f) * 0.5f * (float)fb->w;
+            float sy = (1.0f - (cy / cw + 1.0f) * 0.5f) * (float)fb->h;
+            if (R->opts.ps1)
+                gte_snap_screen(&sx, &sy, R->enginePixScale, R->enginePixScaleY);
+            /* the GTE integer sXY (absolute engine px) and its
+             * center-relative form (the fire culls compare the latter) */
+            int ex = (int)floorf(sx / scaleX);
+            int ey = (int)floorf(sy / scaleY);
+            int rx = ex - 160, ry = ey - 112;
+            int SZ = (int)floorf(depth * 256.0f);     /* gte_stsz: Q8 depth */
+            nFireCand++;
+            if (SZ <= 0 || (SZ >> 3) >= FIRE_OT_SIZE) { nFireCull++; continue; }
+            if (rx > 200 || rx < -200 || ry > 160 || ry < -160) { nFireCull++; continue; }
+
+            PostEnt pe;
+            memset(&pe, 0, sizeof(pe));
+            pe.bucket = SZ >> 3; pe.seq = seq++; pe.kind = 7; pe.item = -1; pe.tri0 = -1; pe.ntri = 0;
+            FireDraw *fd = &pe.fdraw;
+            fd->depth = depth;
+            fd->primR = p->primR; fd->primG = p->primG; fd->primB = p->primB;
+            if (p->kind == 0 || p->kind == 1) {
+                /* ---- func_64 (states 8 / 10): the centered square ---- */
+                int var_s1 = (p->kind == 0 && !p->smallSize)
+                           ? (int)(F->sD8 / SZ)               /* field_D8 / SZ   */
+                           : (int)((FIRE_GEOM_SCREEN * 4) / SZ); /* field_2C*4 / SZ */
+                if (var_s1 < 2) var_s1 = 2;                   /* MAX(var_s1, 2)  */
+                int hc = (var_s1 + 1) >> 1;                  /* halfSizeCeil    */
+                int hf = -(var_s1 >> 1);                      /* halfSizeFloor   */
+                int c0x = 160 + rx + hc, c0y = 112 + ry + hc;   /* x0: (+ceil, +ceil)  */
+                int c1x = 160 + rx + hf, c1y = 112 + ry + hc;   /* x1: (+floor, +ceil) */
+                int c2x = 160 + rx + hc, c2y = 112 + ry + hf;   /* x2: (+ceil, +floor) */
+                int c3x = 160 + rx + hf, c3y = 112 + ry + hf;   /* x3: (+floor, +floor)*/
+                fd->x0 = (int)floorf((float)c0x * scaleX); fd->y0 = (int)floorf((float)c0y * scaleY);
+                fd->x1 = (int)floorf((float)c1x * scaleX); fd->y1 = (int)floorf((float)c1y * scaleY);
+                fd->x2 = (int)floorf((float)c2x * scaleX); fd->y2 = (int)floorf((float)c2y * scaleY);
+                fd->x3 = (int)floorf((float)c3x * scaleX); fd->y3 = (int)floorf((float)c3y * scaleY);
+                if (p->kind == 1) {
+                    /* state 10 puff: u 0..7 v 120..127, clut 0x24E (row 1),
+                     * tpage 0x4D -> ABR-2 */
+                    fd->u0 = 0;  fd->v0 = 0;  fd->u1 = 7;  fd->v1 = 0;
+                    fd->u2 = 0;  fd->v2 = 7;  fd->u3 = 7;  fd->v3 = 7;
+                    fd->clutRow = 1; fd->ablend = 2;
+                } else {
+                    /* the flame tiers: field_B < 2 -> u 0..63 v 128..191
+                     * (tpage 0x6D); == 2 -> u 64..127 v 128..191 (0x6D);
+                     * >= 3 -> tpage 0x6E u 64..127 v 192..255 = sheet
+                     * u 128..191 v 72..135. clut 0x20E (row 0), ABR-3. */
+                    int u0 = p->tier == 0 ? 0 : p->tier == 1 ? 64 : 128;
+                    int v0 = p->tier == 2 ? 72 : 8;
+                    fd->u0 = u0;     fd->v0 = v0;
+                    fd->u1 = u0 + 63; fd->v1 = v0;
+                    fd->u2 = u0;     fd->v2 = v0 + 63;
+                    fd->u3 = u0 + 63; fd->v3 = v0 + 63;
+                    fd->clutRow = 0; fd->ablend = 3;
+                }
+            } else {
+                /* ---- func_68 (states 9 / 11): the 2*var_s1 square or 1x1 ---- */
+                int var_s1 = (int)((int64_t)p->sizeNum * FIRE_GEOM_SCREEN / SZ);
+                int ax = 160 + rx, ay = 112 + ry;
+                int c0x, c0y, c1x, c1y, c2x, c2y, c3x, c3y;
+                if (var_s1 != 0) {
+                    c0x = ax - var_s1; c0y = ay - var_s1;
+                    c1x = ax + var_s1; c1y = ay - var_s1;
+                    c2x = ax - var_s1; c2y = ay + var_s1;
+                    c3x = ax + var_s1; c3y = ay + var_s1;
+                } else {
+                    c0x = ax;     c0y = ay;
+                    c1x = ax + 1; c1y = ay;
+                    c2x = ax;     c2y = ay + 1;
+                    c3x = ax + 1; c3y = ay + 1;
+                }
+                fd->x0 = (int)floorf((float)c0x * scaleX); fd->y0 = (int)floorf((float)c0y * scaleY);
+                fd->x1 = (int)floorf((float)c1x * scaleX); fd->y1 = (int)floorf((float)c1y * scaleY);
+                fd->x2 = (int)floorf((float)c2x * scaleX); fd->y2 = (int)floorf((float)c2y * scaleY);
+                fd->x3 = (int)floorf((float)c3x * scaleX); fd->y3 = (int)floorf((float)c3y * scaleY);
+                if (p->kind == 2) {
+                    /* state 9 ember: u 0..63 v 192..255, clut 0x24E (row 1),
+                     * tpage 0x4D -> ABR-2 */
+                    fd->u0 = 0;  fd->v0 = 72; fd->u1 = 63; fd->v1 = 72;
+                    fd->u2 = 0;  fd->v2 = 135; fd->u3 = 63; fd->v3 = 135;
+                    fd->clutRow = 1; fd->ablend = 2;
+                } else {
+                    /* state 11 smoke: u 0..7 v 120..127, clut 0x20E (row 0),
+                     * tpage 0x0D -> ABR-0 */
+                    fd->u0 = 0;  fd->v0 = 0;  fd->u1 = 7;  fd->v1 = 0;
+                    fd->u2 = 0;  fd->v2 = 7;  fd->u3 = 7;  fd->v3 = 7;
+                    fd->clutRow = 0; fd->ablend = 0;
+                }
+            }
+            post[nPost++] = pe; nFlake++;
+            if (R->snowDump)
+                fprintf(R->snowDump, "fire i=%d state=%d kind=%d tier=%d flags=%d age=%d age2=%d "
+                        "vx=%d vz=%d angle=%d wx=%d wy=%d wz=%d sxy=(%d,%d) SZ=%d prim=%d,%d,%d abl=%d\n",
+                        i, p->state, p->kind, p->tier, p->flags, p->age, p->age2,
+                        p->vx, p->vz, p->angle, p->wx, p->vy, p->wz, rx, ry, SZ,
+                        fd->primR, fd->primG, fd->primB, fd->ablend);
+        }
+        if (R->snowDump)
+            fprintf(R->snowDump, "fire frame: live=%d candidates=%d culled=%d drawn=%d\n",
+                    F->activeCount, nFireCand, nFireCull, nFireCand - nFireCull);
     }
 
     /* ---- v14/v15: collect the QUADS (ALL materials) as per-quad OT entries --
@@ -2626,9 +2805,18 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
                 const RVert *VA = xv + it->vbase + vi[0];
                 const RVert *VB = xv + it->vbase + vi[1];
                 const RVert *VC = xv + it->vbase + vi[2];
-                if (VA->sx < -1e8f || VB->sx < -1e8f || VC->sx < -1e8f) {
-                    bad = 1;   /* behind camera — raster skips these anyway */
-                } else {
+                /* w77: no behind-camera sentinel exists any more (the PS1
+                 * stretch, transform_item2) — a behind corner carries its
+                 * PushSXY-saturated SXY exactly like the GTE, and NCLIP reads
+                 * the SXY FIFO (gte.cpp:900-911), so the cull below runs on
+                 * the saturated coordinates verbatim: a stretched quad that
+                 * winds backwards on screen is culled like the hardware's,
+                 * one that winds forwards draws stretched. An ALL-behind quad
+                 * (every corner saturated, OTZ 0) is dropped by the MAX-vertex
+                 * bucket test below either way. The old `sx < -1e8f` pre-check
+                 * dropped every quad with ONE behind corner — the near-plane
+                 * clip the PS1 never does. */
+                {
                     float n1 = (VB->sx - VA->sx) * (VC->sy - VA->sy) -
                                (VC->sx - VA->sx) * (VB->sy - VA->sy);
                     if (n1 >= 0.0f) {
@@ -2647,7 +2835,7 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
             int bucket = -1;
             if (!bad) {
                 if (ams == 1) {
-                    /* MASK: engine Gfx_BillboardDraw — CENTER-depth bucket.
+                    /* MASK: engine Gfx_BillboardDraw — ANCHOR-depth bucket.
                      * V41 C-4: the engine far cull is STRICT '<' on the
                      * Q8 depth with the low 2 bits CLEARED — billboard.c:
                      *   263:  temp_v0_2 = RotTransPers(...);   // OTZ = SZ>>2
@@ -2658,11 +2846,47 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
                      * EXACTLY on the far-cull plane (equality passes) and,
                      * because farCullQ8 is always a multiple of 4 in
                      * practice (0x79C<<3; fog far = Q12>>4), the & ~3 is
-                     * exact: (cq8 & ~3) < farCullQ8 is verbatim.          */
+                     * exact: (cq8 & ~3) < farCullQ8 is verbatim.
+                     *
+                     * w77 — THE ROTTRANSPERS INPUT IS THE ANCHOR, NOT A
+                     * CENTER. billboard.c:263 projects ONE point per quad,
+                     * `curBillboardInfo->position` = the ring offset +
+                     * height relative to the cluster (billboard.c:81-84,
+                     * Gfx_BillboardInfosInit) — the diamond's BOTTOM vertex
+                     * (setXY4's x3,y3 = sxy, :301), the same point whose
+                     * depth sizes the sprite (:274). The engine never
+                     * averages corners: the sprite corners do not even
+                     * exist until after the bucket is taken. The old PoC
+                     * bucketed on the MEAN of the four static corners'
+                     * depths — for a canopy quad that mean sits up to
+                     * half the diamond height (1.5 m) BEHIND the anchor
+                     * (the top corner is 2*half_h up and, with any camera
+                     * pitch, farther), so leaves layered a bucket or more
+                     * too far back against the fence/wall they overlap.
+                     * The anchor is the quad's corner-3 vertex (the
+                     * converter's [top,right,left,bottom] emission,
+                     * ipd2gltf.py build_billboard_meshes; the same vertex
+                     * transform_item2 sizes the sprite from). A behind-
+                     * camera anchor carries SZ3 = 0 (the PS1 stretch) ->
+                     * OTZ 0 -> the `> 32' test drops the quad, exactly the
+                     * engine's RotTransPers verdict. Non-cluster MASK quads
+                     * (no 48/20-vertex leaf layout) are not Gfx_BillboardDraw
+                     * packets; they keep the v11 corner mean (documented
+                     * residual — the engine's STP mesh path buckets on the
+                     * MAX vertex SZ, which the OPAQUE branch below uses). */
                     float cz = 0.0f;
-                    for (int q = 0; q < nv; q++) cz += xv[it->vbase + vi[q]].z;
-                    cz /= (float)nv;
-                    int cq8 = sh_f2i_sat(floorf(cz * 256.0f));  /* V44 D-3: RotTransPers OTZ<<2 truncates (billboard.c:263-266); v6 (W63): the defined saturated conversion — an all-behind MASK quad's cz = -1e9 sentinel overflowed the raw cast (UBSAN float-cast-overflow on the SHIPPED THRF9FD t=10.5); saturated INT_MIN = the practical cvttss2si drop it always had */
+                    int bbAnchor = -1;
+                    if (it->vcount == 48 || it->vcount == 20) {
+                        for (int q = 0; q < nv; q++)
+                            if ((vi[q] & 3) == 3) { bbAnchor = (int)vi[q]; break; }
+                    }
+                    if (bbAnchor >= 0) {
+                        cz = xv[it->vbase + bbAnchor].z;
+                    } else {
+                        for (int q = 0; q < nv; q++) cz += xv[it->vbase + vi[q]].z;
+                        cz /= (float)nv;
+                    }
+                    int cq8 = sh_f2i_sat(floorf(cz * 256.0f));  /* V44 D-3: RotTransPers OTZ<<2 truncates (billboard.c:263-266); v6 (W63): the defined saturated conversion. w77: a behind anchor is the SZ3 = 0 saturation (z = 0, transform_item2), no sentinel is left to overflow */
                     int cq6 = cq8 >> 2;                 /* Q8 -> Q6 (Q6>>1 == Q8>>3) */
                     if (cq6 > 32 && (cq8 & ~3) < farCullQ8) /* engine: >32, STRICT far cull */
                         bucket = cq6 >> 1;
@@ -2677,10 +2901,16 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
                         int q8 = sh_f2i_sat(floorf(xv[it->vbase + vi[q]].z * 256.0f));
                         /* v6 (W63): defined saturated conversion — the
                          * 4th corner's sx is never checked (only VA/VB/VC
-                         * above), so a behind-camera VD feeds its -1e9
-                         * sentinel here (SU0203 t=5.5 fired UBSAN on the
-                         * raw cast); the saturated INT_MIN keeps the
-                         * practical drop it always had. */
+                         * above), so a behind-camera VD used to feed its
+                         * -1e9 sentinel here (SU0203 t=5.5 fired UBSAN on
+                         * the raw cast); the saturated INT_MIN kept the
+                         * practical drop it always had. w77: a behind corner
+                         * now carries the GTE's own SZ3 = 0 saturation
+                         * (PushSZ, gte.cpp:382-399) — it simply never wins
+                         * the MAX, exactly the engine's gte_stsz3 FIFO; the
+                         * quad keeps its front corners' bucket and stretches
+                         * (an ALL-behind quad has mz 0 -> skipped, the
+                         * engine's `OTZ <= 0 -> skip'). */
                         if (q8 > mz) mz = q8;
                     }
                     if (mz > 0 && mz <= farCullQ8) {    /* engine: <=0 skip; >field_1C skip */
@@ -2693,9 +2923,11 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
                              * (bodyprog_80056D8C.c:1455) — NOT the depth
                              * bucket: the quads ride one fixed far overlay
                              * slot (occluded by nearer geometry, added over
-                             * everything beyond it; the caustic ring's 641
-                             * and the glint's 639 bracket it exactly like
-                             * the engine). */
+                             * everything beyond it; the ring's OPAQUE pair
+                             * + the glint at 641 (lens_flare.c:678; spD0
+                             * = &ot[641], :718) and the ring's SEMI pair
+                             * at 639 (spD4, :719, AddPrim'd :812-815)
+                             * bracket it exactly like the engine). */
                             bucket = 640;
                         } else {
                             /* v16: the per-model OT section base — the engine's
@@ -2736,6 +2968,10 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
     qsort(post, (size_t)nPost, sizeof(PostEnt), postent_cmp);
 
     for (int bi = 0; bi < nPost; bi++) {
+        if (post[bi].kind == 7) {           /* W77: the fire quad */
+            fire_blit_quad(fb, &post[bi].fdraw);
+            continue;
+        }
         if (post[bi].kind == 1) {
             snow_blit_flake(fb, &post[bi].fd);
             continue;
@@ -2772,11 +3008,13 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
             }
             continue;
         }
-        /* kind 0: one OT quad — draw ITS triangles (v13 per-tri culls kept
-         * verbatim: near-plane discard, far cull — now redundant for the
-         * per-quad far cull at entry creation, kept as a defensive guard —
-         * and index guards). The ORDER (this loop's sequence) is the
-         * engine's OT walk. v15: the raster pass follows the MATERIAL —
+        /* kind 0: one OT quad — draw ITS triangles (the v13 per-tri guards:
+         * the near-plane discard — now the --modern pipeline's only; the PS1
+         * stretch path submits stretched triangles, w77 — the far cull,
+         * redundant for the per-quad far cull at entry creation and kept as
+         * a defensive guard, and the index guards). The ORDER (this loop's
+         * sequence) is the engine's OT walk. v15: the raster pass follows
+         * the MATERIAL —
          * OPAQUE quads write the flake-occlusion depth reference (the
          * engine's non-STP prims); MASK/BLEND quads keep the per-texel
          * 0x0000 hole rule and write no depth (the engine STP prim pair). */
@@ -2801,17 +3039,23 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
              * packet generator FORCES the tpage to (prim->u1 & 0x1FFFFF) |
              * (0x140<<16) = 0x14D (bodyprog_80056D8C.c:1546): bits 7-8 = 2
              * = 15-bit DIRECT COLOR, bits 5-6 = 2 = ABR-2 B-F
-             * SUBTRACTIVE, a FLAT code-0x2E POLY_FT4 with color
-             * (56,56,56) (packedColor 0x2E383838) at the FIXED OT bucket
-             * org[640] — the quads read the live 32x32 tile DIRECTLY as
-             * RGB555, NO CLUT, and SUBTRACT the flat-modulated dapple
-             * from the background. The v37 nibble/CLUT interpretation
-             * (fx_water_floor_rgba / g_waterFloorTex) was
-             * func_80059E34's UNUSED arg0==2 variant — REMOVED. The
-             * glTF UVs: the v45 GLBs carry TILE-relative coords
-             * (waterLiveUvTile — floor.uvUnits present); the v33..v44
-             * GLBs carry the sheet-normalized form (u/128, v/64) whose
-             * un-mangle (u*4, v*2-7) recovers the tile coords. */
+             * SUBTRACTIVE, a FLAT code-0x2E POLY_FT4 (swanstation
+             * gpu_types.h: quad + textured + flat + semi-trans +
+             * modulated) with color (56,56,56) (packedColor 0x2E383838,
+             * :1465) at the FIXED OT bucket org[640] (:1455) — the quads
+             * read the live 32x32 tile DIRECTLY as RGB555, NO CLUT, and
+             * SUBTRACT the flat-modulated dapple from the background
+             * (the dark murky water: the far walls / the fog color minus
+             * the grayscale dapple). The v37 nibble interpretation was
+             * func_80059E34's arg0==2 variant (var_a2=0x20, 4bpp), which
+             * NO shipped DR room uses (every MIZ model in
+             * DR0100/DR01FE/DR01FF/DRFD00/DRFDFE/DRU0000/DRU0100/DRU0200
+             * is field_B=0x10 — byte-verified); the SH1X.waterFloor
+             * extras stay record-only. The glTF UVs are normalized by the
+             * DR_WAVE image's 128x64 (u_norm = u_prim/128 with u_prim
+             * 0..31, v_norm = v_prim/64 with v_prim 224..255); the tile's
+             * own 32x32 texel coords are u' = u_norm*4 and v' = v_norm*2-7
+             * (both exactly 0..1). */
             fx_water_live_rgba();
             tex = g_waterLiveRGBA;
             tw = th = 32;
@@ -2858,7 +3102,25 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
             if (ia >= (uint32_t)it->vcount || ib >= (uint32_t)it->vcount ||
                 ic >= (uint32_t)it->vcount) continue;
             RVert *a = xv + it->vbase + ia, *b = xv + it->vbase + ib, *c = xv + it->vbase + ic;
-            if (a->z <= 0.05f || b->z <= 0.05f || c->z <= 0.05f) continue;
+            /* w77 — THE PS1 HAS NO NEAR PLANE. In ps1 mode a triangle is
+             * submitted with whatever SXY its corners carry: a behind-camera
+             * corner sits at the PushSXY saturation edge with SZ3 = 0
+             * (transform_item2; gte.cpp:382-399/416-420/353-380) and the
+             * triangle STRETCHES to it — the GPU draws it (both windings, no
+             * cull) unless it is degenerate (area 0) or exceeds the 1024x512
+             * primitive size limit, both decided in raster_tri exactly like
+             * swanstation's software GPU. The quad-level OT cull at entry
+             * creation already carries the ENGINE's verdicts: an all-behind
+             * quad has MAX-vertex OTZ 0 (`mz > 0' / the billboard anchor's
+             * `> 32') and never reaches this loop; a partially-behind quad
+             * is bucketed on its front corners and drawn stretched. The old
+             * `z <= 0.05' per-triangle discard was the near-plane CLIP the
+             * hardware never does (it also dropped vertices the engine
+             * draws: anything nearer than 5 cm). The --modern pipeline keeps
+             * the discard: its perspective-correct 1/z interpolation divides
+             * by the corner depth, which a saturated SZ3 = 0 corner zeroes. */
+            if (!R->opts.ps1 && (a->z <= 0.05f || b->z <= 0.05f || c->z <= 0.05f))
+                continue;
             {   /* engine far cull: max vertex SZ (Q8) > field_1C -> drop
                  * (per-quad at entry creation since v15; this per-tri guard
                  * is redundant for the OPAQUE/BLEND entries — their creation
@@ -2898,15 +3160,15 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
                  * alternate path replaces that draw entirely); the depth
                  * fade is the far cull alone (var_t9 =
                  * MIN(Q8(7.61)<<3, fog.far) — the same farCullQ8 above).
-                 * V45 UV forms: the v45 GLBs carry TILE-relative
-                 * TEXCOORD_0 (u/32, (v-224)/32 — the extras'
-                 * floor.uvUnits) used AS-IS; the v33..v44 GLBs carry the
-                 * sheet-normalized form (u/128, v/64) whose un-mangle
-                 * (u*4, v*2-7) recovers the tile coords 0..0.9688. All
-                 * live-tile texels are STP-set (every DR_WAVE CLUT entry
-                 * >= 0x8000) -> every texel blends (SUBTRACTS — ABR-2,
-                 * see the RP_SUB_TEX raster branch); the 0x0000-hole rule
-                 * never fires on the direct view. */
+                 * V45 UV forms: the v45 GLBs carry TILE-relative TEXCOORD_0
+                 * (u/32, (v-224)/32 — the extras' floor.uvUnits) used
+                 * AS-IS; the v33..v44 GLBs carry the sheet-normalized form
+                 * (u/128, v/64) whose un-mangle (u*4, v*2-7) recovers the
+                 * tile coords 0..0.9688. All live-tile texels are STP-set
+                 * (every DR_WAVE CLUT entry >= 0x8000) -> every texel
+                 * blends (SUBTRACTS — ABR-2, see the RP_SUB_TEX raster
+                 * branch); the 0x0000-hole rule never fires on the direct
+                 * view. */
                 if (getenv("FOGPOC_WFLDBG")) {
                     static int cnt = 0;
                     fprintf(stderr, "WFLDBG[%d] item=%d name=%s buf=%d vcol=(%d,%d,%d) z=%.2f\n",
@@ -2963,7 +3225,9 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
     /* ---- v26 SH1X v3: LENS FLARE + WATER SHIMMER pass --------------------
      * Engine order: shLensFlareExec runs INSIDE WorldGfx_2dEffectsDraw
      * (before the GPU walk) computing the target rate + the occlusion
-     * seed; shLensFlareDraw runs AFTER DrawSync (game_main.c:223) adding
+     * seed; shLensFlareDraw runs BEFORE DrawSync (game_main.c:222-223 —
+     * `shLensFlareDraw(); DrawSync(SyncMode_Wait);` — the GsDrawOt GPU
+     * walk is later still, game_main.c:300), adding
      * the sprites at the FRONT OT slots (org[1], depth_ot+7). In the PoC
      * the whole flare paint happens here — after the mesh OT walk, before
      * the brightness overlay — which preserves the engine's LAYERING

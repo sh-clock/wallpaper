@@ -139,6 +139,12 @@
 #include "dr_wave_data.h"
 #include "water_tim_data.h"
 #include "tv_tim_data.h"
+/* W77: the FIRE.TIM effect sheet (the fire particle family, fire.c) — the
+ * 192x136 4bpp sheet uploaded at VRAM (832,120) + the 2 CLUT rows
+ * (224,8)/(224,9); VERBATIM when tools/extract_fire_tim.py was given the
+ * original TIM, else the documented procedural FALLBACK (the SH1X.fireTex
+ * EXTRAs override either at load). */
+#include "fire_tim_data.h"
 /* the engine's VERBATIM sine LUT (g_SineTable from libkmath.s) — v8:
  * Math_Sin/Math_Cos are RAW 4096-entry lookups (no interpolation); needed
  * for the weather-transition sine driver (Particle_SystemUpdate) and the
@@ -185,6 +191,7 @@ static void ensure_dir_simple(const char *d) {
     mkdir(d, 0777);
 #endif
 }
+
 /* v8-audit (D1-1): the outdir-prefix skip must recognize EVERY absolute
  * form the CLI can receive — POSIX '/', and on Windows the drive-letter
  * ('C:\x', 'C:/x') and UNC ('\\\\server\\share\\x') roots too; the

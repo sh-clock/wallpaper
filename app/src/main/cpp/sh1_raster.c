@@ -19,6 +19,14 @@ typedef struct {
     int linear;         /* perspective-correct UV + no snap   */
 } RenderOpts;
 
+/* w77 — the PS1 GPU's primitive size limits, verbatim from swanstation
+ * (gpu_types.h:16: MAX_PRIMITIVE_WIDTH = 1024, MAX_PRIMITIVE_HEIGHT = 512,
+ * enforced in gpu_sw_backend.cpp:452-455 — a polygon with any pairwise
+ * |dx| >= 1024 or a top-to-bottom span >= 512 is NOT drawn). In GPU screen
+ * pixels (the engine lattice), consumed by raster_tri. */
+#define GPU_MAX_PRIMITIVE_WIDTH  1024
+#define GPU_MAX_PRIMITIVE_HEIGHT 512
+
 /* transformed vertex carrying the engine's per-vertex fog outputs */
 typedef struct {
     float sx, sy;          /* screen px                       */
@@ -124,6 +132,34 @@ static void raster_tri(Frame *fb, const RVert *vA, const RVert *vB, const RVert 
     float x0 = V0.sx, y0 = V0.sy, x1 = V1.sx, y1 = V1.sy, x2 = V2.sx, y2 = V2.sy;
     float inv = 1.0f / area;
 
+    /* w77 — THE GPU PRIMITIVE SIZE LIMITS. The PS1 GPU draws no polygon
+     * wider than 1024 or taller than 512 screen pixels: swanstation's
+     * software rasterizer returns WITHOUT drawing when any pairwise
+     * |dx| >= MAX_PRIMITIVE_WIDTH (1024) or the top-to-bottom span
+     * >= MAX_PRIMITIVE_HEIGHT (512) (gpu_sw_backend.cpp:452-455, the
+     * constants gpu_types.h:16), and the hardware behaves the same (an
+     * oversized primitive is dropped, not clipped). The old code only
+     * clamped the bounding box to the framebuffer, so an over-wide polygon
+     * was drawn cropped — a wall spanning both GTE saturation edges
+     * (-864..1183 = 2047 engine px, the near-plane stretch) painted where
+     * the console shows nothing. The test is in ENGINE pixels (the GPU's
+     * own lattice: the PoC's sx/sy divided by the engine scale — exactly
+     * the integer GPU coordinates swanstation compares) and runs on the
+     * canonicalized (CCW-sorted) corner set like the reference's y-sorted
+     * v0/v1/v2: the three pairwise x spans and the full y span. */
+    {
+        float sX = engScaleX > 1e-6f ? engScaleX : 1.0f;
+        float sY = engScaleY > 1e-6f ? engScaleY : 1.0f;
+        float ex0 = x0 / sX, ex1 = x1 / sX, ex2 = x2 / sX;
+        float eyTop = fminf(y0, fminf(y1, y2)) / sY;
+        float eyBot = fmaxf(y0, fmaxf(y1, y2)) / sY;
+        if (fabsf(ex1 - ex0) >= (float)GPU_MAX_PRIMITIVE_WIDTH ||
+            fabsf(ex2 - ex1) >= (float)GPU_MAX_PRIMITIVE_WIDTH ||
+            fabsf(ex2 - ex0) >= (float)GPU_MAX_PRIMITIVE_WIDTH ||
+            (eyBot - eyTop) >= (float)GPU_MAX_PRIMITIVE_HEIGHT)
+            return;
+    }
+
     int minx = (int)floorf(fminf(x0, fminf(x1, x2)));
     int maxx = (int)ceilf (fmaxf(x0, fmaxf(x1, x2)));
     int miny = (int)floorf(fminf(y0, fminf(y1, y2)));
@@ -135,6 +171,21 @@ static void raster_tri(Frame *fb, const RVert *vA, const RVert *vB, const RVert 
     if (minx > maxx || miny > maxy) return;
 
     float z0 = V0.z, z1 = V1.z, z2 = V2.z;
+    /* w77 (the no-near-clip stretch companion): a behind-camera corner
+     * carries the GTE's saturated SZ3 = 0 (transform_item2). The GPU has
+     * no depth buffer at all — fb->z is ONLY the PoC's snow/rain/flare
+     * occlusion reference — so the stretched part of the polygon must not
+     * reference a depth that dips to 0 at the behind corner (it would
+     * occlude every flake in front of the wall): the saturated corner takes
+     * the triangle's FRONT depth, the quad's OT bucket (MAX vertex SZ) the
+     * engine orders the quad by. A front vertex never has z == 0 (cw > 1e-6
+     * -> z > 1e-6), so the substitution is exact for the stretched class. */
+    {
+        float zmax = fmaxf(z0, fmaxf(z1, z2));
+        if (z0 <= 0.0f) z0 = zmax;
+        if (z1 <= 0.0f) z1 = zmax;
+        if (z2 <= 0.0f) z2 = zmax;
+    }
     int persp = opts->linear; /* perspective-correct in modern mode */
 
     /* ---- v21: the DuckStation UV DDA (affine/ps1 path only) -------------- */
@@ -399,7 +450,7 @@ static void raster_tri(Frame *fb, const RVert *vA, const RVert *vB, const RVert 
                  * RP_ADD_TEX) so nothing regressed. W71 corrects the key
                  * BEFORE the first live use (the waterAdd B4==2 class —
                  * func_80059E34 case 2, the APU/SPU glow floors) and
-                 * verifies it against a mixed-STP _WADD texture (PoC-side).
+                 * verifies it against a mixed-STP _WADD texture.
                  *
                  * V45 (audit C2-1): the fog/veil composite here is the
                  * engine's TWO-PRIM form — see the fall-through below
@@ -465,12 +516,13 @@ static void raster_tri(Frame *fb, const RVert *vA, const RVert *vB, const RVert 
                  * floor(B5/4) (and the veil) into the pre->>3 domain, leaking
                  * the background's low bits through the single truncation:
                  * +1-channel errors on 6.7% of the (F8, B5) product space,
-                 * all +1, never -1. Same two-step form as the engine's own
-                 * sprite/gouraud blitters (fx_blit_sprite_quad /
-                 * fx_blit_gouraud_tri / rain paths); expand(B5) >> 3 == B5
-                 * losslessly, so the readback is exact.
-                 * quantize8(+DITHER4)+>>3 is the SAME dither chain the
-                 * opaque path runs through fb_put.                             */
+                 * all +1, never -1 (the v34 comment's "B5 + F5 saturating,
+                 * engine-exact" claim was arithmetically false). Same two-
+                 * step form as the engine's own sprite/gouraud blitters
+                 * (fx_blit_sprite_quad / fx_blit_gouraud_tri / rain paths);
+                 * expand(B5) >> 3 == B5 losslessly, so the readback is
+                 * exact. quantize8(+DITHER4)+>>3 is the SAME dither chain
+                 * the opaque path runs through fb_put.                             */
                 const uint8_t *bg = fb->rgb + pi * 3;
                 if (quantize) {
                     /* v48 (A-3): the V45 C2-1 per-prim dither form — the
@@ -483,7 +535,8 @@ static void raster_tri(Frame *fb, const RVert *vA, const RVert *vB, const RVert 
                      * twice and the 8-bit pre->>3 sum leaked low bits
                      * (+1/31 on 43.75% of residue pairs) — the exact
                      * class V45 fixed in the STP-clear sub-branch and
-                     * the opaque fall-through. Saturation is monotone, so
+                     * the opaque fall-through (the two-step pattern at
+                     * 8449-8460). Saturation is monotone, so
                      * min(31, B5+V5+F5) == the engine's two-prim
                      * min(31, min(31, B5+V5) + F5).                        */
                     int f5r = quantize8(((tr >> 3) * vr) >> 4, dither, x, y) >> 3;
