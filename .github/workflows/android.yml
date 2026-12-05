@@ -83,6 +83,22 @@ jobs:
           else
             git fetch --depth=1 origin "$BEFORE" || BEFORE=$(git rev-parse HEAD^)
           fi
+          # W75-a5 guard (the v1.37.0 lesson): a push whose range itself
+          # modified version.properties (a manual in-commit bump, e.g.
+          # d7ac22b setting versionName=1.37.0 in the W70 twin landing)
+          # makes this job compute NEW off the manually set value (1.38.0),
+          # so the manually set version is never a tag candidate and ends
+          # up with NO tag and NO release (the v1.37.0 gap). Fail LOUDLY
+          # instead of silently skipping a version number.
+          if ! git diff --quiet "$BEFORE" HEAD -- version.properties; then
+            echo "FATAL: the pushed range itself modified version.properties (a"
+            echo "manual version bump). This job only ever tags the bot-computed"
+            echo "next version, so the manually set version would be skipped with"
+            echo "no tag and no release (the v1.37.0 class). Tag the manual version"
+            echo "yourself (the versionName now in version.properties) or drop the"
+            echo "manual bump from the pushed commits and push again."
+            exit 1
+          fi
           # the releasable set — split by bump class:
           #   ASSET set  = the scene corpus (GLBs + camdat.json)  -> PATCH
           #   CODE set   = engine/native/shell/res/gradle wiring -> MINOR
