@@ -1952,17 +1952,20 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
 static void hw_replay_sprites(Frame *fb, const Renderer *R) {
     for (size_t i = 0; i < g_hwNSprite; i++) {
         const HwSprite *s = &g_hwSprites[i];
-        if (s->kind == 1) snow_blit_flake(fb, &s->fd);
-        else if (s->kind == 2) rain_blit_streak(fb, &s->rfd);
-        else if (s->kind == 3) rain_blit_splash(fb, &s->rfd);
-        else if (s->kind == 4) rain_blit_streak(fb, &s->rfd);
+        /* W79 (twin): the particle blitters take the render's quantize/
+         * dither pair — the SAME gates the SW OT walk passes (sh1_water.c
+         * render_frame) and this file's own hw_push_tri mesh path uses. */
+        if (s->kind == 1) snow_blit_flake(fb, &s->fd, R->opts.ps1, R->dither);
+        else if (s->kind == 2) rain_blit_streak(fb, &s->rfd, R->opts.ps1, R->dither);
+        else if (s->kind == 3) rain_blit_splash(fb, &s->rfd, R->opts.ps1, R->dither);
+        else if (s->kind == 4) rain_blit_streak(fb, &s->rfd, R->opts.ps1, R->dither);
         else if (s->kind == 5) {           /* v36: the TV paint quad   */
             if (s->tri0 >= 0 && s->tri0 < g_hwNTvq)
                 sh_tvpaint_draw_quad(fb, R, &g_hwTvq[s->tri0]);
         }
         else if (s->kind == 7) {           /* W77: the fire quad — the SW OT
                                               * walk's kind-7 arm verbatim */
-            fire_blit_quad(fb, &s->fdraw);
+            fire_blit_quad(fb, &s->fdraw, R->opts.ps1, R->dither);
         }
         else if (s->kind == 6) {           /* v43: the water ring/glint */
             if (s->tri0 >= 0 && s->tri0 < g_nFxPrims) {
