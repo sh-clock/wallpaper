@@ -200,6 +200,8 @@ static int scene_load_glb_q(Scene *s, const char *path, int quiet) {
     const JValue *roots = jarr(sceneDef, "nodes");
     int nRoots = jcount(roots);
     if (nRoots == 0) {
+        /* v43 (E-03-3): present-but-invalid neighbor GLBs are a SILENT
+         * no-op (the scene_load_glb_q contract) — gate like 2731-2734    */
         if (!quiet) fprintf(stderr, "GLB has no scene nodes\n");
         glb_close(&g); return 0;
     }
@@ -279,6 +281,9 @@ static int scene_load_glb_q(Scene *s, const char *path, int quiet) {
         int w = 0, h = 0;
         uint8_t *rgba = png_decode_rgba(g.bin + off, len, &w, &h);
         if (!rgba) {
+            /* v43 (E-03-3): image decode warnings go to stderr only for
+             * the MAIN load — a neighbor probe with one corrupt PNG is a
+             * silent no-op for that texture (tex w/h -1, skipped)       */
             if (!quiet) fprintf(stderr, "warning: image %d failed to decode\n", i);
             s->tex[i].w = s->tex[i].h = -1;
             continue;

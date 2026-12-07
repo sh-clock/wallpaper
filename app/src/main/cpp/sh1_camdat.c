@@ -231,6 +231,12 @@ static int camdat_load_track(const JValue *raw, CamTrack *t) {
     if (t->lazyRateDegS < 1.0f) t->lazyRateDegS = 1.0f;
     if (t->lazyRateDegS > 720.0f) t->lazyRateDegS = 720.0f;
     t->normalDirection = !strcmp(jstr(raw, "normalDirection", "forward"), "backward") ? 1 : 0;
+    /* name cap divergence (V45 B-4/F-9): name[64] keeps up to 63 chars;
+     * the camtrack editor twin clips at 60 (sanitizeTrack
+     * raw.name.slice(0, 60), camtrack.html:6128; input maxLength 60) —
+     * a hand-edited 61-63-char name survives this parse but truncates
+     * on any editor import/re-export. Display-only: --track N selection
+     * is index-based (the --track parse below), never by name. */
     snprintf(t->name, sizeof(t->name), "%s", jstr(raw, "name", ""));
     /* v31 (audit D-2): the per-track weatherTarget (the camtrack editor's
      * trackToJSON writes it; sanitizeTrack clamps 0..8 like the model-level
@@ -295,7 +301,7 @@ static int camdat_load_track(const JValue *raw, CamTrack *t) {
          *   arcBounds = raw.arcMinDeg != null && raw.arcMaxDeg != null &&
          *               num(raw.arcMaxDeg, 1) > num(raw.arcMinDeg, 0)
          * v48 audit (A18-1): the JS `!= null` gate rejects an EXPLICIT JSON
-         * null too (camtrack.html:6621; the Java twin CamtrackDoc.java:1382
+         * null too (camtrack.html:6855; the Java twin CamtrackDoc.java:1504-1505
          * `if (mn == null || mx == null) return false;` likewise), but the C
          * presence gate jget()!=NULL passes a JV_NULL node through — so
          * {"arcMinDeg": null, "arcMaxDeg": null} parsed as arcBounds=TRUE
@@ -406,12 +412,12 @@ static int camdat_load_track(const JValue *raw, CamTrack *t) {
         /* sanitizeTrack reconstruction (same rule as the circle arc):
          *   yawBounds = raw.yawMinDeg != null && raw.yawMaxDeg != null &&
          *               num(raw.yawMaxDeg, 1) > num(raw.yawMinDeg, 0)
-         * v48 audit (A18-1): the JS `!= null` gate (camtrack.html:6767) also
+         * v48 audit (A18-1): the JS `!= null` gate (camtrack.html:7001) also
          * rejects an explicit JSON null — see the arcBounds note above. */
         t->yawBounds = jget(raw, "yawMinDeg") != NULL && jget(raw, "yawMinDeg")->type != JV_NULL &&
                        jget(raw, "yawMaxDeg") != NULL && jget(raw, "yawMaxDeg")->type != JV_NULL &&
                        jnum(raw, "yawMaxDeg", 1.0) > jnum(raw, "yawMinDeg", 0.0);
-        /* camtrack.html:6769 — same `!= null` semantics for the pitch pair. */
+        /* camtrack.html:7003 — same `!= null` semantics for the pitch pair. */
         t->pitchBounds = jget(raw, "pitchMinDeg") != NULL && jget(raw, "pitchMinDeg")->type != JV_NULL &&
                          jget(raw, "pitchMaxDeg") != NULL && jget(raw, "pitchMaxDeg")->type != JV_NULL &&
                          jnum(raw, "pitchMaxDeg", 1.0) > jnum(raw, "pitchMinDeg", 0.0);

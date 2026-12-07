@@ -25,9 +25,12 @@ typedef struct {
     TurnFilter turn;     /* the camera turn filter state */
 } Playback;
 
-/* one playback frame: advances time + turn filter, returns the camera */
+/* one playback frame: advances time + turn filter, returns the camera.
+ * W80: the ovr is now MUTABLE — a --cutscene boot refreshes the override's
+ * eye/target/fovDeg from the DMS player every tick (the DMS camera rides
+ * the same override path; no other consumer changes). */
 static CamPose playback_step(Playback *P, const CamTrack *tr, double dt,
-                             float modelDiag, const CamOverrideFixed *ovr) {
+                             float modelDiag, CamOverrideFixed *ovr) {
     if (dt > 0.1) dt = 0.1;                 /* Math.min(clock.getDelta(), 0.1) */
     if (dt < 0) dt = 0;
     double T = camtrack_cycle_duration(tr);
@@ -53,6 +56,18 @@ static CamPose playback_step(Playback *P, const CamTrack *tr, double dt,
         if (P->t < 0) P->t = 0;
     }
     if (ovr && ovr->useFixed) {
+        /* W80 — the DMS cutscene camera (--cutscene): the timer advances on
+         * the same session tick the track clock uses (paused/scrub holds it,
+         * exactly like a paused cutscene driver's Event_WaitTimer steps),
+         * then the override targets are refreshed BEFORE the static branch
+         * reads them. Every camera consumer (env light, snow, R2, the HUD)
+         * keeps reading ovr->eye/target/fovDeg — the DMS camera is just a
+         * per-tick-updating override. The apply is PURE, so it also runs at
+         * dt=0 (the boot frame / a held pose = the DMS sample at timer 0). */
+        if (ovr->cut) {
+            if (!P->paused && dt > 0) sh1_dms_player_step(ovr->cut, dt);
+            sh1_dms_player_apply(ovr->cut, ovr);
+        }
         /* fixed debug camera: the POSE bypasses the track, but the SESSION
          * CLOCK still advances (v6 fix). The engine runs Gfx_EffectsUpdate
          * (the flashlight ramp) and the particle system on the GAME CLOCK
@@ -90,9 +105,13 @@ static CamPose playback_step(Playback *P, const CamTrack *tr, double dt,
 /*  - vcSetFlagsByCamMvType: SELF_VIEW sets VC_WARP_CAM_F|CAM_TGT_F      */
 /*      EVERY tick -> the camera is HARD-GLUED to the ideal position     */
 /*      (the vcRenewalCamData velocity model never runs in self view);   */
-/*      WARP_WATCH_F on the entry edge only. On release the engine       */
-/*      glides back to the auto camera with cam_mv_prm_user              */
-/*      {accel 10/3, max 6/2} + vwRenewalXZVelocityToTargetPos.          */
+/*      WARP_WATCH_F on the entry edge only. On release the engine sets  */
+/*      NO warp flag (vcSetFlagsByCamMvType, vc_main.c:759-788) — the    */
+/*      camera carries through the road-camera velocity model. The PoC   */
+/*      implements the SNAP (the vcReturnPreAutoCamWork(true) WARP form, */
+/*      see the RELEASE comment in r2view_tick); the glide-back          */
+/*      machinery below (R2_TGT_R/R2_CAM_* + R2View.returning) is DEAD,  */
+/*      never wired (V45 E-7).                                           */
 /*  - vcMakeFarWatchTgtPos 0x800832B4: target 10m (VC_AREA_WIDE town)    */
 /*      ahead of the body at eyeYaw, y = root + 0.8m (root = top-1.7m).  */
 /*  - vcRetSelfViewEffectRate 0x800818D4: Q8(16)=4096 full; falloff      */
@@ -172,6 +191,10 @@ static CamPose playback_step(Playback *P, const CamTrack *tr, double dt,
                                      * engine truncates; 1 q3_12 = 0.088deg) */
 #define R2_PITCH_CLAMP    910     /* Q12_ANGLE(80.0f): final pitch clamp       */
 #define R2_PAN_RATE       22      /* g_VBlanks(2) * V_BLANKS_MULT(11)/tick     */
+/* DEAD (V45 E-7): the release glide-back machinery (cam_mv_prm_user
+ * {accel 10/3, max 6/2} + R2_TGT_R arrival radius) — zero uses; the
+ * release implements the snap (see r2view_tick's RELEASE comment).
+ * Engine constants kept for documentation only.                        */
 #define R2_TGT_R          410     /* Q12(0.1f): chase arrival radius           */
 #define R2_CAM_ACCEL_XZ   40960   /* Q12(10.0f) cam_mv_prm_user.accel_xz       */
 #define R2_CAM_ACCEL_Y    12288   /* Q12(3.0f)  .accel_y                      */
@@ -251,7 +274,9 @@ typedef struct {
     int prevHeld;       /* held LAST tick (VC_OLD_PRS_F_VIEW_F)            */
     int inL, inR, inU, inD;   /* pan-key states (the "D-pad")             */
     int active;         /* currently in SELF_VIEW                          */
-    int returning;      /* released: engine glide back to the track cam    */
+    int returning;      /* DEAD (V45 E-7): never set to 1 — no glide-back
+                         * is implemented; the release is the snap
+                         * (r2view_tick's RELEASE comment).             */
     /* head-look input (the "head bone" offsets driven by the pan keys)   */
     int32_t headYaw;    /* q3_12, + = right of body forward, clamped +/-932 */
     int32_t headPitch;  /* q3_12, + = up, clamped +/-88                     */
@@ -333,9 +358,9 @@ static int32_t r2_ang_spd_to_target(int32_t now_spd, int32_t now_ang,
 static int r2_in_restricted_zone(const v3 *eye) {
     /* engine Q19.12 world coords, x [201.8, 230.0], z [-92, -68];
      * the PoC track eye is glTF y-up meters — the room's engine->glTF
-     * transform is identity on xz (v10ipd2gltf preserves the world axes),
-     * so the zone test applies directly on the eye xz.                  */
-    int32_t x = R2_Q12((double)eye->x), z = R2_Q12((double)-eye->z); /* w10: engine z = -glTF z (V44 D-1) */
+     * transform is identity on x but NEGATED on z (v10ipd2gltf flips z,
+     * not x), so the zone test applies on eye x and the NEGATED eye z. */
+    int32_t x = R2_Q12((double)eye->x), z = R2_Q12((double)-eye->z); /* engine z = -glTF z (ipd2gltf.py:6921-6923; cf. curPosZ :13408) */
     /* v43 (E18-7): the engine's Q12 = TO_FIXED TRUNCATES — (s32)(x*4096),
      * fixed_point.h:30-31; Q12(201.8f) = (s32)(201.80000305*4096 =
      * 826572.8125) = 826572. The old R2_Q12(201.8) llround gave 826573 —

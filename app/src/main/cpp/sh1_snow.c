@@ -221,7 +221,7 @@ static void snow_ground_build(Snow *S, const CamTrack *trk) {
          * track path (the same "walkable level" concept, generalized;
          * median over evalTrack positions across one cycle).
          * v41 audit (B-6): CIRCLE/CURVE/FIXED as well — their parse blocks
-         * never write start/end (memset {0,0,0}), so the
+         * never write start/end (memset {0,0,0}, fog_poc.c:3199), so the
          * old else-branch walked a degenerate (0,0)->(0,0) segment:
          * len=0 -> nSmp=1 -> t=0/0=NaN -> px=pz=NaN, and the NaN probe
          * passes every snow_gnd_tri_at rejection test (NaN compares
@@ -246,9 +246,11 @@ static void snow_ground_build(Snow *S, const CamTrack *trk) {
         float bx = trk->end.x,   bz = trk->end.z;
         float len = sqrtf((bx-ax)*(bx-ax) + (bz-az)*(bz-az));
         /* w10: the (int) cast of a non-finite / oversize len is UB
-         * (inf -> INT_MIN -> negative nSmp -> huge size_t malloc ->
-         * NULL -> SIGSEGV; finite len > ~5.37e8 m -> the hang). Clamp
-         * into the sampler's own domain BEFORE the cast. */
+         * (x86-64: inf -> INT_MIN -> nSmp -2147483647 -> the <1 clamp
+         * is eliminated at -O2 -> malloc(0xfffffffe...) -> NULL ->
+         * SIGSEGV; finite len > ~5.37e8 m -> the negative/unsigned loop
+         * ~4.3e9 probes = a hang). Clamp into the sampler's own domain
+         * BEFORE the cast (mirrors the T guard above). */
         int   nSmp = (isfinite(len) && len > 0.5f)
                   ? (int)(fminf(len, 1024.0f) / 0.25f) + 1 : 1;
         if (nSmp < 1) nSmp = 1;
@@ -522,7 +524,7 @@ static void snow_movement_update(Snow *S, SnowPart *p, uint16_t *randv,
      *   mv.vy += (12 - prevPosY) - (prevPosY << 1)
      *            - (addedCount[0] >> 4) + GEN(rand, -2, 2)
      *   limitRange(mv.vy, 5, 1000)  (particle.c:3215 — v100 in the old
- *   comment was a typo; the code below is the verbatim [5, 1000])  */
+     *   comment was a typo; the code below is the verbatim [5, 1000])  */
     if (p->type == 0) {
         p->mv[0] += (int16_t)SNOW_GEN(*randv, -7, 7);
         *randv    = (uint16_t)snow_rand16(S);
