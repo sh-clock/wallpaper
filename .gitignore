@@ -17,3 +17,5 @@ shots/
 # leaves <file>.orig when hunks apply at an offset/with fuzz; never commit
 # them
 *.orig
+bench/fog_poc_asan*
+bench/parity_w86/

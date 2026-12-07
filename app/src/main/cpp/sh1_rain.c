@@ -379,13 +379,18 @@ static void sh_particle_weather_tick(Snow *S) {
  * settingsState-- the bank index drives g_ParticlesAddedCount[bank]). The
  * map0_s00 boot (EnvironmentSet(2, 1) -> E0CB8 = 5) keeps the EXACT v7
  * parameterization — settingsState 1 -> SnowType_Light types, density 3,
- * snowType 1 (Heavy) -> spawnMult 2 — with the byte-identical RNG order. */
+ * snowType 1 (Heavy) -> spawnMult 2 — with the byte-identical RNG order.
+ * v41-ENGFX bug 2: the RNG seed is now a PARAMETER (snow_reset_seed).
+ * The engine's WeatherParticle_SnowInit (particle.c:657-799) draws
+ * Rng_Rand16() from the GLOBAL kernel RNG and never touches its seed
+ * (the boot seed is not in the decomp sources); the PoC models every
+ * snow_reset as a FRESH-BOOT stream — the parameter IS that stand-in
+ * boot seed, so --snow-seed N drives the warm-up draws too (the old
+ * `S.rngSeed = snowSeed;` at the three CLI sites landed BEFORE the
+ * reset and was clobbered by SNOW_SEED_DEFAULT at the head — the flag
+ * was dead: --snow-seed 999999 rendered identically to 1). */
 static void snow_reset_seed(Snow *S, unsigned seed) {
     S->rngSeed = seed;
-    /* v41 gate (PoC 76fd18f, ported): the seed is now a PARAMETER — the
-     * old fixed SNOW_SEED_DEFAULT clobbered the CLI --snow-seed value
-     * assigned before the call (the flag was dead). snow_reset(S) below
-     * is the default-seed convenience wrapper. */
     int settingsState = (S->weatherSettings & 0xC) >> 2;
     int density;
     for (int i = 0; i < SNOW_COUNT_MAX; i++) {
@@ -497,11 +502,12 @@ static void snow_reset_seed(Snow *S, unsigned seed) {
     S->camMoved = 0;
 }
 
+/* the engine-fresh boot seed everywhere the PoC models a fresh session
+ * (snow_init, the boot-weather recipes, the seek/backward-jump re-sim,
+ * the K_R restart, the B toggle) — identical to the pre-v41 form       */
 static void snow_reset(Snow *S) {
-    /* default-seed wrapper (engine boot seed) */
     snow_reset_seed(S, SNOW_SEED_DEFAULT);
 }
-
 
 /* g_Particle_Position x/z = viewPos + horizontal-forward*3m (Q12) — the
  * per-tick box-origin update at the head of Particle_Update
@@ -737,6 +743,11 @@ typedef struct {
     int useFixed;
     v3 eye, target;
     float fovDeg;
+    struct Sh1DmsPlayer *cut;   /* W80: the DMS cutscene source (--cutscene) —
+                                 * playback_step advances g_Cutscene_Timer and
+                                 * refreshes eye/target/fovDeg per tick BEFORE
+                                 * the static branch reads them, so the DMS
+                                 * camera rides this same override path */
 } CamOverrideFixed;
 
 /* snow camera source: during PLAYBACK the engine samples the ACTUAL view

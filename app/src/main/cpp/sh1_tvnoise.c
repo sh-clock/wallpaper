@@ -535,8 +535,8 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
         if (a->driver == 15 && ferrisFired) continue;
         /* v44 (C-6): the driveGate proximity freeze. The engine runs the
          * ferris/lissajous update ONLY inside its two PLAYER_NEAR_POS
-         * rects (map6_s04_2.c:3493-3508 — ferris |vx-8|<20 AND |vz+28|<22,
-         * lissajous |vx+16|<20 AND |vz+64|<20, STRICT < per game.h:67-69)
+         * rects (map6_s04_2.c:3493-3508 — ferris |vx-8|<20 ∧ |vz+28|<22,
+         * lissajous |vx+16|<20 ∧ |vz+64|<20, STRICT < per game.h:67-69)
          * AND its AABB screen test; the WorldObjects_Adds live INSIDE
          * those funcs (:3817-3845) — a gated ride does not advance AT
          * ALL (no master tick, no pendulum RNG draws). The port has no
@@ -1066,7 +1066,7 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
                 break;
             }
             case 2: {
-                a->stoneVel += 1337 >> 1;             /* D_800E168E += g>>1 */
+                a->stoneVel += 1337 >> 1;             /* D_800E168E += g_GravitySpeed>>1 (1337>>1=668; the old "1336>>1" comment text was the same 668) */
                 int vyQ = (int)(a->cur[1] * 4096.0f);
                 if (vyQ < -4300) {   /* vy < Q12(-1.05): the stone RISES */
                     vyQ += (int)(((int64_t)dtRaw * a->stoneVel) >> 12);
@@ -1180,10 +1180,10 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
 
 /* v26.2: per-frame hook — called from the 30Hz env tick discipline (the
  * engine's Map_WorldObjectsUpdate runs on the same 30Hz game frames).
- * v38 (synced from the PoC engine): dt derives from the SESSION clock
- * (monotonic, never wraps — the camtrack PHASE wraps at the cycle
- * boundary and seeks/restarts jump it) stored per-Scene, not a
- * function-static. */
+ * v38: dt derives from the SESSION clock (monotonic, never wraps — the
+ * camtrack PHASE wraps at the cycle boundary and scrub/restart jump it;
+ * the old function-static phase derivation held one tick per wrap) and
+ * the clock is per-Scene, not function-static. */
 static void sh1x_anims_sync(Sh1x *sx, double sessionT, const v3 *camGltf) {
     if (!sx || sx->nAnims <= 0) return;
     double dt = sessionT - sx->animsLastSessionT;
@@ -1193,7 +1193,9 @@ static void sh1x_anims_sync(Sh1x *sx, double sessionT, const v3 *camGltf) {
     sh1x_anims_tick(sx, dt, camGltf);   /* v44 C-6: cam pos for the driveGate */
 }
 
-/* v38: restart — restore the engine-fresh driver state. */
+/* v38: R restart — restore the engine-fresh driver state (the engine
+ * re-enters the room's WorldObjectsInit fresh; the pre-v38 live state
+ * carried the whole previous session into the 'restarted' one). */
 static void sh1x_anims_reset(Sh1x *sx) {
     if (!sx || sx->nAnims <= 0) return;
     memcpy(sx->anims, sx->animsFresh,
@@ -1534,9 +1536,15 @@ static void fx_lens_exec(Frame *fb, const Renderer *R, const CamPose *cam) {
  * above the water and is incredibly broken"). Add order (the 2dEffects
  * run AFTER the mesh quads): the glint FIRST (the 641 chain tail =
  * painted LAST within 641 = ON TOP of the ring's opaque pair), then per
- * segment g4[0], g3[0] (641) and g4[1], g3[1] (639) — within a bucket
- * the higher add-seq paints FIRST = BELOW, so each bucket paints g3
- * UNDER g4 (the engine's per-segment add order, lens_flare.c:812-815).
+ * segment g4[0] BEFORE g3[0] (641) and g4[1] BEFORE g3[1] (639) — the
+ * engine's own AddPrim order (AddPrim(spD0,g4[0]) then AddPrim(spD0,
+ * g3[0]), lens_flare.c:812-815; AddPrim is a HEAD insert, so the
+ * last-added g3 sits at the chain head and draws FIRST = underneath).
+ * V44 (A-3): the emission order now MATCHES that add order (g4 first,
+ * g3 after => g3 gets the higher add-seq), and within a bucket the
+ * higher add-seq paints FIRST = BELOW — so each bucket paints g3
+ * UNDER g4 (the pre-V44 code emitted g3 first = lower seq = painted
+ * ON TOP, inverted vs the engine).
  * The depth gates keep the OT-bucket far-edge form (20.0625 m / 20.0 m —
  * V41 C-3). */
 typedef struct {
@@ -1867,8 +1875,11 @@ static int fx_water_zone_collect(Frame *fb, const Renderer *R,
                              * LAST-added prim is at the chain head and
                              * draws FIRST = underneath; the engine adds
                              * g4 THEN g3 per bucket (812-815), so each
-                             * bucket paints g3 UNDER g4: g3[0], g4[0],
-                             * then g3[1], g4[1].                              */
+                             * bucket paints g3 UNDER g4 (paint seq g3[0]
+                             * then g4[0], g3[1] then g4[1]). V44 (A-3):
+                             * the port emits g4 BEFORE g3 (the engine's
+                             * add order) so g3 takes the higher add-seq
+                             * and paints first = below.                  */
                             const int g4o0[3] = { 20, 18, 12 };  /* P0 */
                             const int g4o1[3] = { 20, 18, 12 };  /* P1 */
                             const int g4o2[3] = { 4, 4, 4 };     /* P2 */

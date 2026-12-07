@@ -23,7 +23,13 @@
  * (x,-y,-z) into the engine view frame — orthogonal, dot-preserving.
  *
  * D_800AE500 = SVECTOR(Q12_ANGLE(255.65deg)...): Q12_ANGLE(deg) =
- * (s32)(deg/360*4096) -> (0,2908,2908) etc, |N| = 4115 (near-unit Q12). */
+ * (q3_12)Q12(deg/360.0f) = (s32)((deg/360.0f)*4096) — the TO_FIXED
+ * TRUNCATION, exactly like PR #83's Q12_ANGLE(70.0f) = 796 (not 797):
+ * float32(255.65) = 255.649993896484375, /360 = 0.7101388573646545
+ * (float32), *4096 = 2908.728759765625 -> (s32) = 2908 (NOT the rounded
+ * 2909 — v45 audit C1-2). All 8 ±255.65 literals -> ±2908; |N| =
+ * sqrt(2)*2908 = 4112.53 (near-unit Q12; the old comment's 4115 was the
+ * rounded-literal magnitude and still wrong — 2909 gives 4113.95).   */
 static const int16_t SH_BB_NORMALS[4][3] = {
     { 0,  2908,  2908 },   /* D_800AE500[0]: top-tilt      */
     { -2908, 0,  2908 },   /* D_800AE500[1]: left-tilt     */
@@ -260,7 +266,7 @@ static void sh_billboard_colors(const ShEnv *env, const int anchorQ8[3],
         if (var_a1 > 64) var_a1 = 64;             /* dead engine clamp */
         for (int c = 0; c < 3; c++) {
             int sum = env->field_24[c] + ((env->worldTintColor[c] * var_a1) >> 7);
-            bk[c] = ((int)(((int64_t)sum * fogAlpha) >> 12)) * 16;  /* SetBackColor: BK = arg<<4; the <<4-on-negative is UB (w62-B F1) — *16 bit-identical */  /* SetBackColor: BK = arg<<4 */
+            bk[c] = ((int)(((int64_t)sum * fogAlpha) >> 12)) * 16;  /* SetBackColor: BK = arg<<4; the <<4-on-negative is UB (w62-B F1) — *16 bit-identical */
         }
     } else {
         /* func_8005A838 (enum-2 directional): light source = field_28
@@ -518,7 +524,9 @@ static void sh_env_update_pose(ShEnv *env, v3 camPos, Quat camQ) {
          * pipeline's single-step equivalent). PR #235's original form
          * (trunc(wp*256)<<4 for ALL modes) was rejected: it quantized
          * the NULL-branch analog AND trunc(w*256) != (trunc(w*4096)>>4)
-         * for negative w whose trunc(w*4096) is an exact multiple of 16. */
+         * for negative w whose trunc(w*4096) is NOT an exact
+         * multiple of 16 (w*4096 = -6143.5: trunc(-383.96875)<<4 = -6128
+         * vs -6143>>4<<4 = -6144; at exact multiples the two agree). */
         if (g_userLightMode == 1) {
             L->pos[0] = (int)(wp[0] * 4096.0f);
             L->pos[1] = (int)(wp[1] * 4096.0f);
@@ -631,9 +639,10 @@ static void sh_env_transition_start(ShEnv *env, int presetIdx0, int presetIdx1) 
 
 static void sh_env_tick(ShEnv *env, int dtQ12, v3 camPos, Quat camQ) {
     /* v49: the LINE light's travel clock — the camtrack twin rides
-     * state.t, which advances EXACTLY 1/30 s per fired tick (tickPlayback
-     * :8532; the PoC's own playback advances play.t by exactly 1.0/30.0
-     * per tick, live_advance). SHENV_DT30 (136) is the Q12-TRUNCATED
+     * state.t, its FRAME clock (t += min(dt,0.1)*rate, tickPlayback
+     * camtrack.html:8540-8544 — the light phase is a pure function of
+     * it; rate != 1 scales it). The PoC's own playback advances play.t
+     * by exactly 1.0/30.0 per tick (live_advance). SHENV_DT30 (136) is the Q12-TRUNCATED
      * engine dt = 255/256 of the real tick — accumulating it left the
      * travel 1 tick behind every 256 (v49-audit A2-2). Advance the exact
      * tick dt; frozen when paused (no ticks fire) exactly like the

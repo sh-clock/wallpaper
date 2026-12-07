@@ -1047,14 +1047,13 @@ typedef struct {
 
 /* v8 VERBATIM — the engine's gte_ll (func_80057A3C's N.L), which the SH1
  * code encodes as 0x4A4A6412 = MVMVA{sf=1, m=LLM(1), v=V0, tx=NONE(3),
- * lm=1}. swanstation gte.cpp:571-585 routes translation selector 3 to the
- * default plain MulMatVec with a ZERO translation (only tx=2 takes
- * MulMatVecBuggy), so the row-0 result is the FULL 3-term dot with no
- * translation:
+ * lm=1} (gte_macros.inc "ll": mvmva 1,1,0,3,1). cv=3 is NOT FC — swanstation
+ * gte.cpp:571-585 routes translation selector 3 to the default plain
+ * MulMatVec with a ZERO translation (only cv=2 takes MulMatVecBuggy), so
+ * the row-0 result is the FULL 3-term dot with no translation:
  *   IR1 = clamp((l0*vx + l1*vy + l2*vz) >> 12, 0, 0x7FFF)
  * (s16*s16 products fit 32 bits — the 44-bit sign-extend and the MAC int32
- * truncation are provably no-ops here). (w7-audit C5-7: this twin still
- * had the old FC-translation mis-decode that DROPPED the l0*vx term.)     */
+ * truncation are provably no-ops here).                                  */
 static int sh_gte_ll_buggy(int l0, int l1, int l2, int vx, int vy, int vz) {
     /* gte_ll = 0x4A4A6412 = MVMVA{sf=1, m=LLM(1), v=V0, tx=NONE(3), lm=1}
      * — plain MulMatVec with zero translation: FULL 3-term dot. */

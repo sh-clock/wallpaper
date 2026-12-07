@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # v9.9: the engine TU now also compiles the hardware renderers:
-#   - fog_poc.c      — the unity-build stub of the 26 sh1_*.c engine
+#   - fog_poc.c      — the unity-build stub of the 32 sh1_*.c engine
 #                      components (W66 core separation; desktop
 #                      golden-md5 proven — cat(components) == the
 #                      pre-split monolith byte-identical; W78: + sh1_fire.c,
@@ -14,7 +14,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 #                      W80: + sh1_gte.c, the W80-b GTE fixed-point RTPS
 #                      transform TU, between sh1_env.c and sh1_billboard.c
 #                      exactly like the PoC stub's order — TU + build only,
-#                      the engine GTE wiring is a later item).
+#                      the engine GTE wiring is a later item;
+#                      W86: + sh1_dms.c (W80 DMS) / sh1_glass.c (W82) /
+#                      sh1_acid.c + sh1_smoke.c (W83) before sh1_raster.c,
+#                      + sh1_mapdata.c (W80) + sh1_vcam.c (W82) between
+#                      sh1_hud.c and sh1_main.c — the W81-85 engine sync,
+#                      every position exactly like the PoC stub's order).
 #                      The SH1_HW_RENDER gate at the stub's LAST include
 #                      (sh1_main.c, the unity TU's end) includes
 #                      sh1_hw_render.c INTO the TU so the renderer sees
