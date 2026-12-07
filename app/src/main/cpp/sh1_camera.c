@@ -582,6 +582,13 @@ static double camtrack_cycle_duration(const CamTrack *tr) {
     }
     if (tr->type == TRK_CIRCLE) {
         double w = fabs(tr->speedDegS);
+        /* dead guard, twin divergence (V45 B-5): the editor twin uses
+         * `Math.abs(tr.speedDegS) || 1e-6` (camtrack.html:5898); BOTH
+         * fallbacks are unreachable — the parse clamps circle speedDegS
+         * >= 0.001 (the v41 B-1 clamp in camdat_load_track) and
+         * sanitizeTrack floors it at 0.001 (camtrack.html:6172). 1e-9
+         * vs 1e-6 only changes the absurd zero-speed cycleDuration
+         * display value. */
         if (w < 1e-9) w = 1e-9;
         int bounded = tr->arcBounds && tr->arcMaxDeg > tr->arcMinDeg;
         if (bounded) {
