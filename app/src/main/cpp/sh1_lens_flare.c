@@ -291,8 +291,8 @@ static void fx_blit_gouraud_tri(Frame *fb, int x0, int y0, const int c0[3],
                                 float depthM) {
     /* v37 (W1-5): depthM = the prim's OT bucket depth in meters (<0 = no
      * gate); the engine OT-sorts these prims (bucket 641/639 — they are
-     * occluded by any NEARER opaque geometry); the painter walk leaves
-     * fb->z = the nearest opaque quad's depth per pixel. */
+     * occluded by any NEARER opaque geometry); the PoC painter walk
+     * leaves fb->z = the nearest opaque quad's depth per pixel. */
     (void)0;
     int mnx = x0, mxx = x0, mny = y0, mxy = y0;
     if (x1 < mnx) mnx = x1;

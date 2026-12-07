@@ -231,6 +231,12 @@ static int camdat_load_track(const JValue *raw, CamTrack *t) {
     if (t->lazyRateDegS < 1.0f) t->lazyRateDegS = 1.0f;
     if (t->lazyRateDegS > 720.0f) t->lazyRateDegS = 720.0f;
     t->normalDirection = !strcmp(jstr(raw, "normalDirection", "forward"), "backward") ? 1 : 0;
+    /* name cap divergence (V45 B-4/F-9): name[64] keeps up to 63 chars;
+     * the camtrack editor twin clips at 60 (sanitizeTrack
+     * raw.name.slice(0, 60), camtrack.html:6128; input maxLength 60) —
+     * a hand-edited 61-63-char name survives this parse but truncates
+     * on any editor import/re-export. Display-only: --track N selection
+     * is index-based (the --track parse below), never by name. */
     snprintf(t->name, sizeof(t->name), "%s", jstr(raw, "name", ""));
     /* v31 (audit D-2): the per-track weatherTarget (the camtrack editor's
      * trackToJSON writes it; sanitizeTrack clamps 0..8 like the model-level
@@ -248,17 +254,17 @@ static int camdat_load_track(const JValue *raw, CamTrack *t) {
     /* v50 (W70): the per-track fixCam reference (see the CamTrack field
      * comment; sanitizeTrack-twin: present + number -> int, absent -> -1;
      * the range check happens at RESOLUTION against the booted GLB).
-     * W86-d (the consumer audit, twin parity with the PoC): the "number"
-     * gate is the editor/Java twin's exact rule — present + typeof number
-     * + isFinite (camtrack.html sanitizeTrack; CamtrackDoc.optionalClamp).
-     * A non-finite value (JSON 1e999 -> strtod inf) never counts as present
-     * there. The old JV_NUM gate took it: js_toint32(inf) = 0 (the
-     * ECMA-262 ToInt32 rule), so a HAND-WRITTEN hostile camdat with fixCam
-     * 1e999 resolved to CAMERA 0 here while the editor/Java twins dropped
-     * the reference — a twin divergence in exactly the hostile class.
-     * Drop it here too (absent -> authored fields stand). Well-formed
-     * camdats never carry it; index stability is untouched (finite
-     * indices map identically). */
+     * W86-d (the consumer audit): the "number" gate is the JS TWIN's
+     * exact rule (camtrack.html sanitizeTrack): present + typeof number
+     * + isFinite — a non-finite value (JSON 1e999 -> strtod inf) never
+     * counts as present there (isFinite drops it; the track never
+     * exports it). The old JV_NUM gate took it: js_toint32(inf) = 0
+     * (the ECMA-262 ToInt32 rule), so a HAND-WRITTEN hostile camdat
+     * with fixCam 1e999 resolved to CAMERA 0 on the C while the editor
+     * twin dropped the reference — a twin divergence in exactly the
+     * hostile class. Drop it here too (absent -> authored fields
+     * stand). Well-formed camdats never carry it; index stability is
+     * untouched (finite indices map identically). */
     t->fixCam = -1;
     if (jget(raw, "fixCam") && jget(raw, "fixCam")->type == JV_NUM &&
         isfinite(jget(raw, "fixCam")->num)) {
@@ -307,7 +313,7 @@ static int camdat_load_track(const JValue *raw, CamTrack *t) {
          *   arcBounds = raw.arcMinDeg != null && raw.arcMaxDeg != null &&
          *               num(raw.arcMaxDeg, 1) > num(raw.arcMinDeg, 0)
          * v48 audit (A18-1): the JS `!= null` gate rejects an EXPLICIT JSON
-         * null too (camtrack.html:6621; the Java twin CamtrackDoc.java:1382
+         * null too (camtrack.html:6855; the Java twin CamtrackDoc.java:1504-1505
          * `if (mn == null || mx == null) return false;` likewise), but the C
          * presence gate jget()!=NULL passes a JV_NULL node through — so
          * {"arcMinDeg": null, "arcMaxDeg": null} parsed as arcBounds=TRUE
@@ -418,12 +424,12 @@ static int camdat_load_track(const JValue *raw, CamTrack *t) {
         /* sanitizeTrack reconstruction (same rule as the circle arc):
          *   yawBounds = raw.yawMinDeg != null && raw.yawMaxDeg != null &&
          *               num(raw.yawMaxDeg, 1) > num(raw.yawMinDeg, 0)
-         * v48 audit (A18-1): the JS `!= null` gate (camtrack.html:6767) also
+         * v48 audit (A18-1): the JS `!= null` gate (camtrack.html:7001) also
          * rejects an explicit JSON null — see the arcBounds note above. */
         t->yawBounds = jget(raw, "yawMinDeg") != NULL && jget(raw, "yawMinDeg")->type != JV_NULL &&
                        jget(raw, "yawMaxDeg") != NULL && jget(raw, "yawMaxDeg")->type != JV_NULL &&
                        jnum(raw, "yawMaxDeg", 1.0) > jnum(raw, "yawMinDeg", 0.0);
-        /* camtrack.html:6769 — same `!= null` semantics for the pitch pair. */
+        /* camtrack.html:7003 — same `!= null` semantics for the pitch pair. */
         t->pitchBounds = jget(raw, "pitchMinDeg") != NULL && jget(raw, "pitchMinDeg")->type != JV_NULL &&
                          jget(raw, "pitchMaxDeg") != NULL && jget(raw, "pitchMaxDeg")->type != JV_NULL &&
                          jnum(raw, "pitchMaxDeg", 1.0) > jnum(raw, "pitchMinDeg", 0.0);

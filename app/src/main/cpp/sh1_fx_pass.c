@@ -117,23 +117,23 @@ static void fx_pass(Frame *fb, const Renderer *R, const CamPose *cam) {
      * ang_z <= 90deg, lens_flare.c:338-349/364-375) exists to keep the
      * dim glow BEHIND THE LIGHT'S OWN CARRIER: Game_FlashlightAttribsSet
      * (effects.c:204-218) pins the light at playerBoneCoords[HarryBone_
-     * Torso] + (-0.08, -0.28, 0.12) -- INSIDE Harry's model -- so in-game
+     * Torso] + (-0.08, -0.28, 0.12) — INSIDE Harry's model — so in-game
      * the occluded quads land behind Harry's own front surfaces and are
      * NEVER visible when the light faces away (the owner's rule: the
-     * flare happens only when a light FACES the camera). The port's
+     * flare happens only when a light FACES the camera). The PoC's
      * light (the user light / the camdat light) has NO carrier body:
      * the V42 form left the dim quads (grey 30, 45px + 0x10, 22px)
-     * floating unoccluded in open air -- the "ball in the camera's face
+     * floating unoccluded in open air — the "ball in the camera's face
      * at all times" report. The branch maps to a NO-OP: the engine's
      * own in-game behavior for the emulated object (Harry's flashlight:
-     * the flare only when center_visible -- the >=75deg seed +
+     * the flare only when center_visible — the >=75deg seed +
      * readback chain) is preserved exactly. Quad 3 + the ghosts +
-     * streaks are rate-scaled (0 when not visible) -- unaffected. */
+     * streaks are rate-scaled (0 when not visible) — unaffected. */
     float flareGate = -1.0f;               /* visible: paint in front  */
     if (!visF) {
         /* V53: the occluded branch does not draw (see above); quad 3 +
          * the ghosts/streaks below stay rate-scaled (front_ot through
-         * the decay window, lens_flare.c:394/442/459/474/489) -- the
+         * the decay window, lens_flare.c:394/442/459/474/489) — the
          * engine's fade-out is preserved.                            */
     } else {
 

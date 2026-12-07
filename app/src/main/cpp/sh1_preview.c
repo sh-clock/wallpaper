@@ -15,6 +15,9 @@ typedef struct {
     Renderer R;              /* mutable: F/M/B/P/N keys (see live_action) */
     Snow snow;               /* engine snow state (30Hz ticks)           */
     Fire fire;               /* W77: the fire particle family (30Hz ticks) */
+    Glass glass;             /* W82: the glass particle family (30Hz ticks) */
+    Acid acid;               /* W83: the acid particle family (30Hz ticks) */
+    Smoke smoke;             /* W83: the smoke particle family (30Hz ticks) */
     ShEnv env;               /* v4: night/flashlight env (30Hz ticks)    */
     Frame fb;
     uint32_t *argb;          /* fb.w*fb.h; DIB / ZPixmap pixel layout    */
@@ -38,7 +41,23 @@ typedef struct {
     R2View r2;               /* v23: the engine SELF_VIEW (R2 view)      */
     int nativeHud;           /* v23: compact 40-column layout at native  */
     int animsPrimed;         /* v38: the boot-frame SH1X gate-state call */
+    Sh1Vcam *vcam;           /* W82: the per-tick camera runtime (--vcam;
+                              * NULL = off, the track/R2 camera paths are
+                              * bit-identical to the pre-W82 engine)    */
+    int vcamFlareFollow;     /* W82: neither CLI nor camdat authored a lens
+                              * flare -> the per-tick road read owns it   */
 } LiveApp;
+
+/* W82 (camsys): the per-tick camera runtime (sh1_vcam.c, included after
+ * this file in the unity TU). vcam_held re-issues the LAST tick's camera
+ * pose — the between-tick frames hold it exactly like the engine holds a
+ * game frame for 2 VBlanks (the v20 lockstep contract); vcam_tick runs
+ * vcExecCamera once with Harry resolved from the track pose / the static
+ * --vcam-harry spot and returns the new pose.                      */
+int vcam_held(Sh1Vcam *V, CamPose *cp);
+CamPose vcam_tick(Sh1Vcam *V, const CamTrack *track, double t);
+Sh1Vcam *vcam_global(void);
+int vcam_lens_flare(Sh1Vcam *V);   /* Vc_LensFlareTypeGet() of the last tick */
 
 typedef enum {
     K_NONE = 0, K_ESC, K_QUIT, K_SPACE, K_R, K_F, K_P, K_S, K_N,
@@ -114,6 +133,8 @@ static CamPose playback_current_pose(const Playback *P, const CamTrack *tr,
         cp.q = P->turn.hasQ ? P->turn.q
                             : cam_ev_target_quat(&ev, ev.pos);
     }
+    /* W82: --vcam holds the last game-tick camera between ticks          */
+    if (vcam_held(vcam_global(), &cp)) return cp;
     v3 X, Y, Z;
     quat_axes(cp.q, &X, &Y, &Z);
     cp.forward = v3_scale(Z, -1.0f);
@@ -188,6 +209,15 @@ static CamPose live_advance(LiveApp *A, double dt) {
         r2view_tick(&A->r2, &cp);
         if (A->r2.active || A->r2.returning)
             cp = r2view_pose(&A->r2, &cp);
+        /* W82: --vcam — ONE vcExecCamera per game tick (the engine's
+         * vcMoveAndSetCamera discipline), Harry = this tick's body pose;
+         * the env light + snow then anchor to the game camera exactly
+         * like the engine (Gfx_EffectsUpdate reads the active view). The
+         * off path is untouched — bit-identical to the pre-W82 engine. */
+        if (A->vcam) {
+            cp = vcam_tick(A->vcam, A->track, A->play.t);
+            if (A->vcamFlareFollow) A->env.lensFlareType = vcam_lens_flare(A->vcam);
+        }
         if (A->snow.enabled) {
             if (stall) {
                 /* ONE dt=273 particle update (the engine's stall frame) */
@@ -213,6 +243,25 @@ static CamPose live_advance(LiveApp *A, double dt) {
             else       fire_sync_live(&A->fire, A->play.t);
         }
         A->R.fire = A->fire.enabled ? &A->fire : NULL;
+        /* W82: the glass family ticks on the same whole-tick grid (the same
+         * func_8005E89C slot loop as the fire; the break event is the
+         * debug trigger at the --glass-break tick) */
+        if (A->glass.enabled) {
+            if (stall) glass_sync_live_stall(&A->glass, A->play.t);
+            else       glass_sync_live(&A->glass, A->play.t);
+        }
+        A->R.glass = A->glass.enabled ? &A->glass : NULL;
+        /* W83: the acid + smoke families tick on the same whole-tick grid */
+        if (A->acid.enabled) {
+            if (stall) acid_sync_live_stall(&A->acid, A->play.t);
+            else       acid_sync_live(&A->acid, A->play.t);
+        }
+        A->R.acid = A->acid.enabled ? &A->acid : NULL;
+        if (A->smoke.enabled) {
+            if (stall) smoke_sync_live_stall(&A->smoke, A->play.t);
+            else       smoke_sync_live(&A->smoke, A->play.t);
+        }
+        A->R.smoke = A->smoke.enabled ? &A->smoke : NULL;
         sh_pose_lookat_set(&cp.ev);   /* V53: the frame's look-at */
         sh_env_sync_live(&A->env, A->play.t, cp.pos, cp.q, 0);
         /* v38 FIX (the RUN_SU0203.bat 'no fan spin' root cause): the
