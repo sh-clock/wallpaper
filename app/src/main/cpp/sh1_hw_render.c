@@ -37,6 +37,22 @@
  * fractional-scale resolutions — was CLOSED by the v45 audit H-1 fix:
  * hw_push_tri now passes the factor's float bits and the shaders
  * multiply in float, matching raster_tri's single-truncation math.)
+ * W87-I CLOSED a FOURTH class (the fused fog-veil composite): the shaders
+ * now carry the engine's V45 C2-1 TWO-PRIM form — F5 and V5 each through
+ * their own dither-LUT pass, then min(31, F5+V5) — pixel-math-verified
+ * equal to raster_tri over all (F8,V8,D) inputs (the old fused form was
+ * up to +2/31 per channel brighter on 278380 of 1114112 combos).
+ * STILL OPEN (W87-I, documented — NOT fixable in the replacer
+ * architecture): (4) the W79 veil-over-holes: raster_tri's `ta == 0`
+ * arm writes the fog G4's veil over the CURRENT framebuffer (dst =
+ * min(31, B5+V5), an ABR-1 dst-read — sh1_raster.c:642-674); the GPU
+ * replacer `discard`s hole texels (the color attachment keeps the
+ * background) and has no dst-read chain (the same class as the
+ * waterLive/waterAdd frame fallbacks, but those bail the frame while
+ * this residue is bounded to hole texels of fogged STP materials —
+ * e.g. THRF9FD's THR0004F/THR7201* fence/leaf _STP meshes). GLES
+ * framebuffer-fetch / Vulkan input attachments would be needed; both
+ * are non-portable extensions, so the divergence stays documented.
  *
  * The wobble (GTE snap) stays CPU-side in the shared transform —
  * bit-identical in ALL backends by construction (the user's explicit
@@ -950,9 +966,24 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
      * twin (sh1_water.c): feeds Gfx_BillboardDraw's 1/OTZ sprite half-sizes
      * (transform_item2).                                              */
     const float geomScreenH = 112.0f * proj.m[5];
+    /* W87-I (the W80-c GTE-wiring seam port, PoC d53d912): the fixed-point
+     * world->view state — the game's GsWSMATRIX + SetGeomScreen registers,
+     * built by gte_build_view, THE GATE the renderer's own PS1 flag (ON by
+     * default; --modern keeps the legacy float raster path). The W80 twin
+     * sync (8b34f9c) took the new engine signatures (transform_item2's 8th
+     * param, sh_tvpaint_collect's leading G) but never updated THIS seam's
+     * duplicated calls — the SH1_HW_RENDER TU stopped compiling against
+     * the current engine (host builds #ifdef it out; no Android CI in the
+     * sandbox, so it went unnoticed). Ported verbatim from the SW twin's
+     * own block (sh1_water.c render_frame).                             */
+    ShGteView gteView, *gteViewP = NULL;
+    if (R->opts.ps1) {
+        gte_build_view(&gteView, &view, &cam->pos, geomScreenH);
+        gteViewP = &gteView;
+    }
     for (int i = 0; i < nItems; i++) {
         transform_item2(R, &sc->item[i], &view, &viewProj,
-                        xv + sc->item[i].vbase, NULL, geomScreenH);
+                        xv + sc->item[i].vbase, NULL, geomScreenH, gteViewP);
         if (R->fpDump && i == 0) {
             const DrawItem *it = &sc->item[i];
             for (int k = 0; k < it->vcount && k < 6; k++) {
@@ -967,6 +998,7 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
             }
         }
     }
+    gte_cmp_report();   /* W80-a (the seam port): the FOGPOC_GTECMP per-frame summary */
 
     int farCullQ8 = 0x79C << 3;
     if (R->fogEnabled && R->fog->isFogEnabled && R->fog->farQ8 < farCullQ8)
@@ -1005,7 +1037,7 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
     g_hwNTvq = 0;                    /* the batch-owned count (the replay
                                       * bounds-checks against this)        */
     if (R->dbgItem < 0) {
-        sh_tvpaint_collect(&sc->sh1x, &viewProj, &view, fb, R,
+        sh_tvpaint_collect(gteViewP, &sc->sh1x, &viewProj, &view, fb, R,
                            post, &nPost, &seq, g_hwTvq, &g_hwNTvq, 24,
                            nQuadMax + SNOW_COUNT_MAX + 1);
     }
@@ -1965,7 +1997,8 @@ static void hw_replay_sprites(Frame *fb, const Renderer *R) {
         }
         else if (s->kind == 7) {           /* W77: the fire quad — the SW OT
                                               * walk's kind-7 arm verbatim */
-            fire_blit_quad(fb, &s->fdraw, R->opts.ps1, R->dither);
+            fire_blit_quad(fb, &s->fdraw, R->opts.ps1, R->dither,
+                           R->enginePixScale, R->enginePixScaleY);
         }
         else if (s->kind == 6) {           /* v43: the water ring/glint */
             if (s->tri0 >= 0 && s->tri0 < g_nFxPrims) {
