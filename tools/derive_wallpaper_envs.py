@@ -40,10 +40,22 @@ is day 1 / night 3). dayEnv keeps the OFF member — the calm dark base —
 so night-only scenes NEVER render as daylight (the owner's rule) and "the
 flashlight will not fire in day modes" (the beam only at night).
 
-weatherTarget stays the room's verbatim field17 in every case (NO RAIN
-INDOORS unless the room's own header says so — the weather fields are the
-unbiased original configuration; only the day/night phase presets are the
-apps' policy).
+THE WEATHER RULE (the W76 twin compile gate, fc565a7): the runtime
+weather is the room header's field17 ONLY when the room's SERVING
+OVERLAY compiles particles (MAP_PARTICLE_HAS_*, particle.c:64-73) — a
+header weather whose overlay cannot compile it never manifests
+in-game, so:
+
+  * particleCompile != 'none' -> weatherTarget = field17 (verbatim)
+  * particleCompile == 'none' -> weatherTarget = 0 (NONE) and, when the
+    header's field17 != 0, bootWeather = 0 pins the boot recipe to NONE
+    (the room's own recipe is the compile-gated one); bootWeather stays
+    -1 (absent) everywhere else.
+
+(The old 'weatherTarget stays the room's verbatim field17' claim was
+written before the W76 compile gate landed — running it against the
+gated corpus asserted 24 ER/APU/HU/SC/SU rooms as mismatches and the
+documented drop-in re-derivation path crashed.)
 """
 import json, os, sys
 
@@ -69,6 +81,13 @@ def derive(room):
         day, night = p0, p1        # unbiased for any other pair
     return day, night
 
+def effective_weather(room):
+    """the W76 twin compile gate: field17 manifests only when the room's
+    serving overlay compiles particles; returns (weatherTarget, bootWeather)"""
+    if room.get('particleCompile', 'none') == 'none':
+        return (0, 0 if int(room['field17']) != 0 else -1)
+    return (int(room['field17']), -1)
+
 def main():
     d = json.load(open(CAMDAT))
     if not os.path.exists(TABLE):
@@ -85,16 +104,27 @@ def main():
         if not info:
             print('MISSING room entry:', room); sys.exit(1)
         day, night = derive(info)
+        wx, bootwx = effective_weather(info)
         e = m.get('env') or {}
         if e.get('dayEnv') != day or e.get('nightEnv') != night:
             e['dayEnv'] = day
             e['nightEnv'] = night
             m['env'] = e
             changed += 1
+        if e.get('weatherTarget') != wx or e.get('bootWeather', -1) != bootwx:
+            e['weatherTarget'] = wx
+            e['bootWeather'] = bootwx
+            m['env'] = e
+            changed += 1
         assert e.get('pair') == [info['presetIdx0'], info['presetIdx1']], (room, e.get('pair'))
-        assert e.get('weatherTarget') == info['field17'], (room, e.get('weatherTarget'), info['field17'])
-    json.dump(d, open(CAMDAT, 'w'), indent=2)
-    print('models:', len(d['models']), 'dayEnv/nightEnv updated:', changed)
+        assert e.get('weatherTarget') == wx and e.get('bootWeather', -1) == bootwx, \
+            (room, e.get('weatherTarget'), e.get('bootWeather'), wx, bootwx)
+    if changed:
+        # the shipped camdat's own format: json.dumps(d, indent=1), no
+        # trailing newline — a byte-stable rewrite (only the drifted rows
+        # differ); a no-change run writes NOTHING (mtime stable)
+        open(CAMDAT, 'w').write(json.dumps(d, indent=1))
+    print('models:', len(d['models']), 'dayEnv/nightEnv + weather re-derived:', changed)
 
 if __name__ == '__main__':
     main()
