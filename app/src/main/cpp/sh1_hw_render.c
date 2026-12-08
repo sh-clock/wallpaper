@@ -1010,9 +1010,24 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
         if (sc->item[i].matIdx >= 0 && sc->item[i].matIdx < sc->matCount)
             nQuadMax += sc->item[i].icount / 3 + 1;
     }
+    /* W87-V4 (the W87-k twin port): the acid/smoke collect headroom —
+     * VERBATIM the SW walk's block (sh1_water.c render_frame): the
+     * acid's exact worst case (each of the 250 slots a stream with all
+     * 18 globs x 2 passes = 36 quads; a spray slot emits 2) and the
+     * smoke's 300 single quads, added ONLY while the family is enabled
+     * (the family-less rooms keep the W77-era cap byte-for-byte). The
+     * GLASS family rides the same guarded loops as the SW walk (no
+     * explicit glass headroom upstream either — glass truncates at
+     * nPostCap identically to the SW twin in extreme scenes). */
+    int nAcidSmokeCap = 0;
+    if (R->acid && R->acid->enabled)
+        nAcidSmokeCap += ACID_COUNT_MAX * 36;
+    if (R->smoke && R->smoke->enabled)
+        nAcidSmokeCap += SMOKE_COUNT_MAX;
     PostEnt *post = (PostEnt *)malloc(sizeof(PostEnt) *
-                                      (size_t)(nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX + 65));
-    int nPostCap = nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX + 65;   /* W77: + the fire family */
+                                      (size_t)(nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX +
+                                               nAcidSmokeCap + 65));
+    int nPostCap = nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX + nAcidSmokeCap + 65;   /* W77: + the fire family; W87: + acid/smoke */
     /* v43 (the branch-update, twin fog_poc.c:13203-13204 verbatim): the +65
      * headroom (64 FxPrim slots + 1) is the alloc's own worst-case guard —
      * the TV collect (24 max) + the quad loop's unguarded pushes must stay
@@ -1338,23 +1353,47 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
             float wx = sh_particle_pos_q8_snap((float)p->wx) * (1.0f / 4096.0f);
             float wy = -sh_particle_pos_q8_snap((float)p->vy) * (1.0f / 4096.0f);
             float wz = -sh_particle_pos_q8_snap((float)p->wz) * (1.0f / 4096.0f);
+            /* W87-V4 (the W80-a3 twin port, PoC d53d912): with G the center
+             * is the console's own rtps (fire.c:280-284/:396-400 —
+             * gte_ldv0/gte_rtps/gte_stsxy/gte_stsz, then the SZ<=0 /
+             * SZ>>3>=OT / |sxy|>200,160 culls verbatim) — the integer SXY2
+             * + the Q8 SZ3 feed the culls directly (no cw/depth guard:
+             * SZ3 = 0 fails the SZ <= 0 cull itself); the float path keeps
+             * its guards + the ps1 snap. VERBATIM the SW walk's fire
+             * collect (sh1_water.c) — the seam's pre-W80 copy was float-
+             * only, so the HW fire sprites deviated from the SW/PS1 raster
+             * in PS1 mode (the default). */
+            float sx, sy, depth;
+            int ex, ey, rx, ry, SZ;
+            if (gteViewP) {
+                int32_t sx2, sy2, sz3;
+                gte_rtps_world(&sx2, &sy2, &sz3, gteViewP, wx, wy, wz);
+                ex = (int)GTE_SCREEN_CX + sx2;   /* absolute engine px  */
+                ey = (int)GTE_SCREEN_CY + sy2;
+                rx = sx2; ry = sy2;               /* center-relative    */
+                sx = (float)ex * scaleX;
+                sy = (float)ey * scaleY;
+                SZ = sz3;
+                depth = (float)sz3 * (1.0f / 256.0f);
+            } else {
             float cx = viewProj.m[0]*wx + viewProj.m[4]*wy + viewProj.m[8]*wz  + viewProj.m[12];
             float cy = viewProj.m[1]*wx + viewProj.m[5]*wy + viewProj.m[9]*wz  + viewProj.m[13];
             float cw = viewProj.m[3]*wx + viewProj.m[7]*wy + viewProj.m[11]*wz + viewProj.m[15];
             if (cw <= 1e-6f) continue;
             float vz = view.m[2]*wx + view.m[6]*wy + view.m[10]*wz + view.m[14];
-            float depth = -vz;
+            depth = -vz;
             if (depth <= 0.05f) continue;
-            float sx = (cx / cw + 1.0f) * 0.5f * (float)fb->w;
-            float sy = (1.0f - (cy / cw + 1.0f) * 0.5f) * (float)fb->h;
+            sx = (cx / cw + 1.0f) * 0.5f * (float)fb->w;
+            sy = (1.0f - (cy / cw + 1.0f) * 0.5f) * (float)fb->h;
             if (R->opts.ps1)
                 gte_snap_screen(&sx, &sy, R->enginePixScale, R->enginePixScaleY);
             /* the GTE integer sXY (absolute engine px) and its
              * center-relative form (the fire culls compare the latter) */
-            int ex = (int)floorf(sx / scaleX);
-            int ey = (int)floorf(sy / scaleY);
-            int rx = ex - 160, ry = ey - 112;
-            int SZ = (int)floorf(depth * 256.0f);     /* gte_stsz: Q8 depth */
+            ex = (int)floorf(sx / scaleX);
+            ey = (int)floorf(sy / scaleY);
+            rx = ex - 160; ry = ey - 112;
+            SZ = (int)floorf(depth * 256.0f);     /* gte_stsz: Q8 depth */
+            }
             nFireCand++;
             if (SZ <= 0 || (SZ >> 3) >= FIRE_OT_SIZE) { nFireCull++; continue; }
             if (rx > 200 || rx < -200 || ry > 160 || ry < -160) { nFireCull++; continue; }
@@ -1445,6 +1484,349 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
         if (R->snowDump)
             fprintf(R->snowDump, "fire frame: live=%d candidates=%d culled=%d drawn=%d\n",
                     F->activeCount, nFireCand, nFireCull, nFireCand - nFireCull);
+    }
+
+    /* ---- W87-V4 (the wave-1-miss + main-merge seam ports): the GLASS
+     * (W82), ACID and SMOKE (W87-k) family collects — VERBATIM the SW
+     * walk's blocks (sh1_water.c render_frame, same walk position: fire
+     * -> GLASS -> ACID -> SMOKE -> the subcell-window/QUADS; the seq
+     * order matches the SW walk's add order for the LIFO tie rule).
+     * The seam's walk pre-dated all three (W77) — the families were
+     * simply ABSENT from the HW batch: glass/acid/smoke particles never
+     * rendered on the gles/vk backends (LIVE in the shipped corpus: 7
+     * MAP0_S01 + 11 MAP7_S01 glass rooms, 3 MAP4_S03 acid rooms, 2
+     * MAP1_S01 + 3 MAP6_S04 smoke rooms). The kind-7 emission shape
+     * rides the existing fire-quad sprite path (hw_sprite_push ->
+     * hw_replay_sprites' fire_blit_quad), exactly like the fire family.
+     * ---- */
+    /* ---- W82: collect the GLASS family (glass.c sharedFunc_800CD1F8_0_s01,
+     * the projection + cull + OT half of the fused advance/draw; the corners
+     * were built by the tick — glass_draw_prep). The engine feeds the GTE
+     * the Q12->Q8-snapped world corner (gte_ldv3c/rtpt + ldv0/rtps), takes
+     * the depth as the MEAN of the four SZ (field_1C4), culls on SZ <= 0 /
+     * SZ>>3 >= ORDERING_TABLE_SIZE / |corner-3 sxy| > 200 / 160 (only the
+     * 4th corner — verbatim), buckets at max(SZ - 0x1800, 0) >> 3 and colors
+     * the prim with func_80055A90's dpcl output (worldTintColor x fog ramp
+     * at the mean depth, the 128<<5 light scale). Added AFTER the fire
+     * (the same func_8005E89C slot loop, buffer order) and BEFORE the mesh
+     * quads; the quad rides the fire blit with sheet 1 (GLASS.TIM, ABR-1). */
+    int nGlassCand = 0, nGlassCull = 0;
+    if (R->glass && R->glass->enabled && R->dbgItem < 0) {
+        const Glass *Gl = R->glass;
+        float scaleX = R->enginePixScale > 1e-6f ? R->enginePixScale : 1.0f;
+        float scaleY = R->enginePixScaleY > 1e-6f ? R->enginePixScaleY : 1.0f;
+        for (int i = 0; i < Gl->count && nPost < nPostCap; i++) {
+            const GlassPart *p = &Gl->p[i];
+            if (!p->draw) continue;
+            int32_t sx2[4], sy2[4], sz3[4];
+            int ok = 1;
+            for (int c = 0; c < 4; c++) {
+                /* the decomp-frame Q12 corner -> the Q8 lattice (Q12_TO_Q8,
+                 * >> 4) -> the glTF point (x, -y, -z): exact multiples of
+                 * 1/256, so gte_rtps_world's floorf(x * 256) recovers them */
+                float gx = (float)(p->cx[c] >> 4) * (1.0f / 256.0f);
+                float gy = -(float)(p->cy[c] >> 4) * (1.0f / 256.0f);
+                float gz = -(float)(p->cz[c] >> 4) * (1.0f / 256.0f);
+                if (gteViewP) {
+                    gte_rtps_world(&sx2[c], &sy2[c], &sz3[c], gteViewP, gx, gy, gz);
+                    continue;
+                }
+                float cx = viewProj.m[0]*gx + viewProj.m[4]*gy + viewProj.m[8]*gz  + viewProj.m[12];
+                float cy = viewProj.m[1]*gx + viewProj.m[5]*gy + viewProj.m[9]*gz  + viewProj.m[13];
+                float cw = viewProj.m[3]*gx + viewProj.m[7]*gy + viewProj.m[11]*gz + viewProj.m[15];
+                if (cw <= 1e-6f) { ok = 0; break; }
+                float vz = view.m[2]*gx + view.m[6]*gy + view.m[10]*gz + view.m[14];
+                float depth = -vz;
+                if (depth <= 0.05f) { ok = 0; break; }
+                float sx = (cx / cw + 1.0f) * 0.5f * (float)fb->w;
+                float sy = (1.0f - (cy / cw + 1.0f) * 0.5f) * (float)fb->h;
+                if (R->opts.ps1)
+                    gte_snap_screen(&sx, &sy, R->enginePixScale, R->enginePixScaleY);
+                sx2[c] = (int)floorf(sx / scaleX) - 160;   /* center-relative */
+                sy2[c] = (int)floorf(sy / scaleY) - 112;
+                sz3[c] = (int)floorf(depth * 256.0f);      /* gte_stsz: Q8     */
+            }
+            if (!ok) continue;
+            nGlassCand++;
+            int32_t szAvg = (sz3[0] + sz3[1] + sz3[2] + sz3[3]) >> 2;
+            if (szAvg <= 0 || (szAvg >> 3) >= GLASS_OT_SIZE) { nGlassCull++; continue; }
+            if (GLASS_ABS(sx2[3]) > 200 || GLASS_ABS(sy2[3]) > 160) { nGlassCull++; continue; }
+
+            PostEnt pe;
+            memset(&pe, 0, sizeof(pe));
+            int32_t bucket = (szAvg - 0x1800) >= 0 ? (szAvg - 0x1800) >> 3 : 0;
+            pe.bucket = (int)bucket; pe.seq = seq++; pe.kind = 7; pe.item = -1; pe.tri0 = -1; pe.ntri = 0;
+            FireDraw *fd = &pe.fdraw;
+            fd->sheet = 1;                                   /* the GLASS sheet    */
+            fd->clutRow = 0;                                 /* clut 0x000E, row 0 */
+            fd->ablend = 1;                                  /* tpage 0x2D ABR-1   */
+            fd->depth = (float)szAvg * (1.0f / 256.0f);
+            fd->x0 = (int)floorf((float)(160 + sx2[0]) * scaleX); fd->y0 = (int)floorf((float)(112 + sy2[0]) * scaleY);
+            fd->x1 = (int)floorf((float)(160 + sx2[1]) * scaleX); fd->y1 = (int)floorf((float)(112 + sy2[1]) * scaleY);
+            fd->x2 = (int)floorf((float)(160 + sx2[2]) * scaleX); fd->y2 = (int)floorf((float)(112 + sy2[2]) * scaleY);
+            fd->x3 = (int)floorf((float)(160 + sx2[3]) * scaleX); fd->y3 = (int)floorf((float)(112 + sy2[3]) * scaleY);
+            /* the 16x16 cell: column = r & 3, row = (r >> 2) & 3 */
+            int gu = (p->flags & 3) * 16;
+            int gv = ((p->flags >> 2) & 3) * 16;
+            fd->u0 = gu;      fd->v0 = gv;
+            fd->u1 = gu + 15; fd->v1 = gv;
+            fd->u2 = gu;      fd->v2 = gv + 15;
+            fd->u3 = gu + 15; fd->v3 = gv + 15;
+            /* func_80055A90's SECOND (dpcl) color: worldTintColor modulated by
+             * the fog ramp at the mean depth, light scale 128 << 5 */
+            if (R->env && R->fog) {
+                int ramp = engine_fog_vertex(R->fog, (int)szAvg) << 4;
+                fd->primR = gte_dpcl_fc0(R->env->worldTintColor[0], 128 << 5, ramp);
+                fd->primG = gte_dpcl_fc0(R->env->worldTintColor[1], 128 << 5, ramp);
+                fd->primB = gte_dpcl_fc0(R->env->worldTintColor[2], 128 << 5, ramp);
+            } else {
+                fd->primR = fd->primG = fd->primB = 128;
+            }
+            post[nPost++] = pe; nFlake++;
+            if (R->snowDump)
+                fprintf(R->snowDump, "glass i=%d flags=%d size=%d pos=(%d,%d,%d) vel=(%d,%d,%d) rot=(%d,%d) "
+                        "spin=%u corners=(%d,%d)(%d,%d)(%d,%d)(%d,%d) sz=%d bucket=%d uv=(%d,%d) prim=%d,%d,%d\n",
+                        i, p->flags, p->sizeSq, p->x, p->y, p->z, p->vx, p->vy, p->vz, p->rotX, p->rotY,
+                        p->timerSpin, sx2[0], sy2[0], sx2[1], sy2[1], sx2[2], sy2[2], sx2[3], sy2[3],
+                        (int)szAvg, (int)bucket, gu, gv, fd->primR, fd->primG, fd->primB);
+        }
+        if (R->snowDump)
+            fprintf(R->snowDump, "glass frame: live=%d candidates=%d culled=%d drawn=%d breaks=%d\n",
+                    Gl->liveCount, nGlassCand, nGlassCull, nGlassCand - nGlassCull, Gl->breaksDone);
+    }
+
+    /* ---- W87-k: collect the ACID family (acid.c sharedFunc_800CB1B0_4_s03
+     * (the stream, :70-160) + sharedFunc_800CC004_4_s03 (the spray, :288-367)
+     * — the projection + size + light + OT half of the fused advance/draw;
+     * the tick recorded the stream's PRE-advance head/timer/alpha and the
+     * spray's POST-advance age at the same points the engine reads them).
+     * VERBATIM per glob of the STREAM: the trail offset field_158 = (i *
+     * field_A) / field_C along the REVERSED ray (heading + Q12(180deg),
+     * pitched by -pitch — the stream trails back toward the thrower,
+     * :72-90); the culls SZ <= 0 / SZ>>3 >= ORDERING_TABLE_SIZE / |sxy| >
+     * 200 / 160 (:102-110); the size Q12_TO_Q8(((field_2*(field_C-temp_a3)
+     * + field_4*temp_a3) / field_C * field_2C) / SZ) with temp_a3 = (i +
+     * field_C) - globs — the globs shrink toward the tail (:112-115); the
+     * color 128 - (temp_a3 << 7)/(field_C+1), * func_80055D78 >> 8, * the
+     * timer fade in the last half of the 6 s life, * alpha (:124-132) —
+     * c == 0 kills the slot AFTER the dying frame's globs are emitted
+     * (:134-137 — the collect sets killNext, the next tick retires it);
+     * TWO stacked POLY_FT4s per glob at org[(SZ - 0x20) >> 3]: pass 1 RGB
+     * (c>>2)^3 clut 0x000E tpage 0x2D ABR-1, pass 2 RGB (c,c,c) clut
+     * 0x004E tpage 0x4D ABR-2 (the addPrim pair — the LIFO walk paints
+     * pass 2 BELOW pass 1); the sprite cell = the 2x2 grid of 64x64
+     * texels, col = i & 1, row = i & 2 (:142-145). The SPRAY (the static
+     * splat): the size (field_2C * Q12_MULT_PRECISE(scale, Q12(age >> 1) /
+     * 5734 + 0x800) / SZ) >> 4 (:310-313); the brightness seed - seed *
+     * (age - Q12(0.4f)) / Q12(1.0f) past 0.4 s else seed * age / Q12(0.4f)
+     * * func_80055D78 >> 8 (:320-329); pass 1 RGB (b>>1)^3; the bucket
+     * org[(SZ - (field_B ? 0x80 : 0x10)) >> 3] (:346-358); the sprite cell
+     * col = !(seed & 1), row = !(seed & 2) (:334-344). A NEGATIVE bucket
+     * (SZ < the bias — the camera inside the glob) writes org[-n] in the
+     * engine: the prim chains OUTSIDE the walked table and never draws
+     * (g_OtTags1[data.h:103] — the entry before the array is the other
+     * buffer's dead list); the PoC drops it, the visible verdict.        */
+    int nAcidCand = 0, nAcidCull = 0, nAcidDraw = 0;
+    if (R->acid && R->acid->enabled && R->dbgItem < 0) {
+        Acid *Ac = R->acid;          /* mutable: the c == 0 kill verdict    */
+        const AcidCfg *cfg = &Ac->cfg;
+        float scaleX = R->enginePixScale > 1e-6f ? R->enginePixScale : 1.0f;
+        float scaleY = R->enginePixScaleY > 1e-6f ? R->enginePixScaleY : 1.0f;
+        for (int i = 0; i < Ac->count && nPost < nPostCap; i++) {
+            AcidPart *p = &Ac->p[i];
+            if (!p->draw) continue;
+            int32_t rx, ry, SZ;
+            if (p->type == ACID_TYPE) {
+                /* the stream's glob walk (acid.c:70-160) */
+                int32_t sNegP = sh_sin_q12(-(int32_t)p->pitch);             /* field_148 (:72) */
+                int32_t cNegP = sh_cos_q12(-(int32_t)p->pitch);             /* field_14A (:73) */
+                int32_t sH180 = sh_sin_q12((int32_t)p->heading + ACID_Q12_ANGLE_180); /* :74 */
+                int32_t cH180 = sh_cos_q12((int32_t)p->heading + ACID_Q12_ANGLE_180); /* :75 */
+                for (int g = 0; g < (int)p->globs && nPost < nPostCap; g++) {
+                    int32_t t = (g * (int32_t)cfg->field_A) / (int32_t)cfg->field_C; /* field_158 (:85) */
+                    int32_t ts = ACID_Q12_MULT(t, cNegP);                   /* (:88) */
+                    int32_t gx = p->dx + ACID_Q12_MULT(ts, sH180);          /* (:89) */
+                    int32_t gy = (int32_t)p->dy + ACID_Q12_MULT(t, sNegP);  /* (:87) */
+                    int32_t gz = p->dz + ACID_Q12_MULT(ts, cH180);          /* (:90) */
+                    if (!sh_acidsmoke_project(R, &viewProj, &view, gteViewP,
+                                               fb, gx, gy, gz, &rx, &ry, &SZ)) {
+                        nAcidCull++; continue;
+                    }
+                    nAcidCand++;
+                    if (SZ <= 0 || (SZ >> 3) >= ACID_OT_SIZE) { nAcidCull++; continue; }
+                    if (ACID_ABS(rx) > 200 || ACID_ABS(ry) > 160) { nAcidCull++; continue; }
+                    int32_t ta3 = (g + (int32_t)cfg->field_C) - (int32_t)p->globs;   /* (:112) */
+                    int32_t a = ACID_Q12_TO_Q8((((int32_t)cfg->field_2 * ((int32_t)cfg->field_C - ta3) +
+                                                  (int32_t)cfg->field_4 * ta3) /
+                                                 (int32_t)cfg->field_C * ACID_GEOM_SCREEN) /
+                                                SZ);                        /* (:113-115) */
+                    int32_t c = 128 - ((ta3 << 7) / ((int32_t)cfg->field_C + 1));    /* (:124) */
+                    c = (c * (R->env ? sh_light_query_pos(R->env, gx, gy, gz) : 255)) >> 8; /* (:125) */
+                    if ((int32_t)p->dTimer < ((int32_t)cfg->field_8 >> 1))
+                        c = (c * (int32_t)p->dTimer) / ((int32_t)cfg->field_8 >> 1); /* (:127-130) */
+                    c = ACID_Q12_MULT_PRECISE(c, (int32_t)p->dAlpha);      /* (:132) */
+                    if (c == 0) p->killNext = 1;  /* field_A = 0 AFTER the emission (:134-137) */
+                    int32_t bk = (SZ - 0x20) >> 3;                          /* (:150) */
+                    if (bk < 0) { nAcidCull++; continue; }   /* org[-n]: outside the walk */
+                    int cu = (g & 1) << 6, cv = (g & 2) << 5;               /* (:142-145) */
+                    const int xe[4] = { 160 + (int)rx - (int)a, 160 + (int)rx + (int)a,
+                                        160 + (int)rx - (int)a, 160 + (int)rx + (int)a };
+                    const int ye[4] = { 112 + (int)ry + (int)a, 112 + (int)ry + (int)a,
+                                        112 + (int)ry - (int)a, 112 + (int)ry - (int)a };
+                    const int uc[4] = { cu, cu + 63, cu, cu + 63 };
+                    const int vc[4] = { cv, cv, cv + 63, cv + 63 };
+                    /* pass 1 (:117-151): RGB (c>>2)^3, clut 0x000E (row 0),
+                     * tpage 0x2D ABR-1 — added FIRST, so it paints ON TOP */
+                    nPost = sh_acidsmoke_emit(post, nPost, nPostCap, &seq, (int)bk,
+                                              2, 0, 1, (int)(c >> 2), (int)SZ,
+                                              xe, ye, uc, vc, scaleX, scaleY);
+                    /* pass 2 (:147-159): RGB (c,c,c), clut 0x004E (row 1),
+                     * tpage 0x4D ABR-2 — the twin packet, drawn UNDER pass 1 */
+                    nPost = sh_acidsmoke_emit(post, nPost, nPostCap, &seq, (int)bk,
+                                              2, 1, 2, (int)c, (int)SZ,
+                                              xe, ye, uc, vc, scaleX, scaleY);
+                    nAcidDraw += 2;
+                    if (R->snowDump)
+                        fprintf(R->snowDump, "acid stream i=%d glob=%d/%d pos=(%d,%d,%d) "
+                                "sxy=(%d,%d) SZ=%d a=%d c=%d bucket=%d uv=(%d,%d) landed=%d\n",
+                                i, g, (int)p->globs, gx, gy, gz, (int)rx, (int)ry,
+                                (int)SZ, (int)a, (int)c, (int)bk, cu, cv, (int)p->landed);
+                }
+            } else {
+                /* the spray (acid.c:288-367) — the static splat, the
+                 * POST-advance age (the += dt runs at :280 before the draw) */
+                if (!sh_acidsmoke_project(R, &viewProj, &view, gteViewP,
+                                          fb, p->vx, (int32_t)p->vy, p->vz,
+                                          &rx, &ry, &SZ)) {
+                    nAcidCull++; continue;
+                }
+                nAcidCand++;
+                if (SZ <= 0 || (SZ >> 3) >= ACID_OT_SIZE) { nAcidCull++; continue; }
+                if (ACID_ABS(rx) > 200 || ACID_ABS(ry) > 160) { nAcidCull++; continue; }
+                int32_t a = (ACID_GEOM_SCREEN *
+                             ACID_Q12_MULT_PRECISE((int32_t)p->scale,
+                                 (((int32_t)p->age >> 1) * 4096) / 5734 + 0x800) /
+                             SZ) >> 4;                                     /* (:310-313) */
+                int32_t b;
+                if ((int32_t)p->age > ACID_Q12F(0.4f))
+                    b = (int32_t)p->seed -
+                        ((int32_t)p->seed * ((int32_t)p->age - ACID_Q12F(0.4f))) /
+                        ACID_Q12F(1.0f);                                   /* (:322) */
+                else
+                    b = ((int32_t)p->seed * (int32_t)p->age) / ACID_Q12F(0.4f); /* (:326) */
+                b = (b * (R->env ? sh_light_query_pos(R->env, p->vx, (int32_t)p->vy, p->vz)
+                                 : 255)) >> 8;                             /* (:329) */
+                int32_t bk = (SZ - (p->landed ? 0x80 : 0x10)) >> 3;        /* (:346-353, :358) */
+                if (bk < 0) { nAcidCull++; continue; }     /* org[-n]: outside the walk */
+                int cu = (p->seed & 1) ? 0 : 64;      /* col = !(seed & 1) (:334-344) */
+                int cv = (p->seed & 2) ? 0 : 64;      /* row = !(seed & 2) */
+                const int xe[4] = { 160 + (int)rx - (int)a, 160 + (int)rx + (int)a,
+                                    160 + (int)rx - (int)a, 160 + (int)rx + (int)a };
+                const int ye[4] = { 112 + (int)ry + (int)a, 112 + (int)ry + (int)a,
+                                    112 + (int)ry - (int)a, 112 + (int)ry - (int)a };
+                const int uc[4] = { cu, cu + 63, cu, cu + 63 };
+                const int vc[4] = { cv, cv, cv + 63, cv + 63 };
+                /* pass 1 (:308-332): RGB (b>>1)^3, clut 0x000E, tpage 0x2D ABR-1 */
+                nPost = sh_acidsmoke_emit(post, nPost, nPostCap, &seq, (int)bk,
+                                          2, 0, 1, (int)(b >> 1), (int)SZ,
+                                          xe, ye, uc, vc, scaleX, scaleY);
+                /* pass 2 (:355-367): RGB (b,b,b), clut 0x004E, tpage 0x4D ABR-2 */
+                nPost = sh_acidsmoke_emit(post, nPost, nPostCap, &seq, (int)bk,
+                                          2, 1, 2, (int)b, (int)SZ,
+                                          xe, ye, uc, vc, scaleX, scaleY);
+                nAcidDraw += 2;
+                if (R->snowDump)
+                    fprintf(R->snowDump, "acid spray i=%d pos=(%d,%d,%d) sxy=(%d,%d) SZ=%d "
+                            "a=%d b=%d bucket=%d uv=(%d,%d) seed=%d landed=%d\n",
+                            i, p->vx, (int)p->vy, p->vz, (int)rx, (int)ry, (int)SZ,
+                            (int)a, (int)b, (int)bk, cu, cv, (int)p->seed, (int)p->landed);
+            }
+        }
+        if (R->snowDump)
+            fprintf(R->snowDump, "acid frame: live=%d candidates=%d culled=%d quads=%d\n",
+                    Ac->liveCount, nAcidCand, nAcidCull, nAcidDraw);
+    }
+
+    /* ---- W87-k: collect the SMOKE family (smoke.c sharedFunc_800CBB30_
+     * _1_s01 :111-214, the fused draw's projection + size + OT half — the
+     * tick recorded the PRE-advance age for the brightness (:116) and the
+     * post-advance position/age). VERBATIM: the color bright = 0x40 -
+     * (age >> 6) then Q12_MULT_PRECISE(bright, (0x400 - MIN(field_10 * 2,
+     * 0x400)) * 4) else 0 — RGB (a,a,a), NO light query (the smoke is not
+     * flashlight-lit, :111-126); the projection of (vx + field_14, vy,
+     * vz + field_18) with the culls SZ <= 0 / SZ>>3 >= ORDERING_TABLE_
+     * SIZE / |sx| > 200 / |sy| > 160 (:169-187); the size field_1 *
+     * field_2C / SZ grown Q12_MULT_PRECISE(.., (age * 4) + 0x800) over the
+     * first 0x200 of age (:189-195); the 2a x 2a square — a 1x1 at a == 0
+     * (:197-210); the OT bucket (SZ - field_12) >> 3 (:212-213); the prim
+     * u 224..255 / v 160 + 32*field_B .. +31, clut 0x0113 (ONE row), tpage
+     * 0x002B ABR-1 4bpp (:111-114).                                         */
+    int nSmokeCand = 0, nSmokeCull = 0, nSmokeDraw = 0;
+    if (R->smoke && R->smoke->enabled && R->dbgItem < 0) {
+        const Smoke *Sm = R->smoke;
+        const SmokeCfg *cfg = &Sm->cfg;
+        float scaleX = R->enginePixScale > 1e-6f ? R->enginePixScale : 1.0f;
+        float scaleY = R->enginePixScaleY > 1e-6f ? R->enginePixScaleY : 1.0f;
+        for (int i = 0; i < Sm->count && nPost < nPostCap; i++) {
+            const SmokePart *p = &Sm->p[i];
+            if (!p->draw) continue;
+            int32_t rx, ry, SZ;
+            if (!sh_acidsmoke_project(R, &viewProj, &view, gteViewP,
+                                      fb, p->vx + cfg->field_14, (int32_t)p->vy,
+                                      p->vz + cfg->field_18, &rx, &ry, &SZ)) {
+                nSmokeCull++; continue;
+            }
+            nSmokeCand++;
+            if (SZ <= 0 || (SZ >> 3) >= SMOKE_OT_SIZE) { nSmokeCull++; continue; }
+            if (rx > 200 || rx < -200 || ry > 160 || ry < -160) { nSmokeCull++; continue; }
+            /* the color (the PRE-advance age — the engine reads it at the
+             * top of the fused draw, before the rise/drift advance) */
+            int32_t bright = 0x40 - (p->preAge >> 6);                       /* (:116) */
+            int32_t a = 0;
+            if (bright >= 0)
+                a = SMOKE_Q12_MULT_PRECISE(bright,
+                        (0x400 - SMOKE_MIN((int32_t)cfg->field_10 * 2, 0x400)) * 4); /* (:119) */
+            /* the size (the POST-advance age) */
+            int32_t s = (int32_t)cfg->field_1 * SMOKE_GEOM_SCREEN / SZ;    /* (:190) */
+            if (p->age < 0x200)
+                s = SMOKE_Q12_MULT_PRECISE(s, (p->age * 4) + 0x800);       /* (:192-195) */
+            int32_t bk = (SZ - (int32_t)cfg->field_12) >> 3;               /* (:212-213) */
+            if (bk < 0) { nSmokeCull++; continue; }   /* unreachable on the shipped configs */
+            int xe[4], ye[4];
+            if (s != 0) {
+                xe[0] = 160 + (int)rx - (int)s; ye[0] = 112 + (int)ry - (int)s;
+                xe[1] = 160 + (int)rx + (int)s; ye[1] = 112 + (int)ry - (int)s;
+                xe[2] = 160 + (int)rx - (int)s; ye[2] = 112 + (int)ry + (int)s;
+                xe[3] = 160 + (int)rx + (int)s; ye[3] = 112 + (int)ry + (int)s;
+            } else {
+                xe[0] = 160 + (int)rx;     ye[0] = 112 + (int)ry;
+                xe[1] = 160 + (int)rx + 1; ye[1] = 112 + (int)ry;
+                xe[2] = 160 + (int)rx;     ye[2] = 112 + (int)ry + 1;
+                xe[3] = 160 + (int)rx + 1; ye[3] = 112 + (int)ry + 1;
+            }
+            int sv = 160 + 32 * (int)p->sprite;        /* v = 160 + 32*field_B (:111-114) */
+            /* the prim's u/v are PAGE-LOCAL (u 224..255, v 160..191 of the
+             * tpage-11 BLD page at VRAM (704,0)); the compiled-in smoke
+             * sheet is the 32x96 REGION at VRAM (928,160) — the blit's
+             * sheet-local u/v = the prim's minus the region origin
+             * (smoke_tim_data.h: g_smokeTimIdx[v][u] = the nibble at
+             * (VRAM x - 928, VRAM y - 160)) */
+            const int uc[4] = { 224 - 224, 255 - 224, 224 - 224, 255 - 224 };
+            const int vc[4] = { sv - 160, sv - 160, sv + 31 - 160, sv + 31 - 160 };
+            nPost = sh_acidsmoke_emit(post, nPost, nPostCap, &seq, (int)bk,
+                                      3, 0, 1, (int)a, (int)SZ,
+                                      xe, ye, uc, vc, scaleX, scaleY);
+            nSmokeDraw++;
+            if (R->snowDump)
+                fprintf(R->snowDump, "smoke i=%d pos=(%d,%d,%d) sxy=(%d,%d) SZ=%d a=%d "
+                        "size=%d bucket=%d sprite=%d preAge=%d age=%d\n",
+                        i, p->vx + cfg->field_14, (int)p->vy, p->vz + cfg->field_18,
+                        (int)rx, (int)ry, (int)SZ, (int)a, (int)s, (int)bk,
+                        (int)p->sprite, p->preAge, p->age);
+        }
+        if (R->snowDump)
+            fprintf(R->snowDump, "smoke frame: live=%d puffs=%d candidates=%d culled=%d quads=%d\n",
+                    Sm->liveCount, Sm->puffCount, nSmokeCand, nSmokeCull, nSmokeDraw);
     }
 
     /* ==================================================================
