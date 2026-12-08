@@ -4,7 +4,9 @@ Fork of Patrick Zedler's Doodle live wallpaper app in which the Silent
 Hill 1 environment renderer is the app's single live wallpaper. The
 original Doodle wallpapers were removed; the Environment settings page
 exposes the game's 21 env presets, Auto Mode (day/night by device clock)
-and the engine's runtime weather states.
+and the engine's runtime weather states. (The "What's new in v5" section
+below is the historical v5 addendum; the CURRENT versioning and package
+identity follow it below.)
 
 ## What's new in v5
 
@@ -27,9 +29,14 @@ and the engine's runtime weather states.
   with `-Wl,-z,max-page-size=16384`, shipped uncompressed and aligned.
 - **minSdk 23**, arm64-v8a only, signed release builds with `sh1.keystore`
   (personal project keystore, password `sh1wall`, alias `sh1`).
-- versionCode 45, versionName `6.0.0-sh1.5`, applicationId
-  `xyz.zedler.patrick.doodle.SH1.b0l27` (randomized suffix, dot-separated
-  because hyphens are invalid in applicationId segments).
+- CURRENT identity (was "versionCode 45, versionName `6.0.0-sh1.5`,
+  applicationId `xyz.zedler.patrick.doodle.SH1.b0l27`" at v5): applicationId
+  `com.fog.sh.wallpaper` (the v10.7 fixed clean package name — renamed from
+  the v9.7 randomized dot-segment scheme `xyz.zedler.patrick.doodle.SH1.*`);
+  versionName/versionCode live in `/version.properties` (the 1.0.0 scheme:
+  `versionName=1.48.0`, `versionCode=56` at the time of writing) and the CI
+  bump job is their ONLY writer — see README 'Versioning (the 1.0.0
+  scheme)'.
 
 ## Requirements
 

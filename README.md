@@ -14,9 +14,11 @@ wallpaper.
 
 ## Features
 
-* 45 scenes (the town streets, both schools, the hospital, the resort,
-  the sewers, the amusement park, Nowhere), rasterized exactly like the
-  PSX original (320×224, PSX wobble, 15-bit color, ordered dither)
+* 60 scenes (the town streets, both schools, the hospital, the resort,
+  the sewers, the amusement park, Nowhere — every bundled GLB is a
+  picker entry: the camdat's `models[]` drives the list), rasterized
+  exactly like the PSX original (320×224, PSX wobble, 15-bit color,
+  ordered dither)
 * All 21 environment presets of the game (MAP_EFFECTS_INFOS, verbatim)
 * Auto Mode: the scene's own day/night environments follow the device
   clock (or a sun-time schedule) — derived from each room's UNBIASED
@@ -49,14 +51,20 @@ wallpaper.
    can be authored in the camtrack editor (or derived: the editor reads
    the GLB's SH1X.env and proposes the room-original defaults).
    `tools/derive_wallpaper_envs.py` re-derives every entry's
-   `dayEnv`/`nightEnv` from the PoC repo's `tools/room_env_table.json`
-   (the verbatim per-room WorldEnv pair table): the dark-pair rooms
+   `dayEnv`/`nightEnv` **and** the weather rows from the PoC repo's
+   `tools/room_env_table.json` (the verbatim per-room WorldEnv pair
+   table): the dark-pair rooms
    ({6,3} sewers/night town, {7,4} nightmare) get day = the
    flashlight-OFF base and **night = the pair's flashlight-ON member**
    — the in-game dark-room look, where the water FX (the caustic ring +
    the glint + the DR_WAVE scroll), the beam and the lens flare live
    (`shLensFlareExec` gates all of them on `lightMode == Spot`).
-   The weather fields stay the room's verbatim `field17`.
+   The weather rows apply the W76 compile gate: `weatherTarget` is the
+   room's verbatim `field17` **when the room's serving overlay compiles
+   particles**, else NONE (`bootWeather` pins NONE at boot when the
+   header's `field17` would otherwise inject weather the overlay cannot
+   compile — no rain or snow ever manifests in-game that the game
+   itself could not show).
    **Append the entry at the END of `models[]`** — the persisted scene
    selection is the models[] INDEX (`SH1_SCENE`/`SH1_TRACK` preferences;
    the engine boots `--glb models[i].file`), so inserting an entry
