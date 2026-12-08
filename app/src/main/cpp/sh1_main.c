@@ -181,24 +181,40 @@ static int live_action(LiveApp *A, LiveKey k, int down) {
                                       * target instead of snapping (the
                                       * fresh-session boot site does this) */
         g_userLightLineT = 0.0;       /* v49: the LINE light restarts too    */
-        /* v41-ENGFX bug 3a (ported from PoC 5b14c00): the room-reload
-         * weather sync — the engine's WeatherParticle_SystemUpdate case 0
-         * / NO_VALUE arm (particle.c:396-418, run at every map load):
-         * 800DD598 = 0, field_234A = true, E0CB8 = E0CB0>>12, E0CB6 =
-         * E0CB4 = E0CB0 (the room recipe), then SnowInit. The old K_R
-         * called only snow_reset (which never touches the transition
-         * state), so a live cross-fade was carried deeper into the
-         * restarted session than any fresh boot. */
+        /* v41-ENGFX bug 3a: the room-reload weather sync — the engine's
+         * WeatherParticle_SystemUpdate case 0 / NO_VALUE arm (particle.c:
+         * 396-418, run at every map load): 800DD598 = 0, g_SysWork.field_234A
+         * = true, E0CB8 = E0CB0>>12, E0CB6 = E0CB4 = E0CB0 (the room
+         * recipe), then WeatherParticle_SnowInit. The PoC's K_R called only
+         * snow_reset (which never touches the transition state), so a live
+         * cross-fade (the W key / --weather-target) was carried deeper
+         * into the restarted session than any fresh boot — the engine
+         * reload DROPS the transition and re-syncs to the room recipe
+         * (the map event re-arms D0B18 as scripted).
+         * v48 (A23-F1): the re-sync reads the STASHED BOOT recipe
+         * (g_bootWeatherBits), not the live weatherBits — the old comment
+         * claimed "weatherBits is the boot recipe and nothing mutates it
+         * during a session", which is FALSE: the W key's runtime event
+         * re-packs it (particle_environment_set(2, 127) — the map6_s00.c:184
+         * recipe; E0CB0 re-packed at particle.c:3811/3815-3820), so a
+         * W-then-R restart re-synced current/target/settings to the
+         * recipe-2 SNOW packing where a fresh session boots the original
+         * recipe (boot --weather 5 rain + W + R booted SNOW). The engine's
+         * reload never inherits a mutated recipe — every map load
+         * re-derives E0CB0 from the header (load_screen.c:36). The
+         * register itself is restored too, so the post-restart state
+         * equals the fresh boot's for any later reader.                 */
         A->snow.weatherTick = 0;
         A->snow.transitionLock = 1;
-        A->snow.weatherBits = g_bootWeatherBits;  /* v48 (A23-F1): the STASHED BOOT recipe — the W key's runtime event re-packs E0CB0 (particle_environment_set(2,127), particle.c:3811/3815-3820), so the live bits are NOT the boot recipe; the engine's room reload re-derives E0CB0 from the map header (load_screen.c:36) — the re-sync must read the STASH, not the mutated bits */
+        A->snow.weatherBits = g_bootWeatherBits;
         A->snow.weatherCurrent = A->snow.weatherBits;
         A->snow.weatherTarget = A->snow.weatherBits;
         A->snow.weatherSettings = (uint16_t)(A->snow.weatherBits >> 12);
-        /* v41-AUDFX (ported from PoC 461d0bd): the arm's first hunk
-         * (particle.c:396-400) — the density selector re-syncs to the
-         * ROOM's own recipe on reload. The fresh-boot site above does
-         * the same, so restart==fresh holds. */
+        /* v41-AUDFX: the arm's first hunk (particle.c:396-400) — the
+         * density selector re-syncs to the ROOM's own recipe on reload
+         * (field_2349/2348 = MapOverlayHdr.field_17; the PoC's GLB
+         * SH1X.env.field17). The fresh-boot site above does the same,
+         * so restart==fresh holds. */
         {
             Sh1x *sh1xr = (Sh1x *)&A->R.sc->sh1x;
             if (sh1xr->hasEnv && sh1xr->envField17 >= 0)
@@ -211,20 +227,52 @@ static int live_action(LiveApp *A, LiveKey k, int down) {
          * sharedFunc_800D0B18 (CLI --weather-target > the camdat
          * track/env weatherTarget) was never re-applied here, so the
          * restarted session locked at the room recipe (restart !=
-         * fresh). transitionLock was just set to 1, so the arm is
-         * accepted exactly like the boot call. W7's order fix: the
-         * boot's sequence is recipe load, THEN the event arm, THEN the
-         * WeatherParticle_SnowInit re-seed — K_R had the re-seed FIRST,
-         * so its warm-up ran on the ROOM recipe's settings byte while
-         * a fresh boot's warm-up runs on the post-arm byte. */
+         * fresh: THRF9FD --duration 6 745 px stable 3/3, gone when the
+         * camdat carries no weatherTarget). transitionLock was just set
+         * to 1, so the arm is accepted exactly like the boot call.
+         * W7's order fix: the boot's sequence is recipe load, THEN the
+         * event arm, THEN the WeatherParticle_SnowInit re-seed (the
+         * v41-ENGFX bug 2 boot site ends with snow_reset_seed AFTER the
+         * arm) — K_R had the re-seed FIRST, so its warm-up ran on the
+         * ROOM recipe's settings byte while a fresh boot's warm-up runs
+         * on the post-arm byte. The SnowInit wind-speed seeding
+         * (particle.c:718-727: snowType >= SnowType_LightWindy ->
+         * g_WeatherParticle_SpeedX/Z = SNOW_COUNT_LIGHT_MAX*2, else 0)
+         * and the warm-up density selector (field_2349 = the D0B18 arg0,
+         * not the header field_17) both read that byte — THRF9FD's
+         * camdat weatherTarget 4 (snow wind 3) booted the field at
+         * wind 600/600 while the restart re-seeded it at 0/0 and let
+         * the wind ramp climb from zero (604 px at --duration 3). */
         if (g_bootWeatherTarget >= 0)
             sh_particle_weather_target_set(&A->snow, g_bootWeatherTarget);
+        /* V45 audit W7: the RAIN world anchor returns to its fresh-session
+         * value. g_WeatherParticle_Vectors1 (particle.h:106-108, BSS) is
+         * the previous tick's view position — the case-1 movement delta
+         * source (particle.c:3274-3275: Vectors1.viewPosition -
+         * Vectors0.viewPosition). The engine only ever writes it at the
+         * SystemUpdate tail (particle.c:638: Vectors1 = Vectors0); the
+         * map-load arm (particle.c:396-418) resets
+         * g_WeatherParticle_PrevPosition.vx/vz (lines 406-407) but NOT
+         * Vectors1, so an ENGINE room reload carries it — while a fresh
+         * process boot has the BSS zero (the first tick's rain delta is
+         * the full view position). The PoC's R models the v38/v41-E2/E3
+         * restart == fresh-SESSION contract (see the flashlight note
+         * below), so the re-seed must also restore the fresh-session
+         * zero: DRU0100 (rain recipe 5) restart carried the pre-restart
+         * view position, so the first post-restart rain tick applied a
+         * small inter-tick camera delta where a fresh boot teleports
+         * the bank by the full view position (312 px at --duration 3;
+         * --nosnow is md5-identical).
+         * v48 audit (A3-1): the zeroing moved INTO snow_reset_seed (the
+         * seek/backward-jump re-sim needed the same fresh-session first
+         * tick and had no site of its own) — the re-seed below restores
+         * it, so the explicit pair this block used to carry is gone. */
         /* V45 audit W7: re-seed with the BOOT seed, not the default — the
          * fresh boot's final warm-up runs snow_reset_seed(&A.snow,
-         * snowSeed), so --snow-seed N must drive the restart warm-up too.
-         * (v48 audit A3-1: the rain world-anchor zeroing lives inside
-         * snow_reset_seed — the seek re-sim needed the same
-         * fresh-session first tick.) */
+         * snowSeed) (the v41-ENGFX bug 2 site), so --snow-seed N must
+         * drive the restart warm-up too, else the re-seeded RNG stream
+         * differs from the fresh session's (restart != fresh with any
+         * --snow-seed != 1). */
         snow_reset_seed(&A->snow, g_bootSnowSeed);
         /* W77: the fire family restarts engine-fresh too (the same fixed
          * seed, the emitter re-primed — the R == fresh-session contract) */
@@ -266,7 +314,7 @@ static int live_action(LiveApp *A, LiveKey k, int down) {
             Quat q0 = quat_id();
             v3 p0 = { 0.0f, 0.0f, 0.0f };
             sh_env_tick(&A->env, 0, p0, q0);   /* the boot dt=0 prime */
-            A->env.ticksDone = 0;   /* v43 (E-07-1): the engine's dt=0 frames are not 30Hz grid slots */
+            A->env.ticksDone = 0;   /* the engine's dt=0 frames are not 30Hz grid slots */
         }
         sh1x_anims_reset((Sh1x *)&A->R.sc->sh1x); /* v38: drivers fresh    */
         sh1x_anims_bind_invalidate();      /* v38-audit-A1: re-seed drvr 9 */
@@ -2060,8 +2108,8 @@ static int run_benchmark(LiveApp *A, int frames) {
     int n = frames;
     if (A->duration > 0) {
         /* --duration drives the run end-to-end (the frame-count arg is a
-         * cap only when no duration is given)
-         * V41 audit (E-13): the old `(int)(duration * rate)` cast was UB
+         * cap only when no duration is given)                              */
+        /* V41 audit (E-13): the old `(int)(duration * rate)` cast was UB
          * for huge-but-finite durations — `--benchmark --duration 1e9`
          * cast 3e10 to a negative int, printed "benchmark: 0 frames",
          * exited 0 and silently wrote the t=0 frame as the "final" one.
@@ -2160,6 +2208,31 @@ static int cli_time_kv(const char *s, double *out) {
     return 1;
 }
 
+/* W87-k (F2): the --acid-at/--acid-to/--smoke-at X,Y,Z triple — the
+ * --glass-at parse form factorized: three finite floats, comma- or
+ * space-separated inside ONE argument, or space-separated across argv
+ * (--glass-at X Y Z). Advances *i past the consumed arguments; returns 0
+ * (the caller prints the usage message) on a short/malformed triple. */
+static int cli_xyz(int argc, char **argv, int *i, float v[3]) {
+    int nv = 0;
+    const char *q = argv[*i];
+    for (int k = 0; k < 3; k++) {
+        char *end = NULL;
+        double d = strtod(q, &end);
+        if (end == q || !isfinite(d)) break;
+        v[nv++] = (float)d;
+        q = end;
+        while (*q == ',' || *q == ' ') q++;
+    }
+    while (nv < 3 && *i + 1 < argc) {
+        char *end = NULL;
+        double d = strtod(argv[++*i], &end);
+        if (end == argv[*i] || *end != '\0' || !isfinite(d)) return 0;
+        v[nv++] = (float)d;
+    }
+    return nv == 3;
+}
+
 int main(int argc, char **argv) {
     const char *glbPath = NULL, *camdatPath = NULL, *inputDir = NULL;
     char *glbPathOwned = NULL;   /* W72: the camdat-discovery strdup
@@ -2209,6 +2282,22 @@ int main(int argc, char **argv) {
     int glassForced = -1;              /* W82: -1 CLI-silent (--glass / --no-glass) */
     int acidForced = -1;               /* W83: -1 CLI-silent (--acid / --no-acid) */
     int smokeForced = -1;              /* W83: -1 CLI-silent (--smoke / --no-smoke) */
+    /* W87-k (F2): the two families' documented debug surfaces (the
+     * sh1_acid.c / sh1_smoke.c headers) — the flags were documented but
+     * never parsed; the globals they feed already existed (sh1_acid.c:428-
+     * 434 / sh1_smoke.c:377-379). --acid-throw/--acid-every are seconds on
+     * the 30 Hz tick grid (the --glass-break form); --acid-at/--acid-to/
+     * --smoke-at are glTF metres (the --glass-at form). */
+    unsigned acidSeed = ACID_SEED_DEFAULT;   /* --acid-seed                */
+    double acidThrowT = 0.0;                 /* --acid-throw (s; 0 = the boot throw) */
+    double acidEveryT = 0.0;                 /* --acid-every (s; 0 = once) */
+    int acidAtSet = 0;                       /* --acid-at X,Y,Z (glTF m)   */
+    float acidAt[3] = { 0.0f, 0.0f, 0.0f };
+    int acidToSet = 0;                       /* --acid-to X,Y,Z (glTF m)   */
+    float acidTo[3] = { 0.0f, 0.0f, 0.0f };
+    unsigned smokeSeed = SMOKE_SEED_DEFAULT; /* --smoke-seed               */
+    int smokeAtSet = 0;                      /* --smoke-at X,Y,Z (glTF m)  */
+    float smokeAt[3] = { 0.0f, 0.0f, 0.0f };
     unsigned glassSeed = GLASS_SEED_DEFAULT;   /* W82: --glass-seed       */
     double glassBreakT = 0.0;          /* W82: --glass-break (seconds on the tick grid) */
     int glassAtSet = 0;                /* W82: --glass-at X,Y,Z (glTF metres, debug) */
@@ -2249,10 +2338,11 @@ int main(int argc, char **argv) {
     const char *camDumpPath = NULL;
     int camDumpSteps = 200;
     int trackSel = -1;               /* --track N: select track index N */
-    int fixcamLensFlare = -1;        /* W80: the booted game camera's own
-                                     * per-zone flare (the PoC W76 G4 twin
-                                     * cell — the game reads it from the
-                                     * active road, vc_main.c:108-111)    */
+    int fixcamLensFlare = -1;        /* W76: the booted game camera's own
+                                     * per-zone lens flare (vc_main.c:108
+                                     * Vc_LensFlareTypeGet reads the active
+                                     * road every frame; the --fixcam path
+                                     * now carries it into the boot) */
     int fixCamIdx = -1;              /* v50 (W70): --fixcam N — boot the
                                       * game's own Nth fixed camera from the
                                       * GLB's SH1X.cameras.fixedAngles   */
@@ -2684,6 +2774,75 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--acid")) { acidForced = 1; }
         else if (!strcmp(a, "--no-smoke")) { smokeForced = 0; }
         else if (!strcmp(a, "--smoke")) { smokeForced = 1; }
+        /* W87-k (F2): the acid/smoke debug surfaces — VERBATIM the flags
+         * the family headers document (sh1_acid.c:101-130 event/RNG
+         * sections, sh1_smoke.c:100-123). The seconds flags take the
+         * --glass-break validation form; the triples take the --glass-at
+         * form (cli_xyz). */
+        else if (!strcmp(a, "--acid-seed") && i + 1 < argc) {
+            const char *v = argv[++i];
+            char *end = NULL;
+            unsigned long n = strtoul(v, &end, 0);
+            if (end == v || *end != '\0') {
+                fprintf(stderr, "bad --acid-seed (not a number: '%s')\n", v);
+                return 1;
+            }
+            acidSeed = (unsigned)n;
+        }
+        else if (!strcmp(a, "--acid-throw") && i + 1 < argc) {
+            const char *v = argv[++i];
+            char *end = NULL;
+            double d = strtod(v, &end);
+            if (end == v || *end != '\0' || !isfinite(d) || d < 0.0) {
+                fprintf(stderr, "bad --acid-throw (must be a finite >= 0 number of seconds: '%s')\n", v);
+                return 1;
+            }
+            acidThrowT = d;
+        }
+        else if (!strcmp(a, "--acid-every") && i + 1 < argc) {
+            const char *v = argv[++i];
+            char *end = NULL;
+            double d = strtod(v, &end);
+            if (end == v || *end != '\0' || !isfinite(d) || d < 0.0) {
+                fprintf(stderr, "bad --acid-every (must be a finite >= 0 number of seconds: '%s')\n", v);
+                return 1;
+            }
+            acidEveryT = d;
+        }
+        else if (!strcmp(a, "--acid-at") && i + 1 < argc) {
+            i++;                               /* the triple's first argument */
+            if (!cli_xyz(argc, argv, &i, acidAt)) {
+                fprintf(stderr, "bad --acid-at (expect X,Y,Z glTF metres)\n");
+                return 1;
+            }
+            acidAtSet = 1;
+        }
+        else if (!strcmp(a, "--acid-to") && i + 1 < argc) {
+            i++;                               /* the triple's first argument */
+            if (!cli_xyz(argc, argv, &i, acidTo)) {
+                fprintf(stderr, "bad --acid-to (expect X,Y,Z glTF metres)\n");
+                return 1;
+            }
+            acidToSet = 1;
+        }
+        else if (!strcmp(a, "--smoke-seed") && i + 1 < argc) {
+            const char *v = argv[++i];
+            char *end = NULL;
+            unsigned long n = strtoul(v, &end, 0);
+            if (end == v || *end != '\0') {
+                fprintf(stderr, "bad --smoke-seed (not a number: '%s')\n", v);
+                return 1;
+            }
+            smokeSeed = (unsigned)n;
+        }
+        else if (!strcmp(a, "--smoke-at") && i + 1 < argc) {
+            i++;                               /* the triple's first argument */
+            if (!cli_xyz(argc, argv, &i, smokeAt)) {
+                fprintf(stderr, "bad --smoke-at (expect X,Y,Z glTF metres)\n");
+                return 1;
+            }
+            smokeAtSet = 1;
+        }
         else if (!strcmp(a, "--glass-seed") && i + 1 < argc) {
             const char *v = argv[++i];
             char *end = NULL;
@@ -2801,7 +2960,11 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--tim-file") && i + 1 < argc) timFile = argv[++i];
         else if (!strcmp(a, "--tim") && i + 1 < argc) {
             /* --tim N or --tim N,PAL — V41 (E-8): strict; N and PAL must
-             * be clean integers with nothing else following              */
+             * be clean integers with nothing else following.
+             * DEAD FLAG (V45 E-5): N (timView) is parsed + validated but
+             * NEVER APPLIED — the standalone viewer below blits only the
+             * PAL palette (timPalette, default 0), so `--tim 3` renders
+             * palette 0 while the help text says "view page N".         */
             const char *v = argv[++i];
             long n;
             char *end = cli_long_end(v, &n);
@@ -3330,7 +3493,7 @@ int main(int argc, char **argv) {
                    "                     fixed angles (a note prints when the booted entry\n"
                    "                     is one; e.g. DR01FE/APU00FF have 0 true fixed\n"
                    "                     angles, so --fixcam 0 there boots a preview)\n"
-"  --vcam             W82: run the game's PER-TICK camera system (the\n"
+                   "  --vcam             W82: run the game's PER-TICK camera system (the\n"
                    "                     vcExecCamera port, src/sh1_vcam.c) on the GLB's\n"
                    "                     SH1X.cameras.zones road table; Harry walks the\n"
                    "                     camdat track path (or --vcam-harry X Y Z [GLB feet]\n"
@@ -3777,23 +3940,22 @@ int main(int argc, char **argv) {
         ovr.target.x = fc->watch[0]; ovr.target.y = fc->watch[1];
         ovr.target.z = fc->watch[2];
         ovr.fovDeg = fc->fovDeg;
-        fixcamLensFlare = fc->lensFlareIdx;   /* W80: the zone's own flare */
+        fixcamLensFlare = fc->lensFlareIdx;   /* W76: the zone's own flare */
         printf("fixcam %d: game camera zone %d (eye %.3f,%.3f,%.3f watch "
                "%.3f,%.3f,%.3f fov %.4f)%s\n", fixCamIdx, fc->zone,
                fc->eye[0], fc->eye[1], fc->eye[2],
                fc->watch[0], fc->watch[1], fc->watch[2], fc->fovDeg,
                fc->isolated ? " [isolated zone]" : "");
-        /* W86-d (the consumer audit, twin parity with the PoC): the
-         * preview-class note — the owner's "some fixed cameras look
-         * wrong" class. N indexes the concatenation [fixedAngles...,
-         * zoneCameras...] (the declared index-stability contract,
-         * unchanged), so in a room whose zone table has NO true
-         * VC_MV_FIX_ANG record for its chunk (roomFixAngCount=0 — e.g.
-         * DR01FE, APU00FF) --fixcam 0 happily boots — a CHASE-PREVIEW:
-         * the game's chase/rail camera settled at a representative
-         * spot, a MOVING camera in-game, NOT a fixed angle. Say so,
-         * loudly. Behavior is unchanged (the same camera boots; the
-         * print is new). */
+        /* W86-d (the consumer audit): the preview-class note — the owner's
+         * "some fixed cameras look wrong" class. N indexes the
+         * concatenation [fixedAngles..., zoneCameras...] (the declared
+         * index-stability contract, unchanged), so in a room whose zone
+         * table has NO true VC_MV_FIX_ANG record for its chunk
+         * (roomFixAngCount=0 — e.g. DR01FE, APU00FF) --fixcam 0 happily
+         * boots — a CHASE-PREVIEW: the game's chase/rail camera settled
+         * at a representative spot, a MOVING camera in-game, NOT a fixed
+         * angle. Say so, loudly. Behavior is unchanged (the same camera
+         * boots; the print is new). */
         if (!fc->isFixAng)
             printf("note: --fixcam %d is NOT a VC_MV_FIX_ANG record — a "
                    "MOVING-camera PREVIEW (the game's chase/rail camera at "
@@ -4097,6 +4259,7 @@ int main(int argc, char **argv) {
          * value that must override the camdat.                          */
         if (lensFlareType < 0 && cd.envLensFlare >= 0)
             lensFlareType = cd.envLensFlare;
+
         if (bootWeatherTarget < 0 && cd.envWeatherTarget >= 0)
             bootWeatherTarget = cd.envWeatherTarget;     /* resolved below  */
         /* v34: the camdat env animsDemo boolean NO LONGER gates playback.
@@ -4581,12 +4744,15 @@ int main(int argc, char **argv) {
         snow_reset(&A.snow);
     }
     A.snow.nextWeather = 2;    /* the W-key cycle starts at snow          */
-    /* v41-AUDFX (ported from PoC 461d0bd): the SystemUpdate case-0/NO_VALUE
-     * arm's FIRST hunk (particle.c:396-400) — field_2349/2348 =
-     * MapOverlayHdr.field_17 — runs at EVERY map load (a fresh boot
-     * included): the density selector syncs to the ROOM's own recipe.
-     * The boot had never set it (snow_reset's 0 persisted), so recipe-1
-     * rooms ran density 3 instead of the engine's light 1. */
+    /* v41-AUDFX: the SystemUpdate case-0/NO_VALUE arm's FIRST hunk
+     * (particle.c:396-400) — field_2349/2348 = MapOverlayHdr.field_17 —
+     * runs at EVERY map load (a fresh boot included), not just reloads:
+     * the density selector syncs to the ROOM's own recipe. The PoC boot
+     * had never set it (snow_reset's 0 persisted), so recipe-1 rooms
+     * ran density 3 instead of the engine's light 1. The decomp reads
+     * the map overlay header — the PoC's equivalent is the GLB's
+     * SH1X.env.field17 (the boot's recipe conveniences do not replace
+     * the arm's own header read, exactly like the engine). */
     if (sc.sh1x.hasEnv && sc.sh1x.envField17 >= 0) {
         A.snow.snowDensitySel = sc.sh1x.envField17;
     }
@@ -4605,10 +4771,12 @@ int main(int argc, char **argv) {
         }
     }
     A.snow.enabled = A.snow.enabled && snowEnabled;
-    /* seed override (engine boot seed not in the decomp sources) */
-    /* v41 gate (PoC 76fd18f, ported): the seed passes INTO the reset —
-     * the old pre-reset assignment was clobbered by SNOW_SEED_DEFAULT at
-     * snow_reset's head (--snow-seed rendered identically to the default). */
+    /* seed override (engine boot seed not in the decomp sources).
+     * v41-ENGFX bug 2: pass the CLI seed INTO the reset — the old pre-reset
+     * assignment was clobbered by SNOW_SEED_DEFAULT at snow_reset's head
+     * (--snow-seed 999999 rendered identically to the default 1). The
+     * warm-up draws consume the CLI seed from position 0, exactly like a
+     * fresh process booted with that seed. */
     snow_reset_seed(&A.snow, snowSeed);
     /* ---- W77: the FIRE particle family (src/maps/common/particles/fire.c,
      * the MAP1_S05 / MAP3_S05 / MAP4_S01 boiler fires). Gated on the GLB's
@@ -4657,23 +4825,54 @@ int main(int argc, char **argv) {
     /* ---- W83: the ACID particle family (acid.c — the MAP4_S03 Twinfeeler
      * / MAP4_S05 Floatstinger blood globs). Gated on the overlay binding
      * (SH1X.env.overlay -> the verbatim acid config); --acid forces it on
-     * for the overlay (the test-render switch), --no-acid forces it off. */
+     * for the overlay (the test-render switch), --no-acid forces it off.
+     * W87-k (F2): the debug staging globals (--acid-seed / -throw / -every
+     * / -at / -to) are set BEFORE the init — the emitter start reads them
+     * (the --glass seed discipline, v41-ENGFX bug 2). */
+    g_acidSeed = acidSeed;
+    g_acidThrowT = acidThrowT;
+    g_acidEveryT = acidEveryT;
+    g_acidAtSet = acidAtSet;
+    for (int c = 0; c < 3; c++) g_acidAt[c] = acidAt[c];
+    g_acidToSet = acidToSet;
+    for (int c = 0; c < 3; c++) g_acidTo[c] = acidTo[c];
     acid_init(&A.acid, sc.sh1x.acidOverlay);
     A.acid.enabled = sc.sh1x.acidOverlay >= 0;
     if (acidForced >= 0) A.acid.enabled = acidForced && sc.sh1x.acidOverlay >= 0;
-    printf("[acid] %s (overlay=%s, buffer=%d, sheet=%s)\n",
-           A.acid.enabled ? "enabled" : "disabled",
-           sc.sh1x.acidOverlay == 0 ? "MAP4_S03" : sc.sh1x.acidOverlay == 1 ? "MAP4_S05" : "none",
-           A.acid.count, g_acidTexSrc ? "SH1X.acidTex" : "acid_tim_data.h");
+    /* the effective staged throw (acid_reset's own resolution, for the log) */
+    {
+        float fx = g_acidAtSet ? g_acidAt[0] : 0.0f;
+        float fy = g_acidAtSet ? g_acidAt[1] : 1.5f;
+        float fz = g_acidAtSet ? g_acidAt[2] : 0.0f;
+        float tx = g_acidToSet ? g_acidTo[0] : fx;
+        float ty = g_acidToSet ? g_acidTo[1] : fy - 1.0f;
+        float tz = g_acidToSet ? g_acidTo[2] : fz - 3.0f;
+        printf("[acid] %s (overlay=%s, buffer=%d, sheet=%s, seed=%u, throw t=%.3g s, "
+               "every=%.3g s, at=(%.2f,%.2f,%.2f), to=(%.2f,%.2f,%.2f))\n",
+               A.acid.enabled ? "enabled" : "disabled",
+               sc.sh1x.acidOverlay == 0 ? "MAP4_S03" : sc.sh1x.acidOverlay == 1 ? "MAP4_S05" : "none",
+               A.acid.count, g_acidTexSrc ? "SH1X.acidTex" : "acid_tim_data.h",
+               g_acidSeed, g_acidThrowT, g_acidEveryT, fx, fy, fz, tx, ty, tz);
+    }
     /* ---- W83: the SMOKE particle family (smoke.c — the MAP1_S01 hand
-     * statue / the MAP6_S04 parasite cutscene). --smoke/--no-smoke force. */
+     * statue / the MAP6_S04 parasite cutscene). --smoke/--no-smoke force.
+     * W87-k (F2): --smoke-seed / --smoke-at wire the same way (the
+     * emitter's verbatim origin stands unless --smoke-at overrides). */
+    g_smokeSeed = smokeSeed;
+    g_smokeAtSet = smokeAtSet;
+    for (int c = 0; c < 3; c++) g_smokeAt[c] = smokeAt[c];
     smoke_init(&A.smoke, sc.sh1x.smokeOverlay);
     A.smoke.enabled = sc.sh1x.smokeOverlay >= 0;
     if (smokeForced >= 0) A.smoke.enabled = smokeForced && sc.sh1x.smokeOverlay >= 0;
-    printf("[smoke] %s (overlay=%s, buffer=%d, sheet=%s)\n",
+    printf("[smoke] %s (overlay=%s, buffer=%d, sheet=%s, seed=%u, at=(%.2f,%.2f,%.2f)%s)\n",
            A.smoke.enabled ? "enabled" : "disabled",
            sc.sh1x.smokeOverlay == 0 ? "MAP1_S01" : sc.sh1x.smokeOverlay == 1 ? "MAP6_S04" : "none",
-           A.smoke.count, g_smokeTexSrc ? "SH1X.smokeTex" : "smoke_tim_data.h");
+           A.smoke.count, g_smokeTexSrc ? "SH1X.smokeTex" : "smoke_tim_data.h",
+           g_smokeSeed,
+           g_smokeAtSet ? smokeAt[0] : (float)(A.smoke.cfg.field_14 / 4096.0),
+           g_smokeAtSet ? smokeAt[1] : (float)(-(double)A.smoke.cfg.field_8 / 4096.0),
+           g_smokeAtSet ? smokeAt[2] : (float)(-(double)A.smoke.cfg.field_18 / 4096.0),
+           g_smokeAtSet ? " (debug --smoke-at origin)" : " (the verbatim emitter origin)");
     /* the env light anchors to the virtual camera (HERO, per the task
      * spec); establish the initial env state (the engine runs
      * Gfx_EffectsUpdate on the first frame; dt = 0 keeps the flashlight
@@ -4786,7 +4985,8 @@ int main(int argc, char **argv) {
     A.play.t = tStart; A.play.speed = 1.0;
     A.play.sessionT = tStart;        /* v10: session clock starts at --t too */
     sc.sh1x.animsLastSessionT = tStart; /* v38-audit-A3: the --t boot prime
-                                          * must be dt=0 (fresh pose) */
+                                          * must be dt=0 (fresh pose), not a
+                                          * clamped tStart jump */
     turn_init(&A.play.turn);
     A.duration = duration; A.maxFps = maxFps;
     snprintf(A.saveFinal, sizeof(A.saveFinal), "%s", saveFinal);
@@ -4880,13 +5080,15 @@ int main(int argc, char **argv) {
             sh_pose_lookat_set(&cp.ev);   /* V53: the frame's look-at */
             sh_env_sync_live(&Es, P.t, cp.pos, cp.q, 0);
             fx_flare_walk_tick(&R, &cp); /* W60: the per-tick flare exec+ease */
-            /* v43 (E-19/20-1): the four per-tick calls run AFTER the
+            /* v43 (E-19/20-1): the four per-tick calls now run AFTER the
              * tSim advance — POST-advance, exactly like live_advance
-             * (playback_step bumps sessionT FIRST; the frame drawn at
-             * the end of iteration k holds the state after the k-th
-             * update, game_main.c:193-199). The old PRE-increment pass
-             * left the shot anims one tick behind the camera on every
-             * --shot render.                                             */
+             * (playback_step bumps sessionT FIRST, then the anims/water
+             * read it; the frame drawn at the end of iteration k contains
+             * the state after the k-th update, game_main.c:193-199). The
+             * old PRE-increment pass left the shot anims one tick behind
+             * the camera on every --r2shot render.
+             * (GATE resolution: the V44 C-6 3rd arg &cp.pos KEPT — the
+             * PR predated it.)                                            */
             tSim += tickDt;
             sh1x_anims_sync((Sh1x *)&R.sc->sh1x, tSim, &cp.pos);  /* v38: the session clock (the phase wraps) */
             fx_water_scroll_sync(&R.sc->sh1x, &Es, &cp); /* v34: scroll per tick */
@@ -4902,7 +5104,7 @@ int main(int argc, char **argv) {
         if (Vr.active || Vr.returning) cp = r2view_pose(&Vr, &cp);
         sh_pose_lookat_set(&cp.ev);   /* V53: the frame's look-at */
         sh_env_sync_live(&Es, P.t, cp.pos, cp.q, 0);
-        sh1x_anims_sync((Sh1x *)&R.sc->sh1x, tSim, &cp.pos); /* v43 (E-19/20-1): hold at the final session time (the in-loop call is post-advance, live parity) */
+        sh1x_anims_sync((Sh1x *)&R.sc->sh1x, tSim, &cp.pos); /* v43: hold at the final session time (the in-loop call is post-advance, live parity; the V44 C-6 3rd arg kept) */
         Frame fb2; frame_alloc(&fb2, w, h);
         render_frame(&fb2, &R, &cp);
         /* THE RESTRICTION PROOF (all values from the verbatim pipeline) */
@@ -4969,11 +5171,14 @@ int main(int argc, char **argv) {
      * bit-identical to the benchmark path and the live window           */
     Frame fb; frame_alloc(&fb, w, h);
     for (int i = 0; i < nShots; i++) {
-        /* v38-audit-A4 (synced from the PoC engine): per-shot engine-fresh
-         * state — the loop reuses sc; the anims (and the water counter)
-         * previously carried shot i-1's state into shot i. (R is declared
-         * below in this loop in THIS engine's ordering; the scene lives
-         * in sc — the same object R.sc aliases.) */
+        /* v38-audit-A4: per-shot engine-fresh state. The loop reuses sc
+         * across shots; the anims (and the D_800AFDAC water counter)
+         * previously carried shot i-1's state into shot i, so multi-shot
+         * runs rendered ACCUMULATED anim time (shot 2 at t=6 showed ~8 s
+         * of spin). Each shot now starts exactly as a fresh process
+         * would. (Single-shot goldens: shot 0's state was already fresh —
+         * byte-identical.) (R is declared below in this loop in THIS
+         * engine's ordering; the scene lives in sc — what R.sc aliases.) */
         sh1x_anims_reset(&sc.sh1x);
         /* v40 audit (C-F2): multi-shot must ALSO invalidate the driver
          * bind — the R-restart path does (v38-audit-A1: driver 9
@@ -4986,13 +5191,15 @@ int main(int argc, char **argv) {
          * this call. Shipped GLBs have no gravityScatter driver (the
          * defect is latent there) — goldens unchanged. */
         sh1x_anims_bind_invalidate();
-        /* the per-shot GLOBALS the anim/water systems carry in-file (the
-         * propAnim RNG stream, the D_800AFDAC water counter, the lazy
-         * water-tile composite gate, the belt-scroll accumulator, the
-         * TV-flicker pad and the eased flare rate (v41-E2: shLensFlareDraw
-         * advances nowEffRate once per render, so shot i>0 started from
-         * shot i-1's smoothed rate)) — so shot i is bit-identical to the
-         * same `--shot t=T` run in a fresh process. */
+        /* the per-shot GLOBALS the anim/water systems carry in-file: the
+         * propAnim RNG stream (spinRng/waterfall/rattle draws), the
+         * D_800AFDAC water counter, the lazy water-tile composite gate,
+         * the belt-scroll accumulator, the TV-flicker pad and the eased
+         * flare rate (v41-E2: shLensFlareDraw advances nowEffRate once
+         * per render 10843-10845, so shot i>0 started from shot i-1's
+         * smoothed rate) — so shot i is bit-identical to the same
+         * `--shot t=T` run in a fresh process (single-shot runs: all
+         * already at their boot values). */
         g_propRngSeed = 1u;
         g_flaresys.counter = 0;
         g_flaresys.nowEffRate = 0;
@@ -5099,10 +5306,14 @@ int main(int argc, char **argv) {
             sh_pose_lookat_set(&cp.ev);   /* V53: the frame's look-at */
             sh_env_sync_live(&Es, P.t, cp.pos, cp.q, 0);
             fx_flare_walk_tick(&R, &cp); /* W60: the per-tick flare exec+ease */
-            /* v43 (E-19/20-1): the four per-tick calls run AFTER the
-             * tSim advance — POST-advance (the old PRE-increment pass
-             * left the shot anims one tick behind the camera: k ticks of
-             * camera, k-1 of anims).                              */
+            /* v43 (E-19/20-1): the four per-tick calls now run AFTER the
+             * tSim advance — POST-advance, exactly like live_advance
+             * (playback_step bumps sessionT FIRST, then the anims/water
+             * read it; the frame drawn at the end of iteration k contains
+             * the state after the k-th update, game_main.c:193-199). The
+             * old PRE-increment pass left the shot anims one tick behind
+             * the camera (k ticks of camera, k-1 of anims).
+             * (GATE resolution: the V44 C-6 3rd arg &cp.pos KEPT.)        */
             tSim += tickDt;
             sh1x_anims_sync((Sh1x *)&R.sc->sh1x, tSim, &cp.pos);  /* v38: the session clock (the phase wraps) */
             fx_water_scroll_sync(&R.sc->sh1x, &Es, &cp); /* v34: scroll per tick */
@@ -5124,7 +5335,7 @@ int main(int argc, char **argv) {
          * re-read from the current phase rather than the stepped one      */
         sh_pose_lookat_set(&cp.ev);   /* V53: the frame's look-at */
         sh_env_sync_live(&Es, P.t, cp.pos, cp.q, 0);
-        sh1x_anims_sync((Sh1x *)&R.sc->sh1x, tSim, &cp.pos); /* v43 (E-19/20-1): hold at the final session time (the in-loop call is post-advance, live parity) */
+        sh1x_anims_sync((Sh1x *)&R.sc->sh1x, tSim, &cp.pos); /* v43: hold at the final session time (the in-loop call is post-advance, live parity; the V44 C-6 3rd arg kept) */
         if (getenv("FOGPOC_ENVRENDERDBG"))
             fprintf(stderr, "[envrenderdbg] tSim=%.6f ticksDone=%d fi=%d on=%d spot=%d "
                     "L28=(%d,%d,%d) Lpos=(%d,%d,%d) DQA=%d lensFlare=%d pairBoot=(%d,%d)\n",
