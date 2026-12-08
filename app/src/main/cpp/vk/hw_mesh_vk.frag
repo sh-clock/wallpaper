@@ -178,35 +178,61 @@ void main() {
   int tg = int(texel.g * 255.0 + 0.5);
   int tb = int(texel.b * 255.0 + 0.5);
 
-  /* engine modulate + additive veil (raster_tri's SwanStation form:
-   * ((texel5 * color8) >> 4) + veil — then fb_put quantizes)            */
-  int r = (((tr >> 3) * vr) >> 4) + orr;
-  int g = (((tg >> 3) * vg) >> 4) + og;
-  int b = (((tb >> 3) * vb) >> 4) + ob;
+  /* engine modulate — raster_tri's SwanStation form ((T5*C8) >> 4,
+   * sh1_raster.c:874-882: (tr>>3) recovers T5 exactly, the GLB textures
+   * are pure expand5(T5)) — the VEIL (vocol) joins below per the V45
+   * C2-1 TWO-PRIM composite, NOT a fused 8-bit add.                    */
+  int fr = ((tr >> 3) * vr) >> 4;
+  int fg = ((tg >> 3) * vg) >> 4;
+  int fb = ((tb >> 3) * vb) >> 4;
 
-  /* fb_put(quantize, dither): mode = dither | quantize<<1
-   *   quantize && dither : expand5(ApplyDithering(c))      (15-bit + dith)
-   *   quantize only      : expand5(clamp(c) >> 3)          (15-bit)
-   *   neither            : clamp(c)                        (24-bit)
-   * v10.2 AUDIT FIX (fb_put branch): the CPU's fb_put gates on QUANTIZE
-   *   alone (`if (quantize)`) — dither is INERT when quantize == 0, so
-   *   (q=0, d=1) renders the plain 24-bit clamp. The v9.9-v10.1 code
-   *   branched on `v_flags.x != 0`, wrongly dithering that case (a real
-   *   HW/SW divergence in --modern + dither-on). The outer branch now
-   *   tests the quantize bit (bit 1), exactly like fb_put.             */
+  /* W87-I (the V45 C2-1 port): the engine's fogged-quad composite is
+   * TWO prims — the textured GT4 (F5) and the fog G4 (V5), EACH
+   * quantized to 5-bit through its OWN dither-LUT pass, then the ABR-1
+   * saturating add min(31, F5+V5) (sh1_raster.c:915-928, the PoC PR #172
+   * c6e0392/d9af2df form; the SW's own comment quantifies the old fused
+   * single >>3 over (F8+V8+D): +1/31 bright on 43.75% of residue pairs
+   * + the dither counted once instead of per-prim). The shaders' old
+   * fused form (r = F8+V8; one quantize/dither pass over the sum) was
+   * the pre-V45 math the SW itself fixed — pixel-math-verified: the
+   * two-prim form below == the SW chain over all 65536 (F8,V8) no-
+   * dither and all 1048576 (F8,V8,D) dither combos (the fused form
+   * diverged on 278380 of them, up to +2/31 per channel).
+   * The 24-bit (--modern, quantize==0) arm stays FUSED — the SW's
+   * modern path is fused too (raster :929-936, no GPU counterpart to
+   * be faithful to). The v10.2 fb_put branch rule stays: the outer
+   * branch gates on the QUANTIZE bit alone (dither is inert when
+   * quantize == 0), exactly like fb_put.                              */
   if ((v_flags.x & 2) != 0) {
     if ((v_flags.x & 1) != 0) {
-      uint3 d = ApplyDithering(uint2(pix), uint3(clamp(ivec3(r, g, b), 0, 255)));
-      fragColor = vec4(float(expand5(d.x)) / 255.0,
-                       float(expand5(d.y)) / 255.0,
-                       float(expand5(d.z)) / 255.0, 1.0);
+      uint3 dF = ApplyDithering(uint2(pix),
+                   uint3(clamp(fr, 0, 255), clamp(fg, 0, 255), clamp(fb, 0, 255)));
+      uint3 dV = ApplyDithering(uint2(pix),
+                   uint3(clamp(orr, 0, 255), clamp(og, 0, 255), clamp(ob, 0, 255)));
+      uint r5 = min(31u, dF.x + dV.x);
+      uint g5 = min(31u, dF.y + dV.y);
+      uint b5 = min(31u, dF.z + dV.z);
+      fragColor = vec4(float(expand5(r5)) / 255.0,
+                       float(expand5(g5)) / 255.0,
+                       float(expand5(b5)) / 255.0, 1.0);
     } else {
-      uint3 c5 = uint3(clamp(ivec3(r, g, b), 0, 255)) >> 3u;
-      fragColor = vec4(float(expand5(c5.x)) / 255.0,
-                       float(expand5(c5.y)) / 255.0,
-                       float(expand5(c5.z)) / 255.0, 1.0);
+      uint f5r = uint(clamp(fr, 0, 255)) >> 3u;
+      uint f5g = uint(clamp(fg, 0, 255)) >> 3u;
+      uint f5b = uint(clamp(fb, 0, 255)) >> 3u;
+      uint v5r = uint(clamp(orr, 0, 255)) >> 3u;
+      uint v5g = uint(clamp(og, 0, 255)) >> 3u;
+      uint v5b = uint(clamp(ob, 0, 255)) >> 3u;
+      uint r5 = min(31u, f5r + v5r);
+      uint g5 = min(31u, f5g + v5g);
+      uint b5 = min(31u, f5b + v5b);
+      fragColor = vec4(float(expand5(r5)) / 255.0,
+                       float(expand5(g5)) / 255.0,
+                       float(expand5(b5)) / 255.0, 1.0);
     }
   } else {
+    int r = fr + orr;
+    int g = fg + og;
+    int b = fb + ob;
     fragColor = vec4(float(clamp(r, 0, 255)) / 255.0,
                      float(clamp(g, 0, 255)) / 255.0,
                      float(clamp(b, 0, 255)) / 255.0, 1.0);
