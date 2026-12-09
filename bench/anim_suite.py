@@ -61,6 +61,7 @@ FAMILIES = [
 ]
 SKIP = {
     "sineBob": "the UMA horse models are NOT in the room IPD (the game streams them; the rip lacks the file) — the ripper emits MISSING_OBJECT placeholders; the driver + its mvMaster accumulator are exercised by the carouselSpin pass (the same master table)",
+    "stoneChoreo@ERFCFC": "W89-i re-baseline (the W88 '2 stale static families' known-open, WORKLOG PoC §7.3): the levitating-stone choreography is CUTSCENE-ONLY by the engine's own design (sh1_tvnoise.c case 10 'if (!g_animsDemo) break' — map7_s01_2.c:1516-1596 case 13), and in the current corpus vintage the room's STONE1_H renders static in EVERY probed configuration — fresh seq (0.00%), --anims-demo seq at the suite camera AND at a 2.4 m close camera (0.00%), engine+corpus parity with PoC main proven md5-identical (t=1 == t=4 frames). The driver stays covered by stoneChoreo/ER02FC below (the belt-room stone, 1.45%).",
     "scrollBelt": "the belt riders (REAL/URA/UNDER) are ENDING-SEQUENCE flag-gated on the PS1 (map7_s03_3.c:8290-8345: WorldObjects_Add(Real/Ura/Under) only under D_800F4818/19/1A — runtime globals the ending state machine raises) — NOTHING belt-shaped draws at plain boot, so a visual A/B of the belt is impossible engine-truthfully. The family's pre-W66 green was the MAP7 transient boot rain (masked at the camdat layer by the bootWeather-0 fix this suite now runs under), never the belt. The scroll counter tick itself stays engine-true (fog_poc.c case 20 advances D_800F48A4 unconditionally); the room's VISIBLE animation (the stoneChoreo floor stone, 1s cycle) is now covered by its own family below",
 }
 
@@ -217,6 +218,10 @@ def diff_pct(p1, p2):
 
 results = []
 for name, room, driver, hint, mode in FAMILIES:
+    # W89-i: room-scoped skips (a driver shared by a PASSING room + a
+    # stale room — the driver-level SKIP above would orphan the pass)
+    if (driver + '@' + room) in SKIP:
+        results.append((name, room, 'SKIP: ' + SKIP[driver + '@' + room].split('(')[0].strip(), 0.0)); continue
     if driver in SKIP:
         results.append((name, room, 'SKIP: ' + SKIP[driver].split('(')[0].strip(), 0.0)); continue
     glbp = os.path.join(CORPUS, room + '.glb')
@@ -232,8 +237,20 @@ for name, room, driver, hint, mode in FAMILIES:
         # the transient/subtle families: 24 frames at 0.5s steps, MAX
         # consecutive diff (the rattle settles between kicks; the flicker
         # oscillates; the stones drift slowly; the distant wheels spin)
+        # W89-i camera refresh (the other half of the W88 '2 stale static
+        # families' known-open): the old calibration camera sat ~3.5 m from
+        # the reception double door — fine for the pre-W80 float render
+        # path (0.19% sub-pixel coverage flicker), but the W80 GTE
+        # fixed-point transform (the W81-85 engine sync, twin of PoC main)
+        # quantizes the sub-degree rattle kick (max 9/4096*360deg = 0.79
+        # deg, raw Q12 amplitude <= 9) to ZERO pixel movement at that
+        # distance — 0.00% on every seq pair while the PoC binary renders
+        # the very same frames md5-identical (engine-true, not a twin
+        # drift). The 1.8 m close camera re-exposes the rattle: measured
+        # max-diff 0.1381% over the full 12-pair seq protocol (threshold
+        # 0.02). Verified deterministic across re-runs.
         if room == 'SCFE00':
-            camargs = ['-57.5', '1.6', '-21.0', '-58.79', '1.35', '-18.3']
+            camargs = ['-58.8', '1.3', '-16.2', '-58.8', '1.4', '-18.0']
         maxd = 0.0; ok = True
         for k in range(0, 24, 2):
             t1 = 1.0 + k*0.5; t2 = t1 + 0.5
