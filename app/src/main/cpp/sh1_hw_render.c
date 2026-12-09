@@ -2392,14 +2392,19 @@ static void hw_replay_sprites(Frame *fb, const Renderer *R) {
             if (s->tri0 >= 0 && s->tri0 < g_nFxPrims) {
                 const FxPrim *fp = &g_fxPrims[s->tri0];
                 if (fp->kind == 2)
+                    /* W88-h (twin): the engine's blitters gained the
+                     * quantize/dither pair — this replay arm passes the
+                     * SAME R->opts.ps1/R->dither gates the SW OT walk's
+                     * kind-6 arm (sh1_water.c render_frame) passes. */
                     fx_water_glint_blit(fb, fp->x[0], fp->y[0],
                                         fp->c[0][0], fp->c[1][0],
-                                        fp->c[2][0]);
+                                        fp->c[2][0], R->opts.ps1, R->dither);
                 else
                     fx_blit_gouraud_tri(fb, fp->x[0], fp->y[0], fp->c[0],
                                        fp->x[1], fp->y[1], fp->c[1],
                                        fp->x[2], fp->y[2], fp->c[2],
-                                       fp->kind, fp->depthM);
+                                       fp->kind, fp->depthM,
+                                       R->opts.ps1, R->dither);
             }
         }
     }
