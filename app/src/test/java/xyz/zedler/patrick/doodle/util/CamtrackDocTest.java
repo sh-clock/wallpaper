@@ -31,7 +31,8 @@ import org.junit.Test;
  * the native Camtrack editor's data core — NO data loss, NO schema
  * corruption for v13 camdats. The test resources carry the SHIPPED
  * camdat_v13.json (the reference editor's own output; md5
- * 3956260e2d39fabe7c66cfa0f037e8ea).
+ * 4500968d20f128d5294db3e3b87c6a6b — regenerated with the W89-f
+ * per-track lensFlare doc paragraphs; was 3956260e2d39fabe7c66cfa0f037e8ea).
  */
 public class CamtrackDocTest {
 
@@ -94,6 +95,7 @@ public class CamtrackDocTest {
       Assert.assertEquals(ta.loopMode, tb.loopMode);
       Assert.assertEquals(ta.lookMode, tb.lookMode);
       Assert.assertEquals(ta.weatherTarget, tb.weatherTarget);
+      Assert.assertEquals(ta.lensFlare, tb.lensFlare);
       Assert.assertEquals(ta.envDay, tb.envDay);
       Assert.assertEquals(ta.envNight, tb.envNight);
       Assert.assertEquals(ta.speedMS, tb.speedMS, 0);
@@ -224,6 +226,50 @@ public class CamtrackDocTest {
     Assert.assertFalse(out.contains("\"weatherTarget\":"));
     Assert.assertFalse(out.contains("\"envDay\":"));
     Assert.assertFalse(out.contains("\"envNight\":"));
+    Assert.assertFalse(out.contains("\"lensFlare\":"));
+  }
+
+  @Test
+  public void perTrackLensFlareClampsRoundTrip() {
+    // W89-f: the per-track lens flare — the optionalClamp 0..5 parse (the
+    // env-level field's domain), the hostile clamps, the strict-number
+    // drop, the absent-omitted export, and the parse(serialize(x))
+    // round-trip — the twins' mirror of the PoC's JS/C sanitizer pair.
+    String json = "{\"models\":[{\"file\":\"a.glb\",\"tracks\":["
+        + "{\"type\":\"line\",\"start\":[0,1,0],\"end\":[1,1,0],\"speedMS\":2,\"lookMode\":\"path\",\"lensFlare\":99},"
+        + "{\"type\":\"line\",\"start\":[0,1,0],\"end\":[1,1,0],\"speedMS\":2,\"lookMode\":\"path\",\"lensFlare\":-3},"
+        + "{\"type\":\"line\",\"start\":[0,1,0],\"end\":[1,1,0],\"speedMS\":2,\"lookMode\":\"path\",\"lensFlare\":\"3\"},"
+        + "{\"type\":\"line\",\"start\":[0,1,0],\"end\":[1,1,0],\"speedMS\":2,\"lookMode\":\"path\",\"lensFlare\":null},"
+        + "{\"type\":\"line\",\"start\":[0,1,0],\"end\":[1,1,0],\"speedMS\":2,\"lookMode\":\"path\"},"
+        + "{\"type\":\"line\",\"start\":[0,1,0],\"end\":[1,1,0],\"speedMS\":2,\"lookMode\":\"path\",\"lensFlare\":4}"
+        + "]}]}";
+    CamtrackDoc doc = CamtrackDoc.parse(json);
+    List<CamtrackDoc.Track> ts = doc.models.get(0).tracks;
+    Assert.assertEquals(6, ts.size());
+    Assert.assertEquals(Integer.valueOf(5), ts.get(0).lensFlare);   // 99 -> 5
+    Assert.assertEquals(Integer.valueOf(0), ts.get(1).lensFlare);   // -3 -> 0
+    Assert.assertNull(ts.get(2).lensFlare);                          // "3" -> dropped
+    Assert.assertNull(ts.get(3).lensFlare);                          // null -> dropped
+    Assert.assertNull(ts.get(4).lensFlare);                          // absent -> dropped
+    Assert.assertEquals(Integer.valueOf(4), ts.get(5).lensFlare);   // 4 kept
+    // the export emits ONLY the authored ones, clamped (the fixed-point
+    // round-trip keeps them verbatim)
+    String out = doc.serialize();
+    Assert.assertTrue(out.contains("\"lensFlare\": 5"));
+    Assert.assertTrue(out.contains("\"lensFlare\": 0"));
+    Assert.assertTrue(out.contains("\"lensFlare\": 4"));
+    // exactly three lensFlare keys (5 + 0 + 4): the dropped ones stay out
+    Assert.assertEquals(3, out.split("\"lensFlare\":", -1).length - 1);
+    // parse(serialize(x)) keeps every verdict (the lossless round-trip)
+    CamtrackDoc again = CamtrackDoc.parse(out);
+    List<CamtrackDoc.Track> tb = again.models.get(0).tracks;
+    Assert.assertEquals(Integer.valueOf(5), tb.get(0).lensFlare);
+    Assert.assertEquals(Integer.valueOf(0), tb.get(1).lensFlare);
+    Assert.assertNull(tb.get(2).lensFlare);
+    Assert.assertNull(tb.get(3).lensFlare);
+    Assert.assertNull(tb.get(4).lensFlare);
+    Assert.assertEquals(Integer.valueOf(4), tb.get(5).lensFlare);
+    Assert.assertEquals(out, again.serialize());
   }
 
   @Test
