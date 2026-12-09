@@ -105,7 +105,18 @@ public final class CamtrackDoc {
       + " from the World & Weather panel in v1) ride with each models[] entry for the consuming program; the full world"
       + " env also rides as models[].env { pair:[A,B] (MAP_EFFECTS_INFOS indices 0..20), weatherTarget 0..8 (sharedFunc"
       + "_800D0B18 arg), bootWeather -1..6, lensFlare 0..5, flashlightOn, psxWobble, dither, particles, engine }. durat"
-      + "ionSec is informational (one playback cycle). Per-track weather (v12): models[].tracks[].weatherTarget (0..8, "
+      + "ionSec is informational (one playback cycle). "
+      + "Per-track lens flare (W89-f): models[].tracks[].lensFlare (0..5, optional, strict number — the e_LensFlare"
+      + "Type domain) is the lens flare THE TRACK carries; absent = the existing inheritance (no implicit change to"
+      + " any saved camdat). The engine resolves a tier ladder, highest first: the CLI --lensflare > the per-track"
+      + " lensFlare > the model env lensFlare > the PR#328 fixCam inheritance (the ACTIVE track's resolved fixCam"
+      + " carries its room camera's own flare) > the --vcam per-frame road read > the engine default 0 (ambient-"
+      + "only). Custom flare path (unmodeled): LensFlareType_Custom (1) is in-game the CUTSCENE-driven flare — the"
+      + " light direction from g_SysWork.lightRotation, the light POSITION from the lensFlareBoneCoord BONE"
+      + " (func_8003F4DC effects.c:493-570, :516; Game_FlashlightAttribsSet effects.c:211-219; event scripts"
+      + " NULL/redirect it, e.g. map7_s02_2.c:1841-1842; the NULL-road fallback screen/data.c:29). The bone half"
+      + " rides the cutscene/CHARA loader work; the --userlight free-world light is the current stand-in. "
+      + "Per-track weather (v12): models[].tracks[].weatherTarget (0..8, "
       + "optional, strict number) is the weather THE TRACK carries — the sharedFunc_800D0B18 argument, resolved track >"
       + " model env when present. Consumers apply it through the engine's own 512-tick sine cross-fade (the authentic r"
       + "untime transition); the CamTrack v12 EDITOR previews it INSTANTLY (no cross-fade) DAY/NIGHT ENVIRONMENTS (v13)"
@@ -189,6 +200,14 @@ public final class CamtrackDoc {
 
     /** null = absent: inherit the model env default (the editor rule) */
     public Integer weatherTarget;
+    /** W89-f (the §6.3 item 2 spec): the PER-TRACK LENS FLARE — the
+     * e_LensFlareType domain 0..5 (view/enums.h:6-13). null = absent: the
+     * engine's tier ladder stands (the model env lensFlare, then the
+     * PR#328 fixCam inheritance — the ACTIVE track's resolved fixCam
+     * carries its room camera's own flare); a number is the track's OWN
+     * flare, resolved above the fixCam inheritance (PoC sh1_main.c
+     * W89-f fold). The clamp mirrors the env-level field (0..5). */
+    public Integer lensFlare;
     /** v13 per-track day env override; null = inherit the model preset */
     public Integer envDay;
     /** v13 per-track night env override; null = inherit the model preset */
@@ -744,6 +763,11 @@ public final class CamtrackDoc {
      * 7008, the C track parse sh1_camdat.c:225-236) — an authored -1 means
      * "nothing armed, the boot recipe persists" and must round-trip. */
     tr.weatherTarget = optionalClamp(raw, "weatherTarget", -1, 8);
+    /* W89-f: the per-track lens flare — optionalClamp 0..5, the same
+     * strict-number rule as the weatherTarget pair above (camtrack.html
+     * sanitizeTrack's typeof-number + isFinite; the C twin sh1_camdat.c
+     * camdat_load_track mirrors the :553-557 env parse's clamp). */
+    tr.lensFlare = optionalClamp(raw, "lensFlare", 0, 5);
     tr.envDay = optionalClamp(raw, "envDay", 0, 20);
     tr.envNight = optionalClamp(raw, "envNight", 0, 20);
     tr.fixCam = optionalClamp(raw, "fixCam", -1, 999);
@@ -1125,6 +1149,12 @@ public final class CamtrackDoc {
       o.put("weatherTarget",
           (double) clampInt(tr.weatherTarget, -1, 8));
     }
+    if (tr.lensFlare != null) {
+      /* W89-f: emitted only when authored (the JS twin trackToJSON's
+       * `if (tr.lensFlare != null)`; clamp 0..5 like the env-level
+       * field, CamtrackDoc :995-996's twin) */
+      o.put("lensFlare", (double) clampInt(tr.lensFlare, 0, 5));
+    }
     if (tr.envDay != null) {
       o.put("envDay", (double) clampInt(tr.envDay, 0, 20));
     }
@@ -1184,6 +1214,7 @@ public final class CamtrackDoc {
     t.fovDeg = 60;
     t.lazyRateDegS = 25;
     t.weatherTarget = null;
+    t.lensFlare = null;   /* W89-f: per-track lens flare — null = inherit */
     switch (type) {
       case TYPE_LINE: {
         double dx = Math.max(s[0] * 0.3, 0.5);
