@@ -1074,18 +1074,36 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
             float wx = sh_particle_pos_q8_snap((float)(S->boxX + p->pos[0])) * (1.0f / 4096.0f);
             float wy = S->datumM - sh_particle_pos_q8_snap((float)(p->pos[1])) * (1.0f / 4096.0f);
             float wz = sh_particle_pos_q8_snap((float)(S->boxZ + p->pos[2])) * (1.0f / 4096.0f);
+            /* W89-i2 (the W80-a3 twin port, == the SW walk sh1_water.c:2313-
+             * 2337 — the same class as the W87-V4 fire/glass seam ports): with
+             * G the flake center is the console's own rtps (particle.c:2024-
+             * 2032: gte_ldv0(Q12_TO_Q8(p)), gte_rtps, gte_stsxy, gte_stszotz)
+             * with the world view matrix (particle.c:879-885): the integer
+             * SXY2 center-relative + the Q8 SZ3; NO cw/depth guard (the
+             * engine has none — the zHalf bucket cull below is its own
+             * test; a behind-camera flake is SZ3 = 0 -> zHalf = 0 -> dropped
+             * there). The float path keeps its guards + the ps1 snap. */
+            float sx, sy, depth;
+            if (gteViewP) {
+                int32_t sx2, sy2, sz3;
+                gte_rtps_world(&sx2, &sy2, &sz3, gteViewP, wx, wy, wz);
+                sx = (GTE_SCREEN_CX + (float)sx2) * R->enginePixScale;
+                sy = (GTE_SCREEN_CY + (float)sy2) * R->enginePixScaleY;
+                depth = (float)sz3 * (1.0f / 256.0f);
+            } else {
             float cx = viewProj.m[0]*wx + viewProj.m[4]*wy + viewProj.m[8]*wz  + viewProj.m[12];
             float cy = viewProj.m[1]*wx + viewProj.m[5]*wy + viewProj.m[9]*wz  + viewProj.m[13];
             float cw = viewProj.m[3]*wx + viewProj.m[7]*wy + viewProj.m[11]*wz + viewProj.m[15];
             if (cw <= 1e-6f) continue;
             float vz = view.m[2]*wx + view.m[6]*wy + view.m[10]*wz + view.m[14];
-            float depth = -vz;
+            depth = -vz;
             if (depth <= 0.05f) continue;
             float ndcX = cx / cw, ndcY = cy / cw;
-            float sx = (ndcX + 1.0f) * 0.5f * (float)fb->w;
-            float sy = (1.0f - (ndcY + 1.0f) * 0.5f) * (float)fb->h;
+            sx = (ndcX + 1.0f) * 0.5f * (float)fb->w;
+            sy = (1.0f - (ndcY + 1.0f) * 0.5f) * (float)fb->h;
             if (R->opts.ps1)
                 gte_snap_screen(&sx, &sy, R->enginePixScale, R->enginePixScaleY);
+            }
 
             /* GTE: SZ = Q8 view depth (256/m); OTZ (stszotz) = SZ>>2 = 64/m;
              * w10 (V44 D-2): stszotz is an arithmetic >>2 (truncate) — no +0.5 */
@@ -1181,7 +1199,25 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
             float ty = S->datumM - sh_particle_pos_q8_snap((float)(p->pos1[1])) * (1.0f / 4096.0f);
             float tz = sh_particle_pos_q8_snap((float)(S->boxZ + p->pos1[2])) * (1.0f / 4096.0f);
             /* project the TAIL first (the engine's first rtps — its OTZ
-             * becomes the depth), then the HEAD                              */
+             * becomes the depth), then the HEAD. W89-i2 (the W80-a3 twin
+             * port, == the SW walk sh1_water.c:2418-2471): with G both are
+             * the console's own rtps pair (particle.c:2780-2795 — the
+             * two gte_ldv0/gte_rtps/gte_stsxy of the streak; NO cw/
+             * depth guard: the engine's own per-branch zHalf culls below
+             * are the tests, SZ3 = 0 -> zHalf = 0 -> dropped). The float
+             * path keeps its guards + the ps1 snap. */
+            float tsx, tsy, hsx, hsy, tDepth, hDepth;
+            if (gteViewP) {
+                int32_t sx2, sy2, sz3;
+                gte_rtps_world(&sx2, &sy2, &sz3, gteViewP, tx, ty, tz);
+                tsx = (GTE_SCREEN_CX + (float)sx2) * R->enginePixScale;
+                tsy = (GTE_SCREEN_CY + (float)sy2) * R->enginePixScaleY;
+                tDepth = (float)sz3 * (1.0f / 256.0f);
+                gte_rtps_world(&sx2, &sy2, &sz3, gteViewP, hx, hy, hz);
+                hsx = (GTE_SCREEN_CX + (float)sx2) * R->enginePixScale;
+                hsy = (GTE_SCREEN_CY + (float)sy2) * R->enginePixScaleY;
+                hDepth = (float)sz3 * (1.0f / 256.0f);
+            } else {
             float tcx = viewProj.m[0]*tx + viewProj.m[4]*ty + viewProj.m[8]*tz  + viewProj.m[12];
             float tcy = viewProj.m[1]*tx + viewProj.m[5]*ty + viewProj.m[9]*tz  + viewProj.m[13];
             float tcw = viewProj.m[3]*tx + viewProj.m[7]*ty + viewProj.m[11]*tz + viewProj.m[15];
@@ -1191,15 +1227,16 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
             if (tcw <= 1e-6f || hcw <= 1e-6f) continue;
             float tvz = view.m[2]*tx + view.m[6]*ty + view.m[10]*tz + view.m[14];
             float hvz = view.m[2]*hx + view.m[6]*hy + view.m[10]*hz + view.m[14];
-            float tDepth = -tvz, hDepth = -hvz;
+            tDepth = -tvz; hDepth = -hvz;
             if (tDepth <= 0.05f || hDepth <= 0.05f) continue;
-            float tsx = ((tcx / tcw) + 1.0f) * 0.5f * (float)fb->w;
-            float tsy = (1.0f - ((tcy / tcw) + 1.0f) * 0.5f) * (float)fb->h;
-            float hsx = ((hcx / hcw) + 1.0f) * 0.5f * (float)fb->w;
-            float hsy = (1.0f - ((hcy / hcw) + 1.0f) * 0.5f) * (float)fb->h;
+            tsx = ((tcx / tcw) + 1.0f) * 0.5f * (float)fb->w;
+            tsy = (1.0f - ((tcy / tcw) + 1.0f) * 0.5f) * (float)fb->h;
+            hsx = ((hcx / hcw) + 1.0f) * 0.5f * (float)fb->w;
+            hsy = (1.0f - ((hcy / hcw) + 1.0f) * 0.5f) * (float)fb->h;
             if (R->opts.ps1)
                 gte_snap_screen(&tsx, &tsy, R->enginePixScale, R->enginePixScaleY),
                 gte_snap_screen(&hsx, &hsy, R->enginePixScale, R->enginePixScaleY);
+            }
             /* GTE SZ = Q8 view depth; OTZ (stszotz) = SZ>>2 -> 64/m; the
              * engine's STREAK/DRIP depth comes from the FIRST projection
              * (the tail); the SPLASH overrides bucket/clut/depth with its
@@ -1265,6 +1302,24 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                     float wx = sh_particle_pos_q8_snap((float)(S->boxX + p->pos[0] + sgn[k][0] * c)) * (1.0f / 4096.0f);
                     float wy = hy;   /* the engine uses pos.vy for all 4 */
                     float wz = sh_particle_pos_q8_snap((float)(S->boxZ + p->pos[2] + sgn[k][1] * c)) * (1.0f / 4096.0f);
+                    /* W89-i2 (the W80-a3 twin port, == the SW walk
+                     * sh1_water.c:2528-2549): with G each corner is the
+                     * console's own rtps (the engine's 4 gte_ldv0/gte_rtps/
+                     * gte_stsxy, particle.c:2907-2932) — NO per-corner cw
+                     * guard (the engine's cull is the corner-0 zHalf test
+                     * below); the float path keeps its guards + the ps1
+                     * snap. */
+                    if (gteViewP) {
+                        int32_t sx2, sy2, sz3;
+                        gte_rtps_world(&sx2, &sy2, &sz3, gteViewP, wx, wy, wz);
+                        if (k == 0)
+                            cDepth = (float)sz3 * (1.0f / 256.0f);
+                        cx[k] = (int)((GTE_SCREEN_CX + (float)sx2)
+                                      * R->enginePixScale);
+                        cy[k] = (int)((GTE_SCREEN_CY + (float)sy2)
+                                      * R->enginePixScaleY);
+                        continue;
+                    }
                     if (k == 0) {
                         /* v43 (E-11-3/E-16-3) engine :2911-2919 — corner 0
                          * is the splash's FIRST rtps; its stszotz is the
