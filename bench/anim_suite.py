@@ -41,11 +41,22 @@ FAMILIES = [
     ("tvNoise/TV wall",                "SPU0401", "tvNoise",      None, "ab"),
     ("spinRng",                        "THRF906",  "spinRng", None, "seq"),
     ("dampedSwing",                    "THRF9FD", "dampedSwing",  None, "ab"),
+    # W89 suitefix: doorRattle's camera is the per-room VERIFIED override in
+    # the seq branch below (the east-side v43 camera went stale — see there).
     ("doorRattle/SCFE00",              "SCFE00",  "doorRattle",   "TOBIRA00", "seq"),
     ("kickSwing",                      "SUFE00",  "kickSwing",    None, "ab"),
     ("slideDoor/ERFDFE",               "ERFDFE",  "slideDoor",    None, "ab"),
     ("slideDoor/HP0100",               "HP0100",  "slideDoor",    None, "ab"),
-    ("stoneChoreo/ERFCFC",             "ERFCFC",  "stoneChoreo",  "STONE1_H", "seq"),
+    # W89 suitefix: no node hint — target the ANIM's authored base (the
+    # driver-pos fallback), not STONE1_H's mesh-emission spot. The W86 corpus
+    # re-rip (b7833cc, the v40 static WorldObjects catalog) added the static
+    # STONE3_H + KUBOMI_H emissions to this room; the node-hint camera aimed
+    # at the emission spot (-142.15, -1.92, 140.55) where the choreography
+    # never draws (sh1x_anim_apply REPLACES the posed item's translation with
+    # the live path x=-139.5, y 1.35->0.05, z 140.6->140.0), so the family
+    # read static (0.00%) against the current corpus. The anim-pos camera
+    # sees the slide->drop->wobble->tumble (0.45% max-diff, best pair 2.0/2.5).
+    ("stoneChoreo/ERFCFC",             "ERFCFC",  "stoneChoreo", None, "seq"),
     ("stoneChoreo/ER02FC (the belt-room stone)", "ER02FC", "stoneChoreo", "REAL_HID", "seq"),
     ("binSpin",                        "ER03FD",  "binSpin",      None, "ab"),
     ("gravityScatter",                 "ER01FE",  "gravityScatter",None, "boot"),
@@ -232,8 +243,21 @@ for name, room, driver, hint, mode in FAMILIES:
         # the transient/subtle families: 24 frames at 0.5s steps, MAX
         # consecutive diff (the rattle settles between kicks; the flicker
         # oscillates; the stones drift slowly; the distant wheels spin)
+        # W89 suitefix: re-pointed at the CURRENT corpus/engine truth — the
+        # WEST corridor view. The v43-era east camera (-57.5, 1.6, -21.0)
+        # stopped seeing the doors: they are occluded from the east by the
+        # locker bank in every post-W66 render (0.00% on ALL 24 pairs for
+        # the W66..W88 corpora alike; the W66-engine render still showed the
+        # rattle there, 0.20% @ t=5.0/5.5 — the east-view change rode an
+        # engine wave, and this twin now byte-matches PoC b6e35f8 per the W88
+        # twin-sync parity, so the SUITE follows the current truth). The
+        # doors visibly rattle from the west (0.53% max-diff; the changed-
+        # pixel bbox is exactly the 0.05x0.46x0.56 m TOBIRA00 leaf projected
+        # at ~1.6 m; the look target is the propAnims base — the same idiom
+        # as PoC's RUN_ANIMS.sh SCFE00 row).
         if room == 'SCFE00':
-            camargs = ['-57.5', '1.6', '-21.0', '-58.79', '1.35', '-18.3']
+            camargs = ['-60.4', '1.4', '-18.0',
+                       '-58.8125', '1.30078125', '-18.01953125']
         maxd = 0.0; ok = True
         for k in range(0, 24, 2):
             t1 = 1.0 + k*0.5; t2 = t1 + 0.5
