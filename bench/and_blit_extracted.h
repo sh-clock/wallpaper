@@ -1,6 +1,6 @@
 /* AUTO-EXTRACTED VERBATIM from sh1_main.c — DO NOT EDIT.
- * crop state:   lines 1183-1193
- * and_blit:     lines 1380-1529
+ * crop state:   lines 1416-1426
+ * and_blit:     lines 1613-1762
  * Regenerate: bench/extract_and_blit.sh
  */
 

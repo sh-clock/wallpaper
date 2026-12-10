@@ -1028,25 +1028,46 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
      * acid's exact worst case (each of the 250 slots a stream with all
      * 18 globs x 2 passes = 36 quads; a spray slot emits 2) and the
      * smoke's 300 single quads, added ONLY while the family is enabled
-     * (the family-less rooms keep the W77-era cap byte-for-byte). The
-     * GLASS family rides the same guarded loops as the SW walk (no
-     * explicit glass headroom upstream either — glass truncates at
-     * nPostCap identically to the SW twin in extreme scenes). */
+     * (the family-less rooms keep the W77-era cap byte-for-byte). */
     int nAcidSmokeCap = 0;
     if (R->acid && R->acid->enabled)
         nAcidSmokeCap += ACID_COUNT_MAX * 36;
     if (R->smoke && R->smoke->enabled)
         nAcidSmokeCap += SMOKE_COUNT_MAX;
+    /* V45 B2-F1 (AUDIT_V45_B2.md F1; VERIFY_V45_V1.md finding 1): the
+     * glass + TV headroom the W77/W89 accounting missed. Glass emits
+     * ONE entry per live shard (the kind-7 collect below, loop bound
+     * only by the FULL cap) up to GLASS_COUNT_MAP0_S01=300 (the cafe
+     * overlay; MAP7_S01 is 250 — reserve the max); the TV paint adds
+     * up to 24 (tvq[24], sh_tvpaint_collect's maxTvq — the seam's
+     * batch-owned g_hwTvq[24], the same count). Both previously
+     * rode the OTHER families' unused reserves — glass consumed
+     * nQuadMax's own headroom 1:1, leaving the mesh collect to write
+     * past the malloc on a full-family scene; TV rode the +65 zone
+     * slack. Added ONLY while the family is present, the acid/smoke
+     * pattern above (the family-less rooms keep the cap byte-for-byte).
+     * (W92-n seam sync: ported VERBATIM from PoC main's #345 / e670b86
+     * src/sh1_water.c:2359-2374 ahead of the wallpaper twin sync — pure
+     * headroom, NO rendered-pixel change on the shipped schema, per the
+     * #345 verifier's probe arithmetic: every reachable family combo
+     * fits the old cap with margin — glass rooms 241, fire rooms 41.) */
+    int nGlassTvCap = 0;
+    if (R->glass && R->glass->enabled)
+        nGlassTvCap += GLASS_COUNT_MAP0_S01;
+    if (sc->sh1x.tvp.hasTv)
+        nGlassTvCap += 24;              /* tvq[24] — TV_SCREENS x gated anims */
     /* W89 (item 3): +112 for the water-FX OT entries (40 kind-8 ripple
      * quads + 72 kind-9 sheet quads = the g_fxWater/g_fxSheet caps). */
     PostEnt *post = (PostEnt *)malloc(sizeof(PostEnt) *
                                       (size_t)(nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX +
-                                               nAcidSmokeCap + 65 + 112));
-    int nPostCap = nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX + nAcidSmokeCap + 65 + 112;   /* W77: + the fire family; W87: + acid/smoke; W89: + the water fx */
+                                               nAcidSmokeCap + nGlassTvCap + 65 + 112));
+    int nPostCap = nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX +
+                   nAcidSmokeCap + nGlassTvCap + 65 + 112;   /* W77: + the fire family; W87: + acid/smoke; W89: + the water fx; W92-n: + glass/TV (PoC #345) */
     /* v43 (the branch-update, twin fog_poc.c:13203-13204 verbatim): the +65
      * headroom (64 FxPrim slots + 1) is the alloc's own worst-case guard —
-     * the TV collect (24 max) + the quad loop's unguarded pushes must stay
-     * under SNOW_COUNT_MAX + 65 like the SW twin. */
+     * the zone collect's pushes must stay under SNOW_COUNT_MAX + 65 like
+     * the SW twin (the TV collect's 24 now ride their own +24 reserve
+     * above — the V45 B2-F1 form). */
 
     if (!xv || !post) { free(xv); free(post); return 0; }
     int nPost = 0, seq = 0;
@@ -2321,7 +2342,8 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
      * AFTER the walk = ON TOP of the water floor (the octagonal blob
      * 'lens effect above the water'). */
     fx_lens_exec(fb, R, cam);
-    fx_water_zone_collect(fb, R, cam, post, &nPost, &seq, nPostCap);
+    fx_water_zone_collect(fb, R, cam, post, &nPost, &seq,
+                          nQuadMax + SNOW_COUNT_MAX + 65 + 112);   /* W92-n: the twin's own narrow cap (sh1_water.c:3748-3749 == PoC :3802-3803) — was nPostCap, the W78 371a569 drift W92-d flagged for the next seam touch */
 
     qsort(post, (size_t)nPost, sizeof(PostEnt), postent_cmp);
 
