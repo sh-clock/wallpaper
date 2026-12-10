@@ -565,6 +565,61 @@ static void sh_env_update_pose(ShEnv *env, v3 camPos, Quat camQ) {
     }
 }
 
+/* v33.8-WP (v10_7 graft): the CLZ helper (func_8003F6F0 deps) */
+static int sh_clz32(unsigned v) {
+    int n = 0;
+    if (!v) return 32;
+    while (!(v & 0x80000000u)) { v <<= 1; n++; }
+    return n;
+}
+
+/* v33.8-WP (v10_7 graft): func_8003F6F0 progress->weight, VERBATIM */
+static int sh_progress_weight(int val, int min, int max) {
+    #define SH_F6F0_BITS     32
+    #define SH_F6F0_VAL_BITS 31
+    #define SH_F6F0_INT_BITS 19
+    int leadingZeros;
+    int shift;
+    if (min < max) {
+        val = clampi(val, min, max);
+    } else if (max < min) {
+        val = clampi(val, max, min);
+    } else {
+        return 4096;
+    }
+    leadingZeros = SH_F6F0_BITS - sh_clz32((unsigned)(max - min));
+    shift = 0;
+    if ((leadingZeros + 12) >= SH_F6F0_VAL_BITS)
+        shift = leadingZeros - SH_F6F0_INT_BITS;
+    shift = clampi(shift, 0, 12);
+    return ((val - min) << (12 - shift)) / ((max - min) >> shift);
+    #undef SH_F6F0_BITS
+    #undef SH_F6F0_VAL_BITS
+    #undef SH_F6F0_INT_BITS
+}
+
+/* v33.8-WP (v10_7 graft): the S32 transition arm (func_8003F170).
+ * W74-a5: __ANDROID__-gated — the ONLY caller is live_apply_env_transition
+ * (sh1_hud.c, the Android Auto-Mode boundary seam), so a plain host-bench
+ * build (bench/build_host_engine.sh, no __ANDROID__) otherwise warns
+ * 'sh_env_transition_start defined but not used'. (sh_clz32 +
+ * sh_progress_weight stay ungated: sh_env_tick calls them on every
+ * platform.) */
+#ifdef __ANDROID__
+static void sh_env_transition_start(ShEnv *env, int presetIdx0, int presetIdx1) {
+    env->isFlashlightUnavailable = (presetIdx0 == presetIdx1);
+    env->envEC[0] = env->env1C[0];     /* field_EC = field_1C (snapshot)  */
+    env->envEC[1] = env->env1C[1];
+    sh_env_entry_from_preset(&env->env84[0], &SH_MAP_EFFECTS_INFOS[presetIdx0]);
+    sh_env_entry_from_preset(&env->env84[1], &SH_MAP_EFFECTS_INFOS[presetIdx1]);
+    env->primType = 1;                 /* PrimitiveType_S32               */
+    env->progressMin = 0;              /* field_8                         */
+    env->progressMax = 409600;         /* field_C = Q12(100.0f)           */
+    env->progressQ12 = env->progressMin;
+    env->transT = 0;                   /* the event step timer restarts   */
+}
+#endif /* __ANDROID__ (the Android Auto-Mode boundary seam is the only caller) */
+
 /* W90c: the in-game brightness option (0..7; settings_reset.c:19 default 3)
  * — see the WorldEnv_Apply knob comment at its use below (--brightness N). */
 static int g_cfgBrightness = 3;
@@ -634,8 +689,25 @@ static void sh_env_tick(ShEnv *env, int dtQ12, v3 camPos, Quat camQ) {
      * idempotent for static pairs, REQUIRED for the dynamic fog above to
      * propagate into the blend). The PoC previously copied only at pair-set
      * time — same result while field_84 never changed; now verbatim.)      */
-    env->env1C[0] = env->env84[0];
-    env->env1C[1] = env->env84[1];
+    /* v33.8-WP (v10_7 graft): Gfx_EffectsUpdate lines 417-428 — the
+     * PrimitiveType_S32 progress blend (the Auto Mode day/night
+     * boundary driver; raised-cosine, map2_s00.c:1358-1366). */
+    if (env->primType == 0) {
+        env->env1C[0] = env->env84[0];
+        env->env1C[1] = env->env84[1];
+    } else {
+        env->transT += dtQ12;                 /* stepData += g_DeltaTime    */
+        int angle = env->transT / 12;         /* Math_Cos(stepData / 12)    */
+        if (angle > 1024) angle = 1024;       /* hold at the quarter turn   */
+        int oneMinusCos = 4096 - sh_math_cos(angle);
+        env->progressQ12 = (int)(((int64_t)409600 * oneMinusCos) >> 12);
+        int weight = sh_progress_weight(env->progressQ12,
+                                        env->progressMin, env->progressMax);
+        sh_env_blend(&env->env1C[0], &env->envEC[0], &env->env84[0], weight);
+        sh_env_blend(&env->env1C[1], &env->envEC[1], &env->env84[1], weight);
+        if (weight >= 4096)
+            env->primType = 0;                /* the engine's own completion */
+    }
 
     sh_env_blend(&env->cur, &env->env1C[0], &env->env1C[1], env->flashlightIntensity);
 
@@ -859,5 +931,11 @@ static void sh_env_sync_live(ShEnv *env, double t, v3 camPos, Quat camQ,
 static void sh_env_reset(ShEnv *env, double t) {
     env->ticksDone = 0;
     env->lastTickT = t;
+    /* v43 WA1-1: restart == fresh boot parity. A fresh LiveApp is
+     * memset to 0 (primType = 0 = PrimitiveType_None); without this
+     * clear a restart mid-blend carries primType/envEC/transT and the
+     * next tick resumes the stale S32 blend (K_R never re-applies a
+     * preset — see 15152-15209).                                   */
+    env->primType = 0;                 /* cancel any in-flight S32 blend    */
 }
 

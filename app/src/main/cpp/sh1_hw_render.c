@@ -19,19 +19,23 @@
  *   only by OPAQUE non-hole fragments, exactly raster_tri's
  *   `if (pass == RP_OPAQUE) fb->z[pi] = z`), then READS BACK into
  *   fb->rgb/fb->z, and the engine's own CPU tail runs VERBATIM: the
- *   deferred sprite blits (z-tested against the readback z, in their OT
- *   order), the WorldGfx_2dEffectsDraw brightness overlay, g_dbgFrame.
+ *   deferred sprite blits (in their OT order — the W89 form: no
+ *   per-pixel z-gates, the walk's OT order alone occludes them), the
+ *   WorldGfx_2dEffectsDraw brightness overlay, g_dbgFrame.
  *   Presentation (live_draw_overlay -> fb_to_argb -> and_blit) is the
  *   engine's untouched code in every backend.
  *
  * KNOWN DIVERGENCE CLASSES (both MEASURED by the v9.9 desktop harness,
  * not assumed): (1) the GL/Vulkan fill-rule residue (the CPU rasterizer
  * double-covers shared edges; a fixed-function GPU cannot); (2) sprite
- * z-ordering: the CPU blits test the FINAL z (all opaque quads drawn)
- * instead of z-as-of-sprite-OT-position — diverges only where a
- * nearer-OT-bucket covering quad has interpolated z FARTHER than the
- * sprite's depth at that pixel, or where a later STP/BLEND quad would
- * have painted over a farther sprite. Bounded to sprite-covered pixels.
+ * z-ordering (the W89 form): the deferred CPU blits composite over ALL
+ * GPU-batched quads (the readback happens after the whole batch)
+ * instead of only the farther ones — a deferred entry paints over the
+ * NEARER OT entries (incl. later STP/BLEND quads) the engine's
+ * far->near walk would have drawn AFTER it, i.e. over it. Bounded to
+ * sprite-covered pixels. (The pre-W89 text — "the blits test the FINAL
+ * z instead of z-as-of-sprite-OT-position" — described the retired
+ * depthM/fb->z per-pixel gates; W89 removed them.)
  * (A former undisclosed third class — the DDA anchor KX/KY int32
  * pre-quantization, which drifted the DDA up to 0.078 engine px at
  * fractional-scale resolutions — was CLOSED by the v45 audit H-1 fix:
@@ -102,8 +106,12 @@ HwBatch g_hwBatch;
 typedef struct {
     int kind;              /* 1 snow, 2/4 rain streak/drip, 3 splash,
                             * 5 TV paint quad (tri0 = g_hwTvq index),
-                            * 7 fire quad (W77 — fdraw)               */
-    int tri0;              /* kind 5: the tvq[] index (SW: post[bi].tri0) */
+                            * 6 water ring/glint (v43, tri0 = g_fxPrims
+                            * index), 7 fire quad (W77 — fdraw),
+                            * 8/9 the W89 water-FX quads (tri0 = the
+                            * g_fxWater / g_fxSheet entry index)      */
+    int tri0;              /* kind 5: the tvq[] index (SW: post[bi].tri0);
+                            * kinds 6/8/9: the engine-global pool index */
     SnowFlakeDraw fd;
     RainFlakeDraw rfd;
     FireDraw fdraw;        /* W77: kind 7 (the SW PostEnt.fdraw twin)   */
@@ -800,18 +808,23 @@ static void hw_push_tri(const RVert *vA, const RVert *vB, const RVert *vC,
  * position (after the quad collection, before the OT walk sort) — the
  * caustic ring + the glint join post[] at the ENGINE OT buckets 641/639;
  * their blits (kind 6) are DEFERRED to hw_replay_sprites like the
- * weather/TV sprites — both blits z-gate against fb->z themselves
- * (fx_blit_gouraud_tri's depthM gate / the glint's 20.0625 m gate), and
- * the readback z (nearest opaque) reproduces the walk-time opaque
- * occlusion; the documented sprite divergence class (nearer STP/BLEND
- * quads painting over a farther entry) bounds the residue. The FxPrim
- * array is the engine's own global (g_fxPrims/g_nFxPrims) — stable from
- * the collect until the next frame's collect, so the replay reads it
- * directly (no batch-owned copy). (2) The TAIL: fx_pass +
- * sh1x_water_fx_draw + the FOGPOC_FXDBG dump run between the sprite
- * replay and the brightness overlay — exactly the SW's post-walk
- * position (lens flare sprites + the water FX over geometry, under the
- * overlay). The stale v9.x copy had neither: no fx_pass, no water FX,
+ * weather/TV sprites. W89 (item 3, the seam port) RETIRED the
+ * per-pixel fb->z draw gates the deferred arms once leaned on — the
+ * blitters no longer read fb->z (the OT order alone occludes them; the
+ * documented sprite divergence class — a deferred entry composites
+ * over ALL GPU-batched quads instead of only the farther ones — bounds
+ * the residue). The FxPrim array is the engine's own global
+ * (g_fxPrims/g_nFxPrims) — stable from the collect until the next
+ * frame's collect, so the replay reads it directly (no batch-owned
+ * copy); the W89 water-FX pools (g_fxWater/g_nFxWater,
+ * g_fxSheet/g_nFxSheet) follow the same rule. (2) The TAIL: fx_pass +
+ * the FOGPOC_FXDBG dump run between the sprite replay and the
+ * brightness overlay — exactly the SW's post-walk position (lens
+ * flare sprites over geometry, under the overlay). W89 retired the
+ * v32 water-FX tail paint (the deleted sh1x_water_fx_draw): the water
+ * FX ride the OT walk as PostEnt kinds 8/9 (sh1x_water_fx_collect,
+ * below) and replay through hw_replay_sprites like every other CPU
+ * blit. The stale v9.x copy had neither: no fx_pass, no water FX,
  * no ring/glint — lens flare, water shimmer and the S18 water
  * particles were absent from both hardware backends.
  * v43 re-port (WA2-3): the v36 TV paint block (sh_tvpaint_collect at the
@@ -1015,23 +1028,46 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
      * acid's exact worst case (each of the 250 slots a stream with all
      * 18 globs x 2 passes = 36 quads; a spray slot emits 2) and the
      * smoke's 300 single quads, added ONLY while the family is enabled
-     * (the family-less rooms keep the W77-era cap byte-for-byte). The
-     * GLASS family rides the same guarded loops as the SW walk (no
-     * explicit glass headroom upstream either — glass truncates at
-     * nPostCap identically to the SW twin in extreme scenes). */
+     * (the family-less rooms keep the W77-era cap byte-for-byte). */
     int nAcidSmokeCap = 0;
     if (R->acid && R->acid->enabled)
         nAcidSmokeCap += ACID_COUNT_MAX * 36;
     if (R->smoke && R->smoke->enabled)
         nAcidSmokeCap += SMOKE_COUNT_MAX;
+    /* V45 B2-F1 (AUDIT_V45_B2.md F1; VERIFY_V45_V1.md finding 1): the
+     * glass + TV headroom the W77/W89 accounting missed. Glass emits
+     * ONE entry per live shard (the kind-7 collect below, loop bound
+     * only by the FULL cap) up to GLASS_COUNT_MAP0_S01=300 (the cafe
+     * overlay; MAP7_S01 is 250 — reserve the max); the TV paint adds
+     * up to 24 (tvq[24], sh_tvpaint_collect's maxTvq — the seam's
+     * batch-owned g_hwTvq[24], the same count). Both previously
+     * rode the OTHER families' unused reserves — glass consumed
+     * nQuadMax's own headroom 1:1, leaving the mesh collect to write
+     * past the malloc on a full-family scene; TV rode the +65 zone
+     * slack. Added ONLY while the family is present, the acid/smoke
+     * pattern above (the family-less rooms keep the cap byte-for-byte).
+     * (W92-n seam sync: ported VERBATIM from PoC main's #345 / e670b86
+     * src/sh1_water.c:2359-2374 ahead of the wallpaper twin sync — pure
+     * headroom, NO rendered-pixel change on the shipped schema, per the
+     * #345 verifier's probe arithmetic: every reachable family combo
+     * fits the old cap with margin — glass rooms 241, fire rooms 41.) */
+    int nGlassTvCap = 0;
+    if (R->glass && R->glass->enabled)
+        nGlassTvCap += GLASS_COUNT_MAP0_S01;
+    if (sc->sh1x.tvp.hasTv)
+        nGlassTvCap += 24;              /* tvq[24] — TV_SCREENS x gated anims */
+    /* W89 (item 3): +112 for the water-FX OT entries (40 kind-8 ripple
+     * quads + 72 kind-9 sheet quads = the g_fxWater/g_fxSheet caps). */
     PostEnt *post = (PostEnt *)malloc(sizeof(PostEnt) *
                                       (size_t)(nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX +
-                                               nAcidSmokeCap + 65));
-    int nPostCap = nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX + nAcidSmokeCap + 65;   /* W77: + the fire family; W87: + acid/smoke */
+                                               nAcidSmokeCap + nGlassTvCap + 65 + 112));
+    int nPostCap = nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX +
+                   nAcidSmokeCap + nGlassTvCap + 65 + 112;   /* W77: + the fire family; W87: + acid/smoke; W89: + the water fx; W92-n: + glass/TV (PoC #345) */
     /* v43 (the branch-update, twin fog_poc.c:13203-13204 verbatim): the +65
      * headroom (64 FxPrim slots + 1) is the alloc's own worst-case guard —
-     * the TV collect (24 max) + the quad loop's unguarded pushes must stay
-     * under SNOW_COUNT_MAX + 65 like the SW twin. */
+     * the zone collect's pushes must stay under SNOW_COUNT_MAX + 65 like
+     * the SW twin (the TV collect's 24 now ride their own +24 reserve
+     * above — the V45 B2-F1 form). */
 
     if (!xv || !post) { free(xv); free(post); return 0; }
     int nPost = 0, seq = 0;
@@ -1389,6 +1425,32 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
             }
         }
         if (R->snowDump) fprintf(R->snowDump, "frame end nFlake=%d\n", nFlake);
+    }
+
+    /* W89 (item 3 of the W88 §9 list): the water-FX collect — the
+     * engine adds this family in func_8005E89C (game_sys_states.c:184,
+     * right after the weather update at :168): the map5_s00 waterRipple
+     * rides the map-overlay func_90 slot (env_effects.c:639, case 32 ->
+     * func_800CB25C), the school-water sheets + the waterfall droplets
+     * ride the water.c drawers (water.c:439/:698) of the same dispatch
+     * — so on an OT bucket tie the LIFO walk draws the LATER-AddPrim'd
+     * weather/mesh prims FIRST (below) and the water fx LAST (on top),
+     * exactly like the engine's AddPrim chain order (first-added draws
+     * last = on top — postent_cmp's seq DESC, the TV comment above).
+     * The v26 form painted this family AFTER the whole walk through
+     * per-pixel fb->z gates; it now rides the walk at the engine's
+     * biased water buckets (see fx_emit_water/fx_emit_sheet). Within
+     * func_8005E89C the dispatch order is the room's effect-list order
+     * (env_effects.c:560-653); no corpus room carries both water and
+     * fire, so the water/fire interleave below never ties in practice.
+     * HW SEAM (the W89 port): the kind-8/9 blits are DEFERRED to
+     * hw_replay_sprites like the weather/TV/fire sprites (the GPU
+     * readback would clobber anything blitted before it); the replay
+     * reads the engine's own g_fxWater/g_fxSheet entry pools directly
+     * — stable from this collect until the next frame's collect, the
+     * same argument the v43 re-port used for g_fxPrims.            */
+    if (R->dbgItem < 0) {
+        sh1x_water_fx_collect(fb, R, cam, post, &nPost, &seq, nPostCap);
     }
 
     /* ---- W77: collect the FIRE family — the SW render_frame twin's block
@@ -2280,7 +2342,8 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
      * AFTER the walk = ON TOP of the water floor (the octagonal blob
      * 'lens effect above the water'). */
     fx_lens_exec(fb, R, cam);
-    fx_water_zone_collect(fb, R, cam, post, &nPost, &seq, nPostCap);
+    fx_water_zone_collect(fb, R, cam, post, &nPost, &seq,
+                          nQuadMax + SNOW_COUNT_MAX + 65 + 112);   /* W92-n: the twin's own narrow cap (sh1_water.c:3748-3749 == PoC :3802-3803) — was nPostCap, the W78 371a569 drift W92-d flagged for the next seam touch */
 
     qsort(post, (size_t)nPost, sizeof(PostEnt), postent_cmp);
 
@@ -2318,12 +2381,39 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
         if (post[bi].kind == 6) {           /* v43: the water ring/glint */
             /* DEFERRED like the weather sprites/TV quads — the engine's
              * own blits (fx_water_glint_blit / fx_blit_gouraud_tri) run
-             * on the CPU after the GPU readback; both z-gate against
-             * fb->z themselves (the readback's nearest-opaque depth
-             * reproduces the walk-time opaque occlusion — see the header
-             * comment). The FxPrim record lives in the engine's own
-             * g_fxPrims global (stable until the next frame's collect). */
+             * on the CPU after the GPU readback; W89 (item 3) retired
+             * their per-pixel fb->z gates — the OT order alone occludes
+             * them, exactly the SW walk's kind-6 arm. The FxPrim record
+             * lives in the engine's own g_fxPrims global (stable until
+             * the next frame's collect). */
             if (!hw_sprite_push(6, NULL, NULL, post[bi].tri0)) {
+                free(xv); free(post);
+                free(sh1xItemMask);
+                return 0;
+            }
+            continue;
+        }
+        if (post[bi].kind == 8) {  /* W89: the DR ripple mesh/sprite quad */
+            /* DEFERRED like the weather/TV/fire sprites — the engine's
+             * own blit pair (fx_water_static_tile + fx_blit_water_quad)
+             * runs on the CPU after the GPU readback against the
+             * engine's own g_fxWater entry pool (stable until the next
+             * frame's collect); the SW arm's `tri0 < g_nFxWater` bounds
+             * check lives at the replay. */
+            if (!hw_sprite_push(8, NULL, NULL, post[bi].tri0)) {
+                free(xv); free(post);
+                free(sh1xItemMask);
+                return 0;
+            }
+            continue;
+        }
+        if (post[bi].kind == 9) {  /* W89: the school water sheet quad */
+            /* DEFERRED like the kind-8 quad — the engine's own
+             * fx_blit_wsheet_q4 runs on the CPU after the GPU readback
+             * against the engine's own g_fxSheet entry pool; the SW
+             * arm's `tri0 < g_nFxSheet` bounds check lives at the
+             * replay. */
+            if (!hw_sprite_push(9, NULL, NULL, post[bi].tri0)) {
                 free(xv); free(post);
                 free(sh1xItemMask);
                 return 0;
@@ -2417,13 +2507,20 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
 }
 
 /* the deferred sprite replay — the engine's own blit functions, in their
- * OT order, z-tested against the GPU-readback fb->z. The kind-5 arm is
- * the SW OT walk's TV arm verbatim (the bounds check against the
- * batch-owned count) — sh_tvpaint_draw_quad is the engine's own
- * raster_tri pair. The kind-6 arm is the SW OT walk's water-FX arm
- * verbatim (the bounds check against the engine's own g_fxPrims count)
- * — fx_water_glint_blit / fx_blit_gouraud_tri are the engine's own CPU
- * blits and z-gate themselves against fb->z.                           */
+ * OT order. W89 (item 3) retired the per-pixel fb->z draw gates: NO blit
+ * in this replay reads fb->z — the walk's OT order alone occludes them
+ * (the GPU has no per-pixel depth test for these CPU prims; a deferred
+ * entry composites over ALL GPU-batched quads instead of only the
+ * farther ones — the documented bounded sprite-divergence class). The
+ * kind-5 arm is the SW OT walk's TV arm verbatim (the bounds check
+ * against the batch-owned count) — sh_tvpaint_draw_quad is the engine's
+ * own raster_tri pair. The kind-6 arm is the SW OT walk's water
+ * ring/glint arm verbatim (the bounds check against the engine's own
+ * g_fxPrims count); the kind-8/9 arms are the SW OT walk's W89 water-FX
+ * arms verbatim (the bounds checks against the engine's own
+ * g_nFxWater/g_nFxSheet counts) — fx_water_static_tile +
+ * fx_blit_water_quad / fx_blit_wsheet_q4 are the engine's own CPU blits
+ * against its own g_fxWater/g_fxSheet entry pools.                   */
 static void hw_replay_sprites(Frame *fb, const Renderer *R) {
     for (size_t i = 0; i < g_hwNSprite; i++) {
         const HwSprite *s = &g_hwSprites[i];
@@ -2455,11 +2552,35 @@ static void hw_replay_sprites(Frame *fb, const Renderer *R) {
                                         fp->c[0][0], fp->c[1][0],
                                         fp->c[2][0], R->opts.ps1, R->dither);
                 else
+                    /* W89 (item 3, the seam port): the 13-arg form — the
+                     * retired depthM arg + FxPrim member are GONE (the
+                     * per-pixel fb->z gate the hardware never had); the
+                     * SW walk's kind-6 arm passes semi = fp->kind,
+                     * quantize = R->opts.ps1, dither = R->dither. */
                     fx_blit_gouraud_tri(fb, fp->x[0], fp->y[0], fp->c[0],
                                        fp->x[1], fp->y[1], fp->c[1],
                                        fp->x[2], fp->y[2], fp->c[2],
-                                       fp->kind, fp->depthM,
-                                       R->opts.ps1, R->dither);
+                                       fp->kind, R->opts.ps1, R->dither);
+            }
+        }
+        else if (s->kind == 8) {  /* W89: the DR ripple mesh/sprite quad */
+            if (s->tri0 >= 0 && s->tri0 < g_nFxWater) {
+                const FxWaterQuad *w = &g_fxWater[s->tri0];
+                unsigned short tile[32][32];
+                fx_water_static_tile(w->sel, w->mesh, tile);
+                fx_blit_water_quad(fb, w->sx, w->sy, tile,
+                                   w->u0, w->v0, w->u1, w->v1,
+                                   w->r, w->g, w->b, w->abr,
+                                   R->opts.ps1, R->dither);
+            }
+        }
+        else if (s->kind == 9) {  /* W89: the school water sheet quad */
+            if (s->tri0 >= 0 && s->tri0 < g_nFxSheet) {
+                const FxSheetQuad *w = &g_fxSheet[s->tri0];
+                fx_blit_wsheet_q4(fb, w->sx, w->sy, w->clutRow,
+                                  w->u0, w->v0, w->u1, w->v1,
+                                  w->cr, w->cg, w->cb,
+                                  R->opts.ps1, R->dither);
             }
         }
     }
@@ -2540,7 +2661,12 @@ void sh1_hw_render(LiveApp *A, const CamPose *cam) {
      * pure-SW frame's net state. (The batch's OTHER collect-side calls
      * need no rollback: sh1x_anims_draw_apply is idempotent per frame by
      * construction, and fx_lens_exec / fx_water_zone_collect only append
-     * to the frame-local OT/prim lists — audited idempotent, untouched.) */
+     * to the frame-local OT/prim lists — audited idempotent, untouched.
+     * The W89 sh1x_water_fx_collect is the same class: it resets +
+     * refills the engine's own g_fxWater/g_fxSheet entry pools per frame
+     * and appends to the same frame-local post[] list — a fallback's
+     * re-run re-fills both identically, and hw_replay_sprites only runs
+     * on GPU success.)                                                */
     const int tvpad0 = g_tvpaint_pad;
     /* build the batch (the engine's own walk) */
     if (!hw_build_batch(fb, R, cam)) {
@@ -2576,8 +2702,9 @@ void sh1_hw_render(LiveApp *A, const CamPose *cam) {
         render_frame(fb, R, cam);
         return;
     }
-    /* the engine's own CPU tail: sprites (z-tested against the readback
-     * z), the WorldGfx_2dEffectsDraw brightness overlay, the diag counter */
+    /* the engine's own CPU tail: sprites (the deferred blits, in their
+     * OT order — the W89 form: no per-pixel z-gates), the
+     * WorldGfx_2dEffectsDraw brightness overlay, the diag counter */
     hw_replay_sprites(fb, R);
     /* ---- v26 SH1X v3: LENS FLARE + WATER SHIMMER pass --------------------
      * Engine order: shLensFlareExec runs INSIDE WorldGfx_2dEffectsDraw
@@ -2586,16 +2713,17 @@ void sh1_hw_render(LiveApp *A, const CamPose *cam) {
      * the sprites at the FRONT OT slots (org[1], depth_ot+7). In the PoC
      * the whole flare paint happens here — after the mesh OT walk, before
      * the brightness overlay — which preserves the engine's LAYERING
-     * (flare sprites paint OVER the scene). Water shimmer quads ride
-     * org[641]/org[639] = behind the brightness overlay, over geometry:
-     * drawn here as well (the PoC OT is depth-sorted only for meshes).
-     * All gated by the GLB's SH1X v3 fields (absent = off).            */
+     * (flare sprites paint OVER the scene). W89 (item 3 of the W88 §9
+     * list): the WATER half no longer paints here. The caustic ring/glint
+     * ride the walk at their fixed buckets 641/639 (kind 6, v43) and the
+     * ripple/sheet prims at their biased water buckets (kinds 8/9,
+     * collected in the func_8005E89C phase) — ordered against the meshes
+     * by the engine's whole-prim OT rule, no per-pixel fb->z gates; on
+     * this seam they replay through hw_replay_sprites above. Only the
+     * FLARE sprites remain a post-walk paint = the engine's front slot
+     * (org[1] chain, lens_flare.c:328). All gated by the GLB's SH1X v3
+     * fields (absent = off).                                         */
     fx_pass(fb, R, cam);
-    /* v32 (S18): the water FX pass (the map5_s00 ripple mesh/sprites +
-     * the map1_s02 waterfall droplets) — drawn after the flare pass,
-     * before the brightness overlay (the engine draws the water
-     * particles in the env-effect dispatch, over geometry). */
-    sh1x_water_fx_draw(fb, R, cam);
     if (getenv("FOGPOC_FXDBG"))
         fprintf(stderr, "[fx] field_0=%d lensFlareInt=%d lightModeGate=%d "
                 "fi=%d spotInt=%d nowRate=%d tgt=%d sync=%d angZ=%d scrL=(%d,%d,%d)\n",
