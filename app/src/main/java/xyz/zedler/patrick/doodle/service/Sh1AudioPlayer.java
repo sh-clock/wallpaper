@@ -355,6 +355,14 @@ final class Sh1AudioPlayer {
     }
   }
 
+  /** true when tracks are built (an OFF-at-boot leaves none — the
+   * unmute path then re-arms through scheduleBoot) */
+  static boolean hasTracks() {
+    synchronized (sLock) {
+      return !sTracks.isEmpty();
+    }
+  }
+
   /** the engine's status line — for the diagnostics surfaces */
   static String getStatus() {
     try {

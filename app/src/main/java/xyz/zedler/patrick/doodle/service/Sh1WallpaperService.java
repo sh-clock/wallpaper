@@ -1400,6 +1400,12 @@ public class Sh1WallpaperService extends WallpaperService {
       Log.i(TAG, "applySettingsToEngine: ambient sound -> "
           + (audioOn ? "on" : "off"));
     }
+    // an OFF-at-boot built NO tracks (the observer only mirrors the mute
+    // state); turning the setting ON later must re-arm the bed, not just
+    // unmute the silence
+    if (audioOn && !Sh1AudioPlayer.hasTracks()) {
+      Sh1AudioPlayer.scheduleBoot(prefs, audioRain(sAppliedWeather));
+    }
   }
 
   /**
