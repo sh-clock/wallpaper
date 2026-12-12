@@ -375,6 +375,35 @@
         </LinearLayout>
 
         <LinearLayout
+          android:id="@+id/linear_environment_audio"
+          style="@style/Widget.Doodle.LinearLayout.ListItem.TwoLine.Clickable">
+
+          <ImageView
+            android:id="@+id/image_environment_audio"
+            style="@style/Widget.Doodle.ImageView.ListItem.Icon"
+            android:src="@drawable/ic_fog"
+            tools:ignore="ContentDescription" />
+
+          <LinearLayout style="@style/Widget.Doodle.LinearLayout.ListItem.TextBox.Stretch">
+
+            <TextView
+              style="@style/Widget.Doodle.TextView.ListItem.Title"
+              android:text="@string/sh1_audio" />
+
+            <TextView
+              style="@style/Widget.Doodle.TextView.ListItem.Description"
+              android:text="@string/sh1_audio_description" />
+
+          </LinearLayout>
+
+          <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switch_environment_audio"
+            style="@style/Widget.Doodle.Switch"
+            tools:ignore="DuplicateSpeakableTextCheck" />
+
+        </LinearLayout>
+
+        <LinearLayout
           android:id="@+id/linear_environment_backup"
           style="@style/Widget.Doodle.LinearLayout.ListItem.TwoLine.Clickable">
 

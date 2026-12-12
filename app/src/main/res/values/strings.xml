@@ -155,6 +155,9 @@
   <string name="sh1_watchdog">Broken scene fallback</string>
   <string name="sh1_watchdog_description">Fall back if a scene stays black</string>
 
+  <string name="sh1_audio">Ambient sound</string>
+  <string name="sh1_audio_description">Play the room\'s own ambience (W95)</string>
+
   <string name="sh1_backup">Backup &amp; restore</string>
   <string name="sh1_backup_description">Export or import settings and config</string>
   <string name="sh1_backup_dialog_title">Backup &amp; restore</string>

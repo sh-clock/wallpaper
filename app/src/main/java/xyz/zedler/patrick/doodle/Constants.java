@@ -93,6 +93,10 @@ public final class Constants {
     public static final String SH1_TILT_MAX = "sh1_tilt_max";            // F23: max camera shift, degrees
     public static final String SH1_TILT_RATE = "sh1_tilt_rate";          // F23: sensor polling, Hz
 
+    // W95-P3 (the audio stack): the ambient bed (the SH1X.audio block)
+
+    public static final String SH1_AUDIO = "sh1_audio";                  // "Ambient sound" toggle
+
     // SH1 BYOA / config / safety (v7 Phase H: F5 storage guard, F6 watchdog)
 
     public static final String SH1_STORAGE_GUARD = "sh1_storage_guard";
@@ -175,6 +179,7 @@ public final class Constants {
     public static final int SH1_TILT_MAX = 3;                // v9.1 Fix 3: default shift 3 deg, ceiling now 1..20
     public static final int SH1_TILT_RATE = 5;               // F23: 5 Hz default polling
 
+    public static final boolean SH1_AUDIO = true;           // W95-P3: the room ambience on (rooms without an audio block stay silent)
     public static final boolean SH1_STORAGE_GUARD = true;   // safety only, never alters valid imports
     public static final boolean SH1_WATCHDOG = true;        // authentic scenes never present all-black
 

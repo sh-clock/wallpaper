@@ -771,6 +771,17 @@ public class Sh1WallpaperService extends WallpaperService {
   }
 
   /**
+   * W95-P3: the ambient bed's RAIN verdict for a weather target —
+   * targets 5-8 are the rain winds 0-3 (SH1.getWeatherName's band), the
+   * engine's own boot gate (the E0CB0&gt;&gt;14 weather class, &amp; 2 =
+   * the rain-involved classes). The weatherDependent bed rows (the rain
+   * loops) play only while this is true.
+   */
+  static boolean audioRain(int weatherTarget) {
+    return weatherTarget >= 5 && weatherTarget < SH1.WEATHER_COUNT;
+  }
+
+  /**
    * The scene's own weather recipe — v9.5 (Camtrack v12): PER-TRACK.
    * Resolves the ACTIVE wallpaper's camdat weather: the track's OWN
    * weatherTarget (camdat.json models[].tracks[].weatherTarget) when
@@ -1290,6 +1301,7 @@ public class Sh1WallpaperService extends WallpaperService {
     return track;
   }
 
+
   /**
    * Push changed settings to the running engine (delta-only: unchanged
    * values are never re-sent, so unrelated settings changes can not
@@ -1332,10 +1344,21 @@ public class Sh1WallpaperService extends WallpaperService {
     if (ovrWeather < 0) { ovrWeather = getSceneWeatherOverride(prefs, sAppliedScene); }
     int weather = ovrWeather >= 0 ? ovrWeather : getUserWeather(prefs);
     int target = weather != SH1.WEATHER_SCENE ? weather : getSceneWeather(context);
+    boolean rainWas = audioRain(sAppliedWeather);
     if (target != sAppliedWeather) {
       Sh1Native.weather(target);
       sAppliedWeather = target;
       Log.i(TAG, "applySettingsToEngine: weather -> " + target);
+    }
+    // W95-P3: a runtime weather delta that flips the RAIN verdict (the
+    // effective target's 5-8 band — the engine's own E0CB0>>14 class law)
+    // re-keys the ambient bed: the weatherDependent rows (the rain
+    // loops) start/stop with it (the boot observer re-asserts the bed +
+    // rebuilds the AudioTracks)
+    if (audioRain(sAppliedWeather) != rainWas) {
+      Sh1AudioPlayer.scheduleBoot(prefs, audioRain(sAppliedWeather));
+      Log.i(TAG, "applySettingsToEngine: bed rain verdict -> "
+          + audioRain(sAppliedWeather));
     }
     // v10.1 TASK 4: the crop-window offsets are LIVE-settable presentation
     // state (the engine's blit reads them every frame) — apply on every
@@ -1346,6 +1369,16 @@ public class Sh1WallpaperService extends WallpaperService {
       Sh1Native.setCropOffset(crop[0], crop[1]);
       sAppliedCropX = crop[0];
       sAppliedCropY = crop[1];
+    }
+    // W95-P3 (the ambient bed): the "Ambient sound" setting delta —
+    // the engine's own mute path (nativeAudioMute, the K_X/--mute state)
+    // + the AudioTracks pause with it. isMuted() == audioOn means the
+    // mirror is stale (off+unmuted / on+muted).
+    boolean audioOn = prefs.getBoolean(PREF.SH1_AUDIO, DEF.SH1_AUDIO);
+    if (Sh1AudioPlayer.isMuted() == audioOn) {
+      Sh1AudioPlayer.setMuted(!audioOn);
+      Log.i(TAG, "applySettingsToEngine: ambient sound -> "
+          + (audioOn ? "on" : "off"));
     }
   }
 
@@ -1406,6 +1439,7 @@ public class Sh1WallpaperService extends WallpaperService {
     sExecutor.execute(() -> {
       boolean wasRunning = sEngineStarted;
       if (wasRunning) {
+        Sh1AudioPlayer.stop();   // W95-P3: release the old room's tracks
         Sh1Native.stop();
         sEngineStarted = false;
       }
@@ -1443,6 +1477,11 @@ public class Sh1WallpaperService extends WallpaperService {
       sAppliedTrackId = trackId;
       sAppliedWeather = bootWeather != SH1.WEATHER_SCENE
           ? bootWeather : getSceneWeather(context);
+      // W95-P3: the effective weather's RAIN verdict (target 5-8 = rain
+      // wind 0-3 — the engine's own E0CB0>>14 class law, & 2) gates the
+      // weatherDependent bed rows; the boot observer polls the parse
+      // and builds one AudioTrack per playable voice
+      Sh1AudioPlayer.scheduleBoot(prefs, audioRain(sAppliedWeather));
       // v10.1 TASK 4: the fresh engine presents with the user's crop window
       float[] crop = getCropOffsets(prefs);
       Sh1Native.setCropOffset(crop[0], crop[1]);
@@ -1471,12 +1510,23 @@ public class Sh1WallpaperService extends WallpaperService {
     }
     boolean freeze = sFreezeBattery || sFreezePowerSave || sFreezeAod || sFreezeManual;
     Sh1Native.freeze(freeze);
+    updateAudioActivity();   // W95-P3: a frozen wallpaper is silent too
     if (freeze) {
       Log.i(TAG, "freeze: ON (battery=" + sFreezeBattery
           + ", powerSave=" + sFreezePowerSave
           + ", aod=" + sFreezeAod
           + ", manual=" + sFreezeManual + ") — one frame, 0 fps");
     }
+  }
+
+  /**
+   * W95-P3: the ambient bed's activity rule — audible only while some
+   * live engine is visible AND no freeze source holds the wallpaper (the
+   * same contract as the raster: invisible/frozen = static + silent).
+   */
+  private static void updateAudioActivity() {
+    Sh1AudioPlayer.setActive(anyEngineVisible()
+        && !(sFreezeBattery || sFreezePowerSave || sFreezeAod || sFreezeManual));
   }
 
   /**
@@ -2422,6 +2472,10 @@ public class Sh1WallpaperService extends WallpaperService {
     SharedPreferences prefs = getPrefs(context);
     sExecutor.execute(() -> {
       sEditorSession = true;
+      // W95-P3: the editor preview is a foreground tool — the ambient bed
+      // is a wallpaper feature; release the tracks for the session (the
+      // wallpaper's own boot re-arms it at endEditorPreview)
+      Sh1AudioPlayer.stop();
       // v10.1 BUG 2: the standalone preview session must be able to boot
       // with the wallpaper NEVER set: ensure the engine's data files
       // exist in filesDir/sh1 BEFORE Sh1Native.start (the wallpaper
@@ -2489,6 +2543,7 @@ public class Sh1WallpaperService extends WallpaperService {
       } catch (RuntimeException e) {
         Log.e(TAG, "editor preview update: asset copy failed", e);
       }
+      Sh1AudioPlayer.stop();   // W95-P3: silent preview session (see begin)
       if (sEngineStarted) {
         Sh1Native.stop();
       }
@@ -2546,6 +2601,7 @@ public class Sh1WallpaperService extends WallpaperService {
       } else {
         // standalone session (wallpaper never active): stop the engine
         // outright — no headless restart
+        Sh1AudioPlayer.stop();   // W95-P3: nothing left to play for
         if (sEngineStarted) {
           Sh1Native.stop();
           sEngineStarted = false;
@@ -2630,6 +2686,9 @@ public class Sh1WallpaperService extends WallpaperService {
           sAppliedTrackId = trackId;
           sAppliedWeather = bootWeather != SH1.WEATHER_SCENE
               ? bootWeather : getSceneWeather(Sh1WallpaperService.this);
+          // W95-P3: boot the ambient bed (the effective weather's rain
+          // verdict gates the weatherDependent rows)
+          Sh1AudioPlayer.scheduleBoot(prefs, audioRain(sAppliedWeather));
           // v10.1 TASK 4: the fresh engine presents with the user's crop window
           float[] crop = getCropOffsets(prefs);
           Sh1Native.setCropOffset(crop[0], crop[1]);
@@ -2654,6 +2713,7 @@ public class Sh1WallpaperService extends WallpaperService {
       super.onVisibilityChanged(visible);
       Sh1Native.visible(mGen, visible);
       anyVisible = visible;
+      updateAudioActivity();   // W95-P3: invisible wallpapers are silent
       if (visible) {
         // catch up on boundaries missed while the screen was off
         refreshAutoMode(Sh1WallpaperService.this, getPrefs(Sh1WallpaperService.this));
@@ -2681,6 +2741,7 @@ public class Sh1WallpaperService extends WallpaperService {
       sEngineInstances.decrementAndGet();
       // v48 WAJ-8: its visibility no longer counts (anyEngineVisible)
       sLiveEngines.remove(this);
+      updateAudioActivity();   // W95-P3: no live engine = silent
       super.onDestroy();
     }
   }

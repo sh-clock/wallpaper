@@ -400,6 +400,8 @@ public class OtherFragment extends BaseFragment
         prefs.getBoolean(PREF.SH1_STORAGE_GUARD, DEF.SH1_STORAGE_GUARD));
     setSwitchSilently(binding.switchEnvironmentWatchdog,
         prefs.getBoolean(PREF.SH1_WATCHDOG, DEF.SH1_WATCHDOG));
+    setSwitchSilently(binding.switchEnvironmentAudio,
+        prefs.getBoolean(PREF.SH1_AUDIO, DEF.SH1_AUDIO));
     setSwitchSilently(binding.switchEnvironmentCharging,
         prefs.getBoolean(PREF.SH1_CHARGE_EXEMPT, DEF.SH1_CHARGE_EXEMPT));
     setSwitchSilently(binding.switchEnvironmentAod,
@@ -484,6 +486,8 @@ public class OtherFragment extends BaseFragment
         binding.switchEnvironmentStorageGuard.toggle();
       } else if (id == R.id.linear_environment_watchdog) {
         binding.switchEnvironmentWatchdog.toggle();
+      } else if (id == R.id.linear_environment_audio) {
+        binding.switchEnvironmentAudio.toggle();
       } else if (id == R.id.linear_environment_backup) {
         ViewUtil.startIcon(binding.imageEnvironmentBackup);
         showBackupDialog();
@@ -564,6 +568,12 @@ public class OtherFragment extends BaseFragment
         editor.putBoolean(PREF.SH1_STORAGE_GUARD, isChecked).apply();
       } else if (id == R.id.switch_environment_watchdog) {
         editor.putBoolean(PREF.SH1_WATCHDOG, isChecked).apply();
+      } else if (id == R.id.switch_environment_audio) {
+        // W95-P3: the "Ambient sound" toggle — applied to the RUNNING
+        // engine through the SETTINGS_CHANGED broadcast (the service's
+        // applySettingsToEngine drives the native mute + the tracks)
+        editor.putBoolean(PREF.SH1_AUDIO, isChecked).apply();
+        activity.requestSettingsRefresh();
       } else if (id == R.id.switch_environment_charging) {
         editor.putBoolean(PREF.SH1_CHARGE_EXEMPT, isChecked).apply();
         activity.requestSettingsRefresh();
