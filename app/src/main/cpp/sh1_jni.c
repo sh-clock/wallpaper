@@ -63,6 +63,25 @@ extern void sh1_android_seek(double t);              /* v9.7: editor scrub      
 extern void sh1_android_set_paused(int on);          /* v9.7: editor pause      */
 extern void sh1_android_set_rate(double rate);       /* v9.7: editor rate       */
 
+/* W95-P3 (the ambient audio stack, PoC dc8a892): the SH1X.audio bed
+ * surface the Kotlin side drives — the engine's own getters in the unity
+ * TU (src/sh1_audio.c), no JNI-layer state. The Android playback path is
+ * per-voice android.media.AudioTrack (MODE_STATIC) fed by
+ * nativeAudioVoiceGet + nativeAudioVoicePcm; the SDL device in sh1_audio.c
+ * is the DESKTOP path (no libSDL2 on Android — sh1_audio_device_open is a
+ * silent no-op there, exactly like run_window_sdl's own dlopen contract). */
+extern int  sh1_audio_bed_start(int weatherRain);   /* playable-count law below */
+extern void sh1_audio_bed_stop(void);
+extern void sh1_audio_mute(int m);
+extern int  sh1_audio_muted(void);
+extern void sh1_audio_status(char *out, int cap);
+extern int  sh1_audio_voice_count(void);
+extern const short *sh1_audio_voice_pcm(int i, int *frames, int *rate,
+                                       int *loopStart, int *loopEnd,
+                                       int *looping, float *gain);
+extern int  sh1_audio_bed_row(int i, const char **sfx, int *bootPlay,
+                              int *weatherDependent, int *voiceCount);
+
 /* v48 WAN-3: stop() no longer posts K_QUIT through the single key slot
  * (g_and_key, fog_poc.c) — a key() call landing between the post and
  * the engine's poll OVERWROTE the pending quit, the engine never quit
@@ -626,4 +645,155 @@ JNIEXPORT void JNICALL
 SH1_JNI_FN(setRate)(JNIEnv *env, jclass clz, jdouble rate) {
     (void)env; (void)clz;
     sh1_android_set_rate((double)rate);
+}
+
+/* ---- W95-P3 (the ambient audio stack): the SH1X.audio bed surface -----
+ *
+ * The engine's own boot block (sh1_main.c's W95 arm — the same code as
+ * the PoC twin) already starts the room's bed with the boot weather gate
+ * right after the scene load, so the AudioTracks can be built as soon as
+ * the parse is observable. These bridges are THIN: every call forwards to
+ * the unity TU's getters (src/sh1_audio.c — the semantic reference); no
+ * state lives in this TU. */
+
+/* start (or re-start, e.g. after a weather change) the ambient bed with
+ * the caller's rain verdict — the weatherDependent bed rows (the rain
+ * loops) play only while rain. Returns the PLAYABLE voice count (the
+ * same law sh1_audio_status prints: bootPlay rows, weather-gated, summed
+ * over their voice counts — the number of AudioTracks to build). */
+JNIEXPORT jint JNICALL
+SH1_JNI_FN(nativeAudioBedStart)(JNIEnv *env, jclass clz, jboolean rain) {
+    (void)env; (void)clz;
+    int r = rain ? 1 : 0;
+    sh1_audio_bed_start(r);
+    int playable = 0;
+    for (int i = 0;; i++) {
+        const char *sfx;
+        int bootPlay, weatherDependent, voiceCount;
+        if (!sh1_audio_bed_row(i, &sfx, &bootPlay, &weatherDependent,
+                               &voiceCount))
+            break;   /* i == g_bedCount: the parse's row list ends */
+        if (bootPlay && (!weatherDependent || r))
+            playable += voiceCount;
+    }
+    return playable;
+}
+
+/* stop the bed (scene teardown — the engine singleton's own stop path) */
+JNIEXPORT void JNICALL
+SH1_JNI_FN(nativeAudioBedStop)(JNIEnv *env, jclass clz) {
+    (void)env; (void)clz;
+    sh1_audio_bed_stop();
+}
+
+/* the mute setting (the wallpaper's "Ambient sound" toggle): mirrors the
+ * engine's own K_X/desktop --mute path — the AudioTrack side pauses with
+ * it (the Kotlin layer holds the tracks). Idempotent. */
+JNIEXPORT void JNICALL
+SH1_JNI_FN(nativeAudioMute)(JNIEnv *env, jclass clz, jboolean mute) {
+    (void)env; (void)clz;
+    sh1_audio_mute(mute ? 1 : 0);
+}
+
+JNIEXPORT jboolean JNICALL
+SH1_JNI_FN(nativeAudioMuted)(JNIEnv *env, jclass clz) {
+    (void)env; (void)clz;
+    return sh1_audio_muted() ? JNI_TRUE : JNI_FALSE;
+}
+
+/* the sh1_audio_status line (the boot print + --audio-status CLI form):
+ * "audio: PLAYING bed rows=N voices=N playable=N (vab X, reverb N)".
+ * Lets the Kotlin boot observer distinguish "parse not landed yet"
+ * (no/zero-voice status) from a silent room (bed rows=0). */
+JNIEXPORT jstring JNICALL
+SH1_JNI_FN(nativeAudioStatus)(JNIEnv *env, jclass clz) {
+    (void)clz;
+    char buf[128];
+    sh1_audio_status(buf, (int)sizeof(buf));
+    return (*env)->NewStringUTF(env, buf);
+}
+
+JNIEXPORT jint JNICALL
+SH1_JNI_FN(nativeAudioVoiceCount)(JNIEnv *env, jclass clz) {
+    (void)env; (void)clz;
+    return sh1_audio_voice_count();
+}
+
+/* bed row i as JSON {"sfx":..,"bootPlay":..,"weatherDependent":..,
+ * "voiceCount":..}; NULL when i is out of range (the caller iterates
+ * from 0 until null — the parse appends rows in order). The row's voices
+ * are the CONSECUTIVE global voice indices starting at the sum of the
+ * prior rows' voiceCounts (sh1_audio_parse's append order), which is how
+ * the Kotlin side maps row -> nativeAudioVoiceGet indices. */
+JNIEXPORT jstring JNICALL
+SH1_JNI_FN(nativeAudioBedRow)(JNIEnv *env, jclass clz, jint i) {
+    (void)clz;
+    const char *sfx;
+    int bootPlay, weatherDependent, voiceCount;
+    if (!sh1_audio_bed_row((int)i, &sfx, &bootPlay, &weatherDependent,
+                           &voiceCount))
+        return NULL;
+    /* the sfx names are plain identifiers (Sfx_Unk####); escape the JSON
+     * metacharacters anyway so a future name can never break the parse */
+    char esc[96];
+    int n = 0;
+    if (sfx) {
+        for (const char *p = sfx; *p && n < (int)sizeof(esc) - 7; p++) {
+            if (*p == '"' || *p == '\\')
+                esc[n++] = '\\';
+            else if ((unsigned char)*p < 0x20)
+                continue;   /* control chars: drop (never in the names) */
+            esc[n++] = *p;
+        }
+    }
+    esc[n] = 0;
+    char buf[192];
+    snprintf(buf, sizeof(buf),
+             "{\"sfx\":\"%s\",\"bootPlay\":%d,\"weatherDependent\":%d,"
+             "\"voiceCount\":%d}",
+             esc, bootPlay ? 1 : 0, weatherDependent ? 1 : 0, voiceCount);
+    return (*env)->NewStringUTF(env, buf);
+}
+
+/* voice i's playback parameters as JSON {"frames":N,"rate":Hz,
+ * "loopStart":F,"loopEnd":F,"looping":0|1,"gain":G} — loopStart/loopEnd
+ * are FRAME indices (the WAV smpl chunk's SPU loop points), gain is the
+ * SdUtKeyOnV law normalized 0..1. NULL when out of range. */
+JNIEXPORT jstring JNICALL
+SH1_JNI_FN(nativeAudioVoiceGet)(JNIEnv *env, jclass clz, jint i) {
+    (void)clz;
+    int frames, rate, loopStart, loopEnd, looping;
+    float gain;
+    if (!sh1_audio_voice_pcm((int)i, &frames, &rate, &loopStart, &loopEnd,
+                             &looping, &gain))
+        return NULL;
+    char buf[192];
+    snprintf(buf, sizeof(buf),
+             "{\"frames\":%d,\"rate\":%d,\"loopStart\":%d,\"loopEnd\":%d,"
+             "\"looping\":%d,\"gain\":%.5f}",
+             frames, rate, loopStart, loopEnd, looping ? 1 : 0,
+             (double)gain);
+    return (*env)->NewStringUTF(env, buf);
+}
+
+/* voice i's PCM16 mono payload at its OWN rate (the WAV data — the
+ * lossless SPU ADPCM decode); NULL when out of range. The caller writes
+ * it into an AudioTrack constructed at that rate (one track per voice,
+ * MODE_STATIC) and sets loop points [loopStart, loopEnd) while looping. */
+JNIEXPORT jshortArray JNICALL
+SH1_JNI_FN(nativeAudioVoicePcm)(JNIEnv *env, jclass clz, jint i) {
+    (void)clz;
+    int frames, rate, loopStart, loopEnd, looping;
+    float gain;
+    const short *pcm = sh1_audio_voice_pcm((int)i, &frames, &rate,
+                                           &loopStart, &loopEnd, &looping,
+                                           &gain);
+    if (!pcm || frames <= 0)
+        return NULL;
+    jshortArray arr = (*env)->NewShortArray(env, (jsize)frames);
+    if (arr == NULL)
+        return NULL;
+    (*env)->SetShortArrayRegion(env, arr, 0, (jsize)frames,
+                                (const jshort *)pcm);
+    return arr;
 }

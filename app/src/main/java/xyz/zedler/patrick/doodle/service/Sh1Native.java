@@ -211,4 +211,71 @@ public final class Sh1Native {
      * ignored by the seam).
      */
     public static native void setRate(double rate);
+
+    /* ---- W95-P3: the SH1X.audio ambient bed surface (the AudioTrack
+     * playback path — the engine parses scenes[0].extras.SH1X.audio and
+     * owns the bed state; these bridges are thin getters/controls) ---- */
+
+    /**
+     * Start (or re-start) the active room's ambient bed with the caller's
+     * rain verdict — the weatherDependent bed rows (the rain loops) play
+     * only while rain (the engine's own E0CB0&gt;&gt;14 weather class law).
+     * The engine's boot block already started the bed with the BOOT
+     * weather; this re-asserts the bed with the effective runtime
+     * weather the wallpaper tracks.
+     *
+     * @return the playable voice count (the bootPlay rows, weather-gated
+     *         — the number of AudioTracks the caller should build)
+     */
+    public static native int nativeAudioBedStart(boolean rain);
+
+    /** stop the bed (every voice's play state — the scene teardown path) */
+    public static native void nativeAudioBedStop();
+
+    /**
+     * the "Ambient sound" setting: mute/unmute the engine bed (the same
+     * path as the desktop K_X / --mute). The AudioTrack side pauses with
+     * it (this class holds the tracks).
+     */
+    public static native void nativeAudioMute(boolean mute);
+
+    /** @return the engine's mute state */
+    public static native boolean nativeAudioMuted();
+
+    /**
+     * @return the sh1_audio_status line, e.g.
+     *         "audio: PLAYING bed rows=1 voices=1 playable=1 (vab
+     *         MEP000.VAB, reverb 20)" — distinguishes "parse not landed
+     *         yet" from a silent room (bed rows=0)
+     */
+    public static native String nativeAudioStatus();
+
+    /** @return the parsed voice count (all rows, playable or not) */
+    public static native int nativeAudioVoiceCount();
+
+    /**
+     * One bed row as JSON
+     * {"sfx":"Sfx_..","bootPlay":0|1,"weatherDependent":0|1,
+     * "voiceCount":N}; null past the last row (iterate from 0). The
+     * row's voices are the consecutive global voice indices starting at
+     * the sum of the prior rows' voiceCounts.
+     */
+    public static native String nativeAudioBedRow(int index);
+
+    /**
+     * One voice's playback parameters as JSON {"frames":N,"rate":Hz,
+     * "loopStart":F,"loopEnd":F,"looping":0|1,"gain":G} — loopStart and
+     * loopEnd are FRAME indices (the WAV smpl chunk's SPU loop points),
+     * gain is the SdUtKeyOnV volume law normalized 0..1. Null when out
+     * of range.
+     */
+    public static native String nativeAudioVoiceGet(int index);
+
+    /**
+     * One voice's PCM16 mono payload at its OWN rate (the lossless SPU
+     * ADPCM decode). Null when out of range. The caller constructs an
+     * AudioTrack at that rate (MODE_STATIC), writes this payload and
+     * sets loop points [loopStart, loopEnd) while looping.
+     */
+    public static native short[] nativeAudioVoicePcm(int index);
 }

@@ -17,6 +17,10 @@
 #                 (run_window_android, sh_env_transition_start) + g_hwBatch
 #                 + the sh1_hw_{set_backend,render,shutdown,get_backend}
 #                 seam API on the compiled object
+#   4. nm         the W95-P3 AUDIO surface: the unity TU exports the
+#                 sh1_audio_* getters the JNI TU externs (8), and
+#                 sh1_jni.c's own object carries the 9 nativeAudio*
+#                 bridges + the full 29-strong Java_ bridge set (20 lifecycle + 9 audio)
 #
 # Usage: bash bench/android_host_compile.sh   (from the repo root)
 set -e
@@ -51,5 +55,31 @@ n=$(nm bench/w94g_graft_probe.o | grep -c ' T sh1_android_')
 echo "   sh1_android_ bridges: $n/17"
 [ "$n" = "17" ] || { echo "   FAIL: expected 17"; exit 1; }
 nm bench/w94g_graft_probe.o | grep -E ' (t|T|B|b|d) (run_window_android|sh_env_transition_start|g_hwBatch|sh1_hw_set_backend|sh1_hw_render|sh1_hw_shutdown|sh1_hw_get_backend)$'
+
+echo "== gate 4: nm — the W95-P3 audio surface (the sh1_audio_* getters + the nativeAudio* JNI bridges) =="
+# the unity TU must export every getter sh1_jni.c externs (the Android
+# AudioTrack path is fed purely through this seam)
+for sym in sh1_audio_bed_start sh1_audio_bed_stop sh1_audio_mute \
+           sh1_audio_muted sh1_audio_status sh1_audio_voice_count \
+           sh1_audio_voice_pcm sh1_audio_bed_row; do
+    nm bench/w94g_graft_probe.o | grep -q " T $sym\$" \
+        || { echo "   FAIL: $sym not exported by the unity TU"; exit 1; }
+done
+echo "   sh1_audio_* getters: 8/8"
+# the JNI TU's own object: the 9 nativeAudio bridges + the full Java_ set.
+# -Wno-format-truncation/-Wno-format mirror the APK CMake target's own
+# compile options (app/src/main/cpp/CMakeLists.txt) — the glbPathBuf
+# snprintf in start() is sized 600 by design and known-truncation-safe
+# there since the W66 base.
+$CC -c $CFLAGS -Wno-format-truncation -Wno-format \
+    -DSH1_JNI_CLASS=xyz_zedler_patrick_doodle_service_Sh1Native \
+    -I app/src/main/cpp -I "$STUBS" \
+    app/src/main/cpp/sh1_jni.c -o bench/w95p3_jni_probe.o
+na=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_.*_nativeAudio')
+echo "   nativeAudio* JNI bridges: $na/9"
+[ "$na" = "9" ] || { echo "   FAIL: expected 9 nativeAudio bridges"; exit 1; }
+jb=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_')
+echo "   Java_ bridges total: $jb"
+[ "$jb" = "29" ] || { echo "   FAIL: expected 29 Java_ bridges"; exit 1; }
 echo "ANDROID GRAFT GATE: PASS"
-rm -f bench/w94g_graft_probe.o
+rm -f bench/w94g_graft_probe.o bench/w95p3_jni_probe.o

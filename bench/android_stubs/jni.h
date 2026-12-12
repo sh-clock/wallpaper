@@ -3,7 +3,10 @@
  * Declarations + the JNIEnv function-table subset sh1_jni.c actually
  * calls (GetStringUTFChars / ReleaseStringUTFChars / NewDoubleArray /
  * NewIntArray / SetDoubleArrayRegion / SetIntArrayRegion). The real
- * table comes from libart on device; the gate is cc -fsyntax-only. */
+ * table comes from libart on device; the gate is cc -fsyntax-only.
+ *
+ * W95-P3: + NewStringUTF / NewShortArray / SetShortArrayRegion (the
+ * audio surface's status/JSON strings + the PCM16 short[] payload). */
 #ifndef SH1_BENCH_JNI_H
 #define SH1_BENCH_JNI_H
 
@@ -32,6 +35,7 @@ typedef jobject jstring;
 typedef jobject jarray;
 typedef jarray jdoubleArray;
 typedef jarray jintArray;
+typedef jarray jshortArray;      /* W95-P3: the PCM16 voice payload */
 
 #define JNI_FALSE 0
 #define JNI_TRUE 1
@@ -48,12 +52,16 @@ struct JNINativeInterface {
      * so only these are declared; host use is compile-only) */
     jdoubleArray (*NewDoubleArray)(JNIEnv *, jsize);
     jintArray (*NewIntArray)(JNIEnv *, jsize);
+    jshortArray (*NewShortArray)(JNIEnv *, jsize);   /* W95-P3 */
     void (*SetDoubleArrayRegion)(JNIEnv *, jdoubleArray, jsize,
                                  jsize, const jdouble *);
     void (*SetIntArrayRegion)(JNIEnv *, jintArray, jsize, jsize,
                               const jint *);
+    void (*SetShortArrayRegion)(JNIEnv *, jshortArray, jsize, jsize,
+                                const jshort *);     /* W95-P3 */
     const char *(*GetStringUTFChars)(JNIEnv *, jstring, jboolean *);
     void (*ReleaseStringUTFChars)(JNIEnv *, jstring, const char *);
+    jstring (*NewStringUTF)(JNIEnv *, const char *); /* W95-P3 */
 };
 
 #ifdef __cplusplus
