@@ -14,11 +14,20 @@ wallpaper.
 
 ## Features
 
-* 60 scenes (the town streets, both schools, the hospital, the resort,
-  the sewers, the amusement park, Nowhere — every bundled GLB is a
-  picker entry: the camdat's `models[]` drives the list), rasterized
-  exactly like the PSX original (320×224, PSX wobble, 15-bit color,
-  ordered dither)
+* 61 scenes (the town streets, both schools, the hospital, the resort,
+  the sewers, the amusement park, Nowhere — every bundled room GLB is a
+  picker entry: the camdat's `models[]` drives the list, the W95-T1
+  ERFFFE glass-room entry included), rasterized exactly like the PSX
+  original (320×224, PSX wobble, 15-bit color, ordered dither)
+* Ambient room audio (W95: every bundled room GLB carries its
+  `SH1X.audio` bed — the game's own ambience loops decoded from the
+  SPU ADPCM, played through one AudioTrack per voice at the voice's own
+  rate; the "Ambient sound" setting mutes it, audio focus is never
+  stolen)
+* The curated "Opening (cutscene)" scene entry (W95-P3/T1): the
+  engine's own DMS cutscene player — the OPEN.DMS camera script + the
+  HERO chara playback over THRFF03.glb, the room the camera is authored
+  for (the W93-D design proof), with the engine's letterbox/fade UI
 * All 21 environment presets of the game (MAP_EFFECTS_INFOS, verbatim)
 * Auto Mode: the scene's own day/night environments follow the device
   clock (or a sun-time schedule) — derived from each room's UNBIASED

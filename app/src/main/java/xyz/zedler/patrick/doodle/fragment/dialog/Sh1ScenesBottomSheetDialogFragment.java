@@ -106,9 +106,10 @@ public class Sh1ScenesBottomSheetDialogFragment extends BaseBottomSheetDialogFra
     List<Sh1Option> options = new ArrayList<>();
     // W95-P3 (the cutscene scene entry): the curated "Opening
     // (cutscene)" row at the TOP of the list — the engine's own
-    // --cutscene OPEN.DMS + --chara HERO.glb over THRF9FD.glb (the
-    // W94-G2-proven shipped-layout combination; the letterbox/fade UI
-    // is the engine's own cutscene arm)
+    // --cutscene OPEN.DMS + --chara HERO.glb over THRFF03.glb (W95-T1:
+    // the room the DMS camera is authored for, now bundled — the
+    // W93-D reference numbers; the letterbox/fade UI is the engine's
+    // own cutscene arm)
     Sh1Option opening = new Sh1Option(SH1.CUTSCENE_ROW_ID,
         getString(R.string.sh1_cutscene_entry),
         getString(R.string.sh1_cutscene_entry_description));

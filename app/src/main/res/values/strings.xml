@@ -71,7 +71,7 @@
   <string name="sh1_scene_select">Select wallpaper scene</string>
   <string name="sh1_scene_select_description">Scenes defined by the active camera config. Long-press a scene to pin its env mode and weather.</string>
   <string name="sh1_cutscene_entry">Opening (cutscene)</string>
-  <string name="sh1_cutscene_entry_description">The game\'s opening DMS: camera + actor over the alley room (W95)</string>
+  <string name="sh1_cutscene_entry_description">The game\'s opening DMS: camera + actor over its authored street room (W95)</string>
   <string name="sh1_scene_track_count">%1$d track(s)</string>
   <string name="sh1_scene_tracks_weather">%1$d track(s) · per-track weather</string>
   <string name="sh1_scene_env">Env pair %1$s/%2$s · %3$s</string>

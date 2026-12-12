@@ -34,7 +34,7 @@ identity follow it below.)
   `com.fog.sh.wallpaper` (the v10.7 fixed clean package name — renamed from
   the v9.7 randomized dot-segment scheme `xyz.zedler.patrick.doodle.SH1.*`);
   versionName/versionCode live in `/version.properties` (the 1.0.0 scheme:
-  `versionName=1.48.0`, `versionCode=56` at the time of writing) and the CI
+  `versionName=1.57.0`, `versionCode=66` at the time of writing) and the CI
   bump job is their ONLY writer — see README 'Versioning (the 1.0.0
   scheme)'.
 

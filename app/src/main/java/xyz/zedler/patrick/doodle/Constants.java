@@ -228,15 +228,26 @@ public final class Constants {
     /**
      * W95-P3 (the cutscene scene entry): the curated "Opening
      * (cutscene)" boot — the bundled DMS script, the chara GLB and the
-     * room it plays over. THRFF03.glb (the full-corpus opening room) is
-     * NOT part of the bundled 60-room corpus, so the entry uses
-     * THRF9FD.glb — the exact combination the W94-G2 sync verified
-     * end-to-end on the SHIPPED APK layout (HB_BASE.ANM auto-resolves
-     * from the same dir; bind invariant 0 m / 1079 verts PASS).
+     * room it plays over. W95-T1 (the primary's directive): the entry
+     * now boots over THRFF03.glb — the room the OPEN.DMS camera is
+     * AUTHORED for (the W93-D design proof: the DMS cell walk derives
+     * THRFF03 from the camera path's z range, 149..158 m; the engine
+     * loads the room + the DMS as "1 segments, 73 playback frames
+     * (2.43 s @30), origin (-0.80, 0.00, 140.43) m, camera 73 kf / 0
+     * holds, 1 actor HERO (67 kf / 2 holds)"). THRFF03.glb is bundled
+     * since W95-T1 (from the PoC's full-corpus glbs_all, the W95-A
+     * audio-carrying emit; THRFF03's own bed list is empty — the
+     * cutscene boots as the designed silent no-op, "idle bed rows=0").
+     * The P3-era THRF9FD.glb stopgap (used only because THRFF03 was
+     * not yet bundled) matched the W94-G2-proven shipped-layout
+     * combination; the re-point keeps
+     * that same shipped layout — OPEN.DMS + HERO.glb + HB_BASE.ANM
+     * still auto-resolve from the same dir (bind invariant 0 m / 1079
+     * verts PASS, re-proven at W95-T1).
      */
     public static final String CUTSCENE_DMS = "OPEN.DMS";
     public static final String CUTSCENE_CHARA = "HERO.glb";
-    public static final String CUTSCENE_GLB = "THRF9FD.glb";
+    public static final String CUTSCENE_GLB = "THRFF03.glb";
     /** the picker row id for the cutscene entry (no camdat model has
      * a negative index — the rooms' rows keep their models[] index) */
     public static final int CUTSCENE_ROW_ID = -1;
