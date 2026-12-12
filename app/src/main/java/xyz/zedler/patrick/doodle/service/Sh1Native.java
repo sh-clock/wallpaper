@@ -57,11 +57,25 @@ public final class Sh1Native {
      *                    gates the software fb_put path and the GLES/Vulkan
      *                    shader flag). A change needs an engine restart
      *                    exactly like --res.
+     * @param cutsceneFile W95-P3: basename of the DMS cutscene script
+     *                    inside &lt;filesDir&gt;/sh1 (OPEN.DMS — the
+     *                    "Opening (cutscene)" scene entry), passed as the
+     *                    engine's own --cutscene flag: the DMS camera +
+     *                    actor blocking plays over the booted room with
+     *                    the engine's own letterbox/fade UI armed. Null
+     *                    = the flag is absent (a plain room boot).
+     * @param charaFile   W95-P3: basename of the chara GLB inside
+     *                    &lt;filesDir&gt;/sh1 (HERO.glb), passed as the
+     *                    engine's own --chara flag (the W94-F2 ANM
+     *                    playback; the .ANM auto-resolves from the chara
+     *                    GLB's own directory by the engine's GLB-dir ANM
+     *                    probe). Null = absent.
      */
     public static native void start(String filesDir, int bootPreset,
                                     int bootWeather, String glbFile, int trackIdx,
                                     int resW, int resH, double fps, int wobble,
-                                    int dither, int backend);
+                                    int dither, int backend,
+                                    String cutsceneFile, String charaFile);
 
     /**
      * stop the engine thread through its own K_QUIT path and join it.

@@ -100,9 +100,19 @@ public class Sh1ScenesBottomSheetDialogFragment extends BaseBottomSheetDialogFra
 
     SharedPreferences prefs = getSharedPrefs();
     Sh1Camdat camdat = Sh1Camdat.load(activity);
+    boolean cutsceneOn = prefs.getBoolean(PREF.SH1_CUTSCENE, DEF.SH1_CUTSCENE);
     int selected = Sh1WallpaperService.getActiveSceneIndex(prefs);
     java.util.HashSet<String> favorites = favoriteSet(prefs);
     List<Sh1Option> options = new ArrayList<>();
+    // W95-P3 (the cutscene scene entry): the curated "Opening
+    // (cutscene)" row at the TOP of the list — the engine's own
+    // --cutscene OPEN.DMS + --chara HERO.glb over THRF9FD.glb (the
+    // W94-G2-proven shipped-layout combination; the letterbox/fade UI
+    // is the engine's own cutscene arm)
+    Sh1Option opening = new Sh1Option(SH1.CUTSCENE_ROW_ID,
+        getString(R.string.sh1_cutscene_entry),
+        getString(R.string.sh1_cutscene_entry_description));
+    options.add(opening);
     if (camdat.isValid()) {
       for (int i = 0; i < camdat.modelCount(); i++) {
         Sh1Camdat.Model model = camdat.getModel(i);
@@ -163,8 +173,10 @@ public class Sh1ScenesBottomSheetDialogFragment extends BaseBottomSheetDialogFra
     binding.recyclerSh1Options.setLayoutManager(
         new LinearLayoutManager(activity, LinearLayoutManager.VERTICAL, false)
     );
+    // the cutscene row sits at index 0 — highlight it while the opening
+    // mode is the active boot, else the selected room (+1 for the row)
     binding.recyclerSh1Options.setAdapter(
-        new Sh1OptionAdapter(options, Math.min(selected, options.size() - 1), this)
+        new Sh1OptionAdapter(options, cutsceneOn ? 0 : selected + 1, this)
     );
 
     return binding.getRoot();
@@ -183,6 +195,18 @@ public class Sh1ScenesBottomSheetDialogFragment extends BaseBottomSheetDialogFra
     }
     performHapticClick();
     MainActivity activity = (MainActivity) requireActivity();
+    if (option.getValue() == SH1.CUTSCENE_ROW_ID) {
+      // W95-P3: the "Opening (cutscene)" entry — the curated DMS boot
+      if (!getSharedPrefs().getBoolean(PREF.SH1_CUTSCENE, DEF.SH1_CUTSCENE)) {
+        getSharedPrefs().edit()
+            .putBoolean(PREF.SH1_CUTSCENE, true)
+            .putInt(PREF.SH1_TRACK, DEF.SH1_TRACK)   // the DMS camera drives the boot
+            .apply();
+      }
+      dismiss();
+      activity.requestSceneSwitch();
+      return;
+    }
     Sh1Camdat camdat = Sh1Camdat.load(activity);
     Sh1Camdat.Model model = camdat.getModel(option.getValue());
     if (model != null && !model.glbPresent) {
@@ -193,10 +217,13 @@ public class Sh1ScenesBottomSheetDialogFragment extends BaseBottomSheetDialogFra
       return;
     }
     int current = getSharedPrefs().getInt(PREF.SH1_SCENE, DEF.SH1_SCENE);
-    if (option.getValue() != current) {
+    if (option.getValue() != current
+        || getSharedPrefs().getBoolean(PREF.SH1_CUTSCENE, DEF.SH1_CUTSCENE)) {
+      // a room pick replaces the opening mode (W95-P3)
       getSharedPrefs().edit()
           .putInt(PREF.SH1_SCENE, option.getValue())
           .putInt(PREF.SH1_TRACK, DEF.SH1_TRACK)   // new scene: first enabled track
+          .putBoolean(PREF.SH1_CUTSCENE, false)
           .apply();
       dismiss();
       activity.requestSceneSwitch();

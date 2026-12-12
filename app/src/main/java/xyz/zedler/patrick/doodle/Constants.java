@@ -97,6 +97,10 @@ public final class Constants {
 
     public static final String SH1_AUDIO = "sh1_audio";                  // "Ambient sound" toggle
 
+    // W95-P3 (the cutscene scene entry): the "Opening (cutscene)" mode
+
+    public static final String SH1_CUTSCENE = "sh1_cutscene";              // the curated opening entry
+
     // SH1 BYOA / config / safety (v7 Phase H: F5 storage guard, F6 watchdog)
 
     public static final String SH1_STORAGE_GUARD = "sh1_storage_guard";
@@ -180,6 +184,8 @@ public final class Constants {
     public static final int SH1_TILT_RATE = 5;               // F23: 5 Hz default polling
 
     public static final boolean SH1_AUDIO = true;           // W95-P3: the room ambience on (rooms without an audio block stay silent)
+    public static final boolean SH1_CUTSCENE = false;      // W95-P3: a room boot until the user picks the opening
+
     public static final boolean SH1_STORAGE_GUARD = true;   // safety only, never alters valid imports
     public static final boolean SH1_WATCHDOG = true;        // authentic scenes never present all-black
 
@@ -218,6 +224,22 @@ public final class Constants {
     public static final int WEATHER_SCENE = -1;
     public static final int ENV_COUNT = 21;
     public static final int WEATHER_COUNT = 9;
+
+    /**
+     * W95-P3 (the cutscene scene entry): the curated "Opening
+     * (cutscene)" boot — the bundled DMS script, the chara GLB and the
+     * room it plays over. THRFF03.glb (the full-corpus opening room) is
+     * NOT part of the bundled 60-room corpus, so the entry uses
+     * THRF9FD.glb — the exact combination the W94-G2 sync verified
+     * end-to-end on the SHIPPED APK layout (HB_BASE.ANM auto-resolves
+     * from the same dir; bind invariant 0 m / 1079 verts PASS).
+     */
+    public static final String CUTSCENE_DMS = "OPEN.DMS";
+    public static final String CUTSCENE_CHARA = "HERO.glb";
+    public static final String CUTSCENE_GLB = "THRF9FD.glb";
+    /** the picker row id for the cutscene entry (no camdat model has
+     * a negative index — the rooms' rows keep their models[] index) */
+    public static final int CUTSCENE_ROW_ID = -1;
 
     /** scene randomizer trigger modes (Phase E-3) */
     public static final int RANDOM_OFF = 0;

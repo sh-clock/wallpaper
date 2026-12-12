@@ -1251,6 +1251,13 @@ public class Sh1WallpaperService extends WallpaperService {
    * no id for the resolved track).
    */
   private static Object[] resolveBootScene(Context context, SharedPreferences prefs) {
+    /* W95-P3 (the cutscene scene entry): the curated "Opening
+     * (cutscene)" mode wins over the camdat room selection — the DMS
+     * camera script drives the boot (the camdat track is inert under a
+     * cutscene camera). */
+    if (prefs.getBoolean(PREF.SH1_CUTSCENE, DEF.SH1_CUTSCENE)) {
+      return new Object[]{SH1.CUTSCENE_GLB, -1, null};
+    }
     Sh1Camdat camdat = Sh1Camdat.load(context);
     String glb = "THRF9FD.glb";
     int track = -1;
@@ -1301,6 +1308,19 @@ public class Sh1WallpaperService extends WallpaperService {
     return track;
   }
 
+  /**
+   * W95-P3 (the cutscene scene entry): the argv pair for the engine's
+   * own --cutscene/--chara flags — (OPEN.DMS, HERO.glb) while the
+   * curated opening is the active boot, (null, null) for a plain room.
+   * Used by the wallpaper boot sites; the Camtrack editor's preview
+   * always boots plain rooms.
+   */
+  static String[] getBootCutscene(SharedPreferences prefs) {
+    if (prefs.getBoolean(PREF.SH1_CUTSCENE, DEF.SH1_CUTSCENE)) {
+      return new String[]{SH1.CUTSCENE_DMS, SH1.CUTSCENE_CHARA};
+    }
+    return new String[]{null, null};
+  }
 
   /**
    * Push changed settings to the running engine (delta-only: unchanged
@@ -1467,9 +1487,10 @@ public class Sh1WallpaperService extends WallpaperService {
       double fps = getBootFps(prefs);
       int wobble = getBootWobble(prefs);
       int dither = getBootDither(prefs);
+      String[] cutscene = getBootCutscene(prefs);
       Sh1Native.start(Sh1Storage.engineDataPath(context),
           bootPreset, bootWeather, glb, track, res[0], res[1], fps, wobble,
-          dither, getBootBackend(prefs));
+          dither, getBootBackend(prefs), cutscene[0], cutscene[1]);
       sEngineStarted = true;
       sUserCap = fps;
       sAppliedEnv = bootPreset;
@@ -1817,6 +1838,7 @@ public class Sh1WallpaperService extends WallpaperService {
     prefs.edit()
         .putInt(PREF.SH1_SCENE, pick[0])
         .putInt(PREF.SH1_TRACK, pick[1])
+        .putBoolean(PREF.SH1_CUTSCENE, false)   // W95-P3: a pick replaces the opening mode
         .apply();
     Log.i(TAG, "randomizer: scene " + camdat.getModel(pick[0]).file
         + " track " + pick[1] + " (" + pool.length + " options)");
@@ -1990,6 +2012,7 @@ public class Sh1WallpaperService extends WallpaperService {
     prefs.edit()
         .putInt(PREF.SH1_SCENE, bundled)
         .putInt(PREF.SH1_TRACK, DEF.SH1_TRACK)
+        .putBoolean(PREF.SH1_CUTSCENE, false)   // W95-P3: a fallback room boot
         .apply();
     restartEngine(context);
   }
@@ -2077,10 +2100,15 @@ public class Sh1WallpaperService extends WallpaperService {
       }
     }
     int[] next = list.get((pos + 1 + list.size()) % list.size());
-    if (next[0] != cur || next[1] != curTrack) {
+    boolean cutsceneOn = prefs.getBoolean(PREF.SH1_CUTSCENE, DEF.SH1_CUTSCENE);
+    if (next[0] != cur || next[1] != curTrack || cutsceneOn) {
+      // W95-P3: the cycle replaces the opening mode too — the cutscene
+      // pref must clear even when the (scene, track) pair is unchanged
+      // (a single-model camdat), or the tile would no-op against it
       prefs.edit()
           .putInt(PREF.SH1_SCENE, next[0])
           .putInt(PREF.SH1_TRACK, next[1])
+          .putBoolean(PREF.SH1_CUTSCENE, false)
           .apply();
     }
     Sh1Camdat.Model model = camdat.getModel(next[0]);
@@ -2494,7 +2522,7 @@ public class Sh1WallpaperService extends WallpaperService {
       int dither = getBootDither(prefs);
       Sh1Native.start(Sh1Storage.engineDataPath(context),
           preset, weather, glb, trackIdx, res[0], res[1], fps, wobble,
-          dither, getBootBackend(prefs));
+          dither, getBootBackend(prefs), null, null);
       sEngineStarted = true;
       sUserCap = fps;
       // v10.1 TASK 4: the preview engine carries the crop state too (the
@@ -2553,7 +2581,7 @@ public class Sh1WallpaperService extends WallpaperService {
       int dither = getBootDither(prefs);
       Sh1Native.start(Sh1Storage.engineDataPath(context),
           preset, weather, glb, trackIdx, res[0], res[1], fps, wobble,
-          dither, getBootBackend(prefs));
+          dither, getBootBackend(prefs), null, null);
       sEngineStarted = true;
       Sh1Native.freeze(false);
       Sh1Native.setFpsCap(-1);
@@ -2677,9 +2705,10 @@ public class Sh1WallpaperService extends WallpaperService {
           double fps = getBootFps(prefs);
           int wobble = getBootWobble(prefs);
           int dither = getBootDither(prefs);
+          String[] cutscene = getBootCutscene(prefs);
           Sh1Native.start(Sh1Storage.engineDataPath(Sh1WallpaperService.this),
               bootPreset, bootWeather, glb, track, res[0], res[1], fps, wobble,
-              dither, getBootBackend(prefs));
+              dither, getBootBackend(prefs), cutscene[0], cutscene[1]);
           sUserCap = fps;
           sAppliedEnv = bootPreset;
           sAppliedScene = glb;

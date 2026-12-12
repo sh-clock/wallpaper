@@ -256,13 +256,25 @@ static void bind_publish_locked(void) {
  *   resolution-aware automatic default above the native 320x224
  *   raster). Gates ALL backends: the engine's single dither global
  *   drives the software fb_put path and the GLES/Vulkan shader flag.
- *   A change needs an engine restart exactly like --res.            */
+ *   A change needs an engine restart exactly like --res.
+ * cutsceneFile (W95-P3): BASENAME of the room-agnostic DMS cutscene
+ *   script inside <filesDir>/sh1 (e.g. OPEN.DMS) — passed as the
+ *   engine's own --cutscene flag (W80/W94-F2 landed in both twins):
+ *   the DMS camera + actor blocking plays over the booted room, with
+ *   the engine's own letterbox/fade UI armed. NULL/"" = absent.
+ * charaFile (W95-P3): BASENAME of the chara GLB (e.g. HERO.glb) —
+ *   passed as --chara (the W94-F2 ANM playback: the chara skin bound +
+ *   ticked, its .ANM auto-resolved from the GLB's own directory by the
+ *   engine's GLB-dir ANM probe). NULL/"" = absent. Both names are
+ *   basename-validated exactly like glbFile — path traversal must
+ *   never reach argv. */
 JNIEXPORT void JNICALL
 SH1_JNI_FN(start)(JNIEnv *env, jclass clz, jstring filesDir,
                   jint bootPreset, jint bootWeather,
                   jstring glbFile, jint trackIdx,
                   jint resW, jint resH, jdouble fps, jint wobble,
-                  jint dither, jint backend) {
+                  jint dither, jint backend,
+                  jstring cutsceneFile, jstring charaFile) {
     (void)clz;
     pthread_mutex_lock(&g_start_lock);
     if (g_started) { ALOGI("start: engine already running"); pthread_mutex_unlock(&g_start_lock); return; }
@@ -290,6 +302,27 @@ SH1_JNI_FN(start)(JNIEnv *env, jclass clz, jstring filesDir,
     snprintf(g_glb, sizeof(g_glb), "%s", glbName);
     g_track = (trackIdx >= 0) ? trackIdx : -1;
 
+    /* W95-P3 (the cutscene scene entry): the DMS cutscene script + the
+     * chara GLB — the SAME basename validation as the room GLB (path
+     * traversal must never reach argv); empty = the flag is absent */
+    char cutName[256], charaName[256];
+    cutName[0] = 0;
+    charaName[0] = 0;
+    const jstring nameArgs[2] = { cutsceneFile, charaFile };
+    char *const nameOut[2] = { cutName, charaName };
+    for (int ni = 0; ni < 2; ni++) {
+        if (nameArgs[ni] == NULL) continue;
+        const char *n = (*env)->GetStringUTFChars(env, nameArgs[ni], NULL);
+        if (n && *n) {
+            if (strchr(n, '/') || strchr(n, '\\') || strstr(n, "..")) {
+                ALOGE("start: rejected cutscene/chara name '%s'", n);
+            } else {
+                snprintf(nameOut[ni], 256, "%s", n);
+            }
+        }
+        if (n) (*env)->ReleaseStringUTFChars(env, nameArgs[ni], n);
+    }
+
     /* argv mirroring the desktop realtime invocation, minus the HUD:
      *   fog_poc --glb <glb> --camdat <camdat> --input <dir> --window
      *           --fps 30 --no-hud [--preset N] [--weather-target N]
@@ -311,11 +344,14 @@ SH1_JNI_FN(start)(JNIEnv *env, jclass clz, jstring filesDir,
                                             1 = absent = the authentic
                                             engine default + camdat rule) */
     int backendId = (backend == 1 || backend == 2) ? (int)backend : 0;
+    int useCutscene = cutName[0] != 0;   /* W95-P3: --cutscene */
+    int useChara = charaName[0] != 0;   /* W95-P3: --chara     */
     int argc = 11 + (usePreset ? 2 : 0) + (useWeather ? 2 : 0)
              + (useTrack ? 2 : 0) + (useRes ? 2 : 0)
              + (useWobbleOn ? 1 : 0) + (useWobbleOff ? 1 : 0)
              + (useNoDither ? 1 : 0)
-             + (backendId ? 2 : 0);
+             + (backendId ? 2 : 0)
+             + (useCutscene ? 2 : 0) + (useChara ? 2 : 0);
     MainArgs *ma = (MainArgs *)malloc(sizeof(MainArgs));
     if (!ma) { pthread_mutex_unlock(&g_start_lock); return; }
     ma->argc = argc;
@@ -373,6 +409,24 @@ SH1_JNI_FN(start)(JNIEnv *env, jclass clz, jstring filesDir,
         ma->argv[ai++] = strdup("--hw");
         ma->argv[ai++] = strdup(backendId == 1 ? "gles" : "vk");
     }
+    /* W95-P3 (the cutscene scene entry): the engine's own --cutscene
+     * DMS camera/actor script + --chara GLB flags (W80/W94-F2 landed in
+     * both twins) — resolved inside <filesDir>/sh1 exactly like the
+     * room GLB; the chara's .ANM auto-resolves from the chara GLB's own
+     * directory (the engine's GLB-dir ANM probe). The letterbox/fade
+     * UI is the engine's own cutscene arm. */
+    if (useCutscene) {
+        char cutBuf[600];
+        snprintf(cutBuf, sizeof(cutBuf), "%s/sh1/%s", g_dir, cutName);
+        ma->argv[ai++] = strdup("--cutscene");
+        ma->argv[ai++] = strdup(cutBuf);
+    }
+    if (useChara) {
+        char charaBuf[600];
+        snprintf(charaBuf, sizeof(charaBuf), "%s/sh1/%s", g_dir, charaName);
+        ma->argv[ai++] = strdup("--chara");
+        ma->argv[ai++] = strdup(charaBuf);
+    }
 
     g_started = 1;
     g_thread_valid = 1;
@@ -397,13 +451,15 @@ SH1_JNI_FN(start)(JNIEnv *env, jclass clz, jstring filesDir,
         return;
     }
     pthread_attr_destroy(&engAttr);   /* v38: success path cleanup */
-    ALOGI("start: scene %s track %d preset %d weather %d res %s fps %d wobble %s dither %s backend %d",
+    ALOGI("start: scene %s track %d preset %d weather %d res %s fps %d wobble %s dither %s backend %d cutscene %s chara %s",
           glbName, g_track, bootPreset, bootWeather,
           useRes ? resBuf : "default(320x224)", (int)(fps + 0.5),
           useWobbleOn ? "on(--ps1)" : (useWobbleOff ? "off(--modern)"
                                                     : "camdat/default"),
           useNoDither ? "off(--no-dither)" : "engine-default",
-          backendId);
+          backendId,
+          useCutscene ? cutName : "-",
+          useChara ? charaName : "-");
     pthread_mutex_unlock(&g_start_lock);
 
     /* re-assert the current best surface binding onto the FRESH engine:
