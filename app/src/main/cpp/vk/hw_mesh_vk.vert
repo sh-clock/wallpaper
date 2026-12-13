@@ -38,6 +38,11 @@ void main() {
   /* screen(top-left,y-down) -> Vulkan NDC (y-down, top = -1) — direct  */
   vec2 ndc = vec2(a_pos.x / u_fbSize.x * 2.0 - 1.0,
                   a_pos.y / u_fbSize.y * 2.0 - 1.0);
+  /* v46 (W2-F5): the half-pixel vertex shift onto the SW's integer-
+   * position sample lattice (see sh1_hw_shaders.h's W2-F5 note).
+   * Vulkan's NDC y is DOWN like the engine frame, so both terms are +=. */
+  ndc.x += 1.0 / u_fbSize.x;
+  ndc.y += 1.0 / u_fbSize.y;
   float w = (a_flags.z != 0) ? a_z : 1.0;   /* persp vs PS1 affine clip */
   gl_Position = vec4(ndc, 0.0, w);
   v_uv = a_uv;              /* plain: affine when w==1, persp-correct else */
