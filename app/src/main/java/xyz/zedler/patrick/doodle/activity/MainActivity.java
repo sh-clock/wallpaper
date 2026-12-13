@@ -108,6 +108,21 @@ public class MainActivity extends AppCompatActivity {
     // receiver cover the BFU-boot path)
     Sh1Storage.migrateLegacyCeData(this);
 
+    // v46 (W5-3): fresh install with the wallpaper never set — the Scenes
+    // sheet / Appearance read filesDir/sh1 through Sh1Camdat.checkAssets,
+    // but nothing on the settings side ever populated it (copyAssetsIfNeeded
+    // ran only on engine boots), so every BUNDLED scene showed "missing
+    // assets". Pre-copy once here, off the main thread (the first copy
+    // moves the whole corpus); idempotent + double-checked under the class
+    // lock, so racing the wallpaper/editor paths is free.
+    new Thread(() -> {
+      try {
+        Sh1WallpaperService.copyAssetsIfNeeded(this);
+      } catch (RuntimeException e) {
+        Log.e(TAG, "asset pre-copy failed", e);
+      }
+    }, "sh1-asset-precopy").start();
+
     // DARK MODE
 
     int modeNight = sharedPrefs.getInt(PREF.UI_MODE, DEF.UI_MODE);
