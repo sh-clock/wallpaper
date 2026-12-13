@@ -205,8 +205,16 @@ public class AppearanceFragment extends BaseFragment
     // scene row + the wallpaper data source
     Sh1Camdat camdat = Sh1Camdat.load(activity);
     int scene = Sh1WallpaperService.getActiveSceneIndex(prefs);
-    int trackSel = prefs.getInt(PREF.SH1_TRACK, DEF.SH1_TRACK);
     Sh1Camdat.Model model = camdat.getModel(scene);
+    // v46 (W5-4): SH1_TRACK's documented default -1 (the state after every
+    // Scenes-sheet switch) means FIRST ENABLED at boot (resolveTrack) —
+    // resolve the display selection the same way or the selector shows no
+    // selection and the count summary.
+    int trackSel = prefs.getInt(PREF.SH1_TRACK, DEF.SH1_TRACK);
+    if (model != null
+        && (trackSel < 0 || trackSel >= model.tracks.size())) {
+      trackSel = model.firstEnabledTrack();
+    }
     Sh1Camdat.Wallpaper wallpaper = camdat.wallpaper(scene, trackSel);
     if (model == null) {
       binding.textEnvironmentSceneValue.setText(R.string.sh1_config_default);
@@ -378,6 +386,13 @@ public class AppearanceFragment extends BaseFragment
     }
     int scene = Sh1WallpaperService.getActiveSceneIndex(prefs);
     int trackSel = prefs.getInt(PREF.SH1_TRACK, DEF.SH1_TRACK);
+    {
+      Sh1Camdat.Model selModel = camdat.getModel(scene);
+      if (selModel != null
+          && (trackSel < 0 || trackSel >= selModel.tracks.size())) {
+        trackSel = selModel.firstEnabledTrack();   // the boot's resolveTrack rule
+      }
+    }
     // decode each model's thumbnail files once; per-track bitmaps differ
     HashMap<String, Bitmap> cache = new HashMap<>();
     int colorSelected = ResUtil.getColor(activity, R.attr.colorOnSecondaryContainer);
