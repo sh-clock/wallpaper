@@ -2724,6 +2724,18 @@ void sh1_hw_render(LiveApp *A, const CamPose *cam) {
      * (org[1] chain, lens_flare.c:328). All gated by the GLB's SH1X v3
      * fields (absent = off).                                         */
     fx_pass(fb, R, cam);
+    /* W87-B (V45 W2-F4): the LIGHT OVERLAY under stage — the 48
+     * subtractive G4 rings + the 16 F4 border edges (engine org[1],
+     * light_overlap.c:368-387 under the tpages[0] SUBTRACTIVE DR) —
+     * painted OVER the flare's front-OT sprites and the water fx (the
+     * engine's bucket-1 chain draws them after the sprites), UNDER the
+     * brightness G4 and the additive fans (bucket 0). The twin's tail
+     * has called this since W87-B (sh1_water.c:4137); the HW tail
+     * predates W87-B and only ever took W87-I's shader-side work — on
+     * light-overlay-active rooms (g_fxOv.on) the GLES/Vulkan backends
+     * missed the whole overlay. The stages are pure CPU blits over
+     * fb->rgb — the seam calls them verbatim, the twin's order 1:1. */
+    fx_light_overlap_under(fb, R, cam);
     if (getenv("FOGPOC_FXDBG"))
         fprintf(stderr, "[fx] field_0=%d lensFlareInt=%d lightModeGate=%d "
                 "fi=%d spotInt=%d nowRate=%d tgt=%d sync=%d angZ=%d scrL=(%d,%d,%d)\n",
@@ -2749,6 +2761,17 @@ void sh1_hw_render(LiveApp *A, const CamPose *cam) {
             rgb[i * 3 + 2] = (uint8_t)((b << 3) | (b >> 2));
         }
     }
+    /* W87-B (V45 W2-F4, stage 2): the LIGHT OVERLAY fan stage — the 16
+     * additive G3 fans (engine org[0] under the tpages[1] ADDITIVE DR —
+     * the bucket-0 TAIL of the OT walk: painted LAST, over everything
+     * incl. the brightness G4, light_overlap.c:351-360). The twin's
+     * tail calls this right after the brightness block
+     * (sh1_water.c:4174) — the same order here. (The twin continues
+     * with the W90b/W96 cutscene UI layer, sh1_cutscene_ui_draw at
+     * sh1_water.c:4181 — the HW tail still lacks it; flagged for the
+     * owning wave, NOT silently ported here: the cutscene surface's
+     * Android presentation is the primary's call.) */
+    fx_light_overlap_fans(fb, R, cam);
     g_dbgFrame++;
 }
 
