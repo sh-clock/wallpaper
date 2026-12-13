@@ -82,6 +82,10 @@
 #undef GL_FLOAT
 #undef GL_UNSIGNED_INT
 #undef GL_UNSIGNED_SHORT
+/* W97: sh1_scene.c's GLTF component types gained GL_UNSIGNED_BYTE 5121
+ * (the spec's JOINTS_0 VEC4/UBYTE) — same rule, identical value
+ * (0x1401==5121), drop ours before the GLES include.                   */
+#undef GL_UNSIGNED_BYTE
 #include <GLES3/gl32.h>
 #include <stdlib.h>
 #include <string.h>
