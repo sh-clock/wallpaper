@@ -73,6 +73,9 @@ public class Sh1ScenesBottomSheetDialogFragment extends BaseBottomSheetDialogFra
 
   private static final String TAG = "Sh1ScenesBottomSheet";
 
+  /** v46 (W5-6): instance-state key for the pending BYOA scene */
+  private static final String STATE_PENDING_BYOA = "pendingByoaScene";
+
   /** F5: hard cap + the "large asset" warning threshold */
   private static final long IMPORT_CAP_BYTES = 512L * 1024 * 1024;
   private static final long LARGE_ASSET_BYTES = 64L * 1024 * 1024;
@@ -86,6 +89,24 @@ public class Sh1ScenesBottomSheetDialogFragment extends BaseBottomSheetDialogFra
   private final ActivityResultLauncher<String[]> glbPicker =
       registerForActivityResult(new ActivityResultContracts.OpenDocument(),
           this::onGlbPicked);
+
+  @Override
+  public void onCreate(@Nullable Bundle savedInstanceState) {
+    super.onCreate(savedInstanceState);
+    // v46 (W5-6): the SAF picker can outlive the fragment (rotation /
+    // process death while the system document picker is in front) — the
+    // pending BYOA scene is volatile, and the redelivered result was
+    // silently dropped (the user picked a GLB and nothing happened).
+    if (savedInstanceState != null) {
+      pendingByoaScene = savedInstanceState.getInt(STATE_PENDING_BYOA, -1);
+    }
+  }
+
+  @Override
+  public void onSaveInstanceState(@NonNull Bundle outState) {
+    super.onSaveInstanceState(outState);
+    outState.putInt(STATE_PENDING_BYOA, pendingByoaScene);
+  }
 
   @Override
   public View onCreateView(
