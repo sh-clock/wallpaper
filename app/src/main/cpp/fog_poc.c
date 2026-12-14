@@ -29,6 +29,11 @@
                           * AFTER sh1_scene.c (sh_b64_decode) and
                           * sh1_json.c (the JValue API); BEFORE the
                           * consumers (sh1_sh1x_ot.c's scene load). */
+#include "sh1_bgm.c"       /* W99-G (the KDT BGM): the w99-bgm-1 sequencer —
+                          * the event clock, the 24-voice scheduler, the
+                          * DuckStation ADPCM decode + the mix (after
+                          * sh1_audio.c: reuses its JSON helpers + the
+                          * muted() gate) */
 #include "sh1_sh1x_ot.c"
 #include "sh1_camdat.c"
 #include "sh1_camera.c"
@@ -38,6 +43,15 @@
 #include "sh1_billboard.c"
 #include "sh1_snow.c"
 #include "sh1_rain.c"
+#include "sh1_glyph.c"     /* W99 (mapmsg): the FONT16.TIM glyph renderer
+                            * (text_draw.c's 12x16 atlas port) — the
+                            * sh1_mapmsg.c draw backend; standalone-safe
+                            * (no Frame dependency) */
+#include "sh1_mapmsg.c"    /* W99 (mapmsg): the map-message state machine
+                            * (map_msg.c's Gfx_MapMsg_Draw port — the ~J
+                            * timer law + the rollout budget) — BEFORE
+                            * sh1_dms.c (the Sh1DmsPlayer embeds Sh1MapMsg
+                            * for the driver terminal states) */
 #include "sh1_dms.c"
 #include "sh1_fire.c"
 #include "sh1_glass.c"     /* W82 (glass): the GLASS particle family (glass.c) — after the fire
