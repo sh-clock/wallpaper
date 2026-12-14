@@ -666,3 +666,65 @@ What the rename touches and why it is safe:
 Identity: applicationId com.fog.sh.wallpaper (versionCode 67,
 versionName 10.7, label "Fog Wallpaper"), arm64-v8a only, 16 KB
 page-aligned, signed with the project keystore.
+
+---
+
+## W104 twin-sync addendum — the engine follows PoC main 934fd2a (v33.209)
+
+The vendored engine twin (app/src/main/cpp — the unity-build stub
+fog_poc.c + the sh1_*.c components it #includes, the same TU the APK's
+libsh1.so and bench/fog_poc compile) is twin-synced to PoC main
+934fd2a, the W104 wave (the W102 sync had it at 8de18d4):
+
+- **19 byte-copies** — drool_tim_data.h, sh1_acid.c, sh1_anm.c,
+  sh1_audio.c (W104-A: the winmm waveOut fallback + the voice-pool
+  bound — inert on Android, `_WIN32` compiles to nothing, but the TU
+  stays byte-identical per the twin contract), sh1_drool.c, sh1_fx_pass.c,
+  sh1_lens_flare.c, sh1_mapmsg.c, sh1_platform.c,
+  sh1_playback_selfview.c, sh1_preview.c, sh1_raster.c (W104-B: the
+  tree-halo fix — the hole takes NOTHING, the bg+veil composite moves
+  behind FOGPOC_STPVEILON), sh1_render.c, sh1_scene.c, sh1_sh1x_ot.c,
+  sh1_tvnoise.c, sh1_vcam.c/.h (the W103 camera decomp additions),
+  sh1_water.c (the drool pass-2 collect, PR #401) — all cmp-identical
+  to PoC main 934fd2a.
+- **fog_poc.c 3-way** — the stub gains the PoC's `#include "sh1_drool.c"`
+  block (after sh1_smoke.c, before sh1_raster.c, the PoC stub's exact
+  family order — the W102 A1-F2 drool render wiring was dead code in
+  the twin until now: the TU was never in the unity build); the include
+  order now matches the PoC stub's 1:1 (38 includes).
+- **sh1_main.c 3-way** — the whole PoC delta (the W104-A win32 audio
+  call sites in run_window_win32 verbatim — inert on Android but the TU
+  law keeps them; the W103-cam/--far-chara family; the #403 wave; the
+  IPD/aim-key fixes) merged with 0 conflicts; the 3 v33.8-WP
+  __ANDROID__/SH1_HW_RENDER graft regions byte-preserved (combined
+  region-body md5 dd0719b3697cca164cb0f0fed1a6b5de, pre == post).
+- **Untouched (not in the PoC 8de18d4..934fd2a delta)**: sh1_bgm.c (the
+  W100-b getter graft), sh1_billboard.c/sh1_env.c/sh1_hud.c (the
+  v33.8-WP graft files), sh1_hw_render.c/sh1_jni.c/sh1_hw_vk.cpp (the
+  twin's own seam). The wallpaper carries no tools/ipd2gltf.py — the
+  ripper drift (PR #404) has no copy to mirror. No new engine files in
+  the delta; no CMake/host-build change needed (the unity stub rides
+  the #include — no build list to mirror).
+
+**Verified:** the host engine build (bench/build_host_engine.sh) BUILD
+OK, 0 warnings (gcc 14.2); THE ANDROID GRAFT GATE PASS (the unity TU +
+sh1_jni.c under -D__ANDROID__ -DSH1_HW_RENDER=1 EXIT=0 0/0; nm 17/17
+sh1_android_* + the graft statics + the HW seam + the 8/8 sh1_audio_* +
+the 7/7 sh1_bgm_* getters + the 9/9 nativeAudio* + the 7/7 nativeBgm*
++ 36 Java_ bridges); the render-parity battery — the twin's host binary
+vs the PoC main 934fd2a binary on the SAME inputs, all md5-IDENTICAL:
+the OPEN cutscene t=4 (3bb7081f…), THRF9FD --day t=1 (the W104-B
+raster fix — 7e7e9a5d…; the PRE-sync twin's same shot DIFFERS
+3b73deca…, 34.19% px: the fix provably landed), the mapLink room
+ER0201 t=1 (the merge fires, "1 neighbor room(s) merged", and the
+absent-neighbor graceful form renders md5-equal with clean stderr), the
+tvNoise SPU0401 t=1, the --vcam runtime ER03FD t=2, the
+--cutscene-mode OPEN t=12; the W104-A audio-dump parity: THRF905 5 s
+deterministic dump md5 db6a99be8f4c8cffb557151337091f2d (220500
+frames) == the PoC's own W104-A reference, cross-twin byte-identical;
+the drool A/B gate on SU00FF (the staged --drool-at 20.0,1.0,21.5 vs
+--no-drool DIFFERS — the drool render wiring is live on the twin — and
+the staged shot == the PoC main binary's); the anim suite 0 FAILURES /
+25 families; the audio JNI gate SKIP (no riptest set on this host, as
+at W100-c/W102 — the getter surface is proven by the graft gate's nm +
+the dump md5 instead).
