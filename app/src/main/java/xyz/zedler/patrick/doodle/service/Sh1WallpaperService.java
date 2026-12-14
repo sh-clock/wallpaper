@@ -1506,6 +1506,28 @@ public class Sh1WallpaperService extends WallpaperService {
         Sh1Native.stop();
         sEngineStarted = false;
       }
+      // V49 (A8-F1): NO headless boot with zero live wallpaper engines —
+      // the v10.1 BUG 2 invariant endEditorPreview already enforces ("a
+      // restart would boot a HEADLESS engine rendering into no surface
+      // (CPU burn + a stale boot conflicting with a later wallpaper
+      // enable)"). This path was reachable from the settings-UI scene
+      // picker / the Next-scene tile on a fresh install where the
+      // wallpaper was never set (PR #105 makes that browsing flow
+      // first-class): every pick booted an INVISIBLE engine (the 33 ms
+      // idle-loop wakeups + the room GLB held in RAM + the audio-boot
+      // observer's 12 s poll) whose sEngineStarted=true then SWALLOWED
+      // the wallpaper's own onSurfaceCreated boot when the user later
+      // enabled the live wallpaper (the "!sEngineStarted && !sEditorSession"
+      // guard skips it — the stale boot argv keeps rendering). The
+      // selection stays persisted; the wallpaper's own
+      // Sh1Engine.onSurfaceCreated boots it once a real consumer exists.
+      // wasRunning && 0 instances = the leftover engine of an unset
+      // wallpaper: stop it outright instead of rebooting it headless.
+      if (sEngineInstances.get() == 0) {
+        Log.i(TAG, "restart: no live wallpaper engine — "
+            + (wasRunning ? "headless engine stopped" : "boot deferred"));
+        return;
+      }
       Object[] scene = resolveBootScene(context, prefs);
       String glb = (String) scene[0];
       int track = (Integer) scene[1];
