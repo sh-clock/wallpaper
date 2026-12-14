@@ -302,21 +302,44 @@ jobs:
           # picker (the picker is models[]-driven, Sh1Camdat.load). Assert
           # the APK's own corpus is 1:1 GLB <-> models[].file (entries
           # WITHOUT a bundled GLB only warn — those are the BYOA scenes).
+          # V47 audit (W10B-F2): the NON-SCENE class is exempt — the
+          # cutscene surface's GLBs (the W94-G2/W95-T1/W97 staging: the
+          # 4-actor corpus + the authored opening room). They are consumed
+          # by the cutscene boot path (Constants.CUTSCENE_GLB/
+          # CUTSCENE_CHARA + the engine's DMS-roster auto-actor over the
+          # 44-DMS corpus), never by the picker — the assertion as written
+          # failed every build since e020283 (last shipped APK v1.53.0).
+          # DERIVED, not hardcoded: the cutscene pair from the app's own
+          # Constants.java (the single source of truth — a re-point
+          # follows automatically), the actor set structurally (a chara
+          # GLB rides with its skinning .ANM beside it: AR.glb<->AR.ANM).
+          # A GLB in NO class and NOT in models[] is a real orphan (a
+          # scene invisible in the picker) and STILL fails the build.
           python3 - <<'EOF'
-          import json, zipfile
+          import json, re, zipfile
           z = zipfile.ZipFile('app/build/outputs/apk/release/app-release.apk')
           glbs = {n.rsplit('/', 1)[-1] for n in z.namelist()
                   if n.startswith('assets/sh1/') and n.endswith('.glb')}
           cam = json.loads(z.read('assets/sh1/camdat.json'))
           files = {m['file'] for m in cam['models']}
-          orphans = glbs - files
+          csrc = open('app/src/main/java/xyz/zedler/patrick/doodle/'
+                      'Constants.java', encoding='utf-8').read()
+          cutscene = set(re.findall(
+              r'CUTSCENE_(?:GLB|CHARA)\s*=\s*"([^"]+)"', csrc))
+          anm_paired = {n.rsplit('/', 1)[-1][:-4] + '.glb'
+                        for n in z.namelist()
+                        if n.startswith('assets/sh1/') and n.endswith('.ANM')}
+          non_scene = (cutscene | anm_paired) & glbs
+          orphans = glbs - files - non_scene
           assert not orphans, \
-              'GLBs without a camdat models[] entry (invisible in the picker): %s' % sorted(orphans)
+              'GLBs outside models[] AND outside the cutscene class (invisible in the picker): %s' % sorted(orphans)
+          print('non-scene GLBs (cutscene surface, exempt): %s' % sorted(non_scene))
           byoa = files - glbs
           if byoa:
               print('NOTE: %d camdat entries without a bundled GLB (BYOA scenes): %s'
                     % (len(byoa), sorted(byoa)))
-          print('corpus consistent: %d scenes, GLB <-> models[] 1:1' % len(glbs))
+          print('corpus consistent: %d picker scenes + %d cutscene GLBs, GLB <-> models[] 1:1'
+                % (len(glbs - non_scene), len(non_scene)))
           EOF
 
       - name: Read the app version (release naming + verification)
