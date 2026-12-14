@@ -1489,8 +1489,31 @@ public final class CamtrackDoc {
   }
 
   static int clampInt(double v, int lo, int hi) {
-    int iv = (int) v;   // | 0 truncation toward zero, like JS
-    return clampInt(iv, lo, hi);
+    return clampInt(jsToInt32(v), lo, hi);
+  }
+
+  /**
+   * ECMA-262 ToInt32 (the engine's js_toint32, cpp/sh1_json.c:288) — wrap
+   * mod 2^32, non-finite -> 0. Java's (int) double cast SATURATES (JLS
+   * 5.1.3) where JS `| 0` WRAPS, so an imported huge value round-tripped
+   * to the clamp bound where the web editor writes the wrapped value.
+   */
+  static int jsToInt32(double d) {
+    if (!isFinite(d)) {   // the class's own minSdk-23-safe Double.isFinite
+      return 0;
+    }
+    double t = d >= 0 ? Math.floor(d) : Math.ceil(d);   /* trunc */
+    if (t >= -2147483648.0 && t <= 2147483647.0) {
+      return (int) t;
+    }
+    t = t % 4294967296.0;
+    if (t < 0) {
+      t += 4294967296.0;
+    }
+    if (t >= 2147483648.0) {
+      t -= 4294967296.0;
+    }
+    return (int) t;
   }
 
   static double dist3(double[] a, double[] b) {

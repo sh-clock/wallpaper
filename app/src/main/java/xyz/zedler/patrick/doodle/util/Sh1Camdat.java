@@ -276,8 +276,8 @@ public final class Sh1Camdat {
            * the engine never boots. */
           if (pair != null && pair.length() == 2
               && pair.opt(0) instanceof Number && pair.opt(1) instanceof Number) {
-            model.envPair0 = clamp(((Number) pair.opt(0)).intValue(), 0, 20);
-            model.envPair1 = clamp(((Number) pair.opt(1)).intValue(), 0, 20);
+            model.envPair0 = clamp(jsToInt32((Number) pair.opt(0)), 0, 20);
+            model.envPair1 = clamp(jsToInt32((Number) pair.opt(1)), 0, 20);
           }
           /* W63 (s6 MINOR-3): strict-number reads — org.json's optInt
            * coerces a string "5" to 5 where the engine's JV_NUM gate and
@@ -361,6 +361,34 @@ public final class Sh1Camdat {
   }
 
   /**
+   * v46 (W5-1): ECMA-262 ToInt32 — the engine's js_toint32 (cpp/sh1_json.c
+   * :288-297, applied to these very fields via jint32) WRAPS finite
+   * out-of-int32 values mod 2^32 and maps non-finite to 0; Java's (int)
+   * double narrowing SATURATES (JLS 5.1.3), so a huge-but-finite camdat
+   * number must be wrapped BEFORE clamping or this listing shows the
+   * clamp bound where the engine boots the wrapped value.
+   */
+  private static int jsToInt32(Number v) {
+    double d = v.doubleValue();
+    // Double.isFinite is API 24+ — inline the minSdk-23-safe check
+    if (Double.isNaN(d) || Double.isInfinite(d)) {
+      return 0;
+    }
+    double t = d >= 0 ? Math.floor(d) : Math.ceil(d);   /* trunc */
+    if (t >= -2147483648.0 && t <= 2147483647.0) {
+      return (int) t;
+    }
+    t = t % 4294967296.0;   /* Java % on doubles == C fmod */
+    if (t < 0) {
+      t += 4294967296.0;
+    }
+    if (t >= 2147483648.0) {
+      t -= 4294967296.0;
+    }
+    return (int) t;
+  }
+
+  /**
    * W63 (s6 MINOR-3): strict-typed readers mirroring the engine's gates —
    * the C (fog_poc.c camdat_load) requires JV_NUM/JV_BOOL per field and the
    * editor (camtrack.html sanitizeEnv/sanitizeTrack) the typeof equivalent;
@@ -376,7 +404,7 @@ public final class Sh1Camdat {
 
   private static int strictClamp(JSONObject o, String key, int def, int lo, int hi) {
     Object v = o.opt(key);
-    return v instanceof Number ? clamp(((Number) v).intValue(), lo, hi) : def;
+    return v instanceof Number ? clamp(jsToInt32((Number) v), lo, hi) : def;
   }
 
   /** BYOA check: which models have their GLB in the device-protected sh1 dir */
