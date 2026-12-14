@@ -112,8 +112,15 @@ public class Sh1DiagnosticsBottomSheetDialogFragment extends BaseBottomSheetDial
 
     SharedPreferences prefs = getSharedPrefs();
     int res = prefs.getInt(PREF.SH1_RESOLUTION, DEF.SH1_RESOLUTION);
+    // v46 (W4-F2/W5-5): the setting is one of the SEVEN RES_MODES ladder
+    // indices (v9 F25) — the old two-value ternary labeled 5 of 7 settings
+    // "320 × 224". Label from the ladder, like SettingsFragment.resLabel.
+    if (res < 0 || res >= xyz.zedler.patrick.doodle.Constants.SH1.RES_COUNT) {
+      res = 0;
+    }
+    int[] resMode = xyz.zedler.patrick.doodle.Constants.SH1.RES_MODES[res];
     sb.append(getString(R.string.sh1_diag_res_setting,
-        res == xyz.zedler.patrick.doodle.Constants.SH1.RES_PRESENT ? "640 × 360" : "320 × 224"))
+        resMode[0] + " × " + resMode[1]))
         .append('\n');
     int cap = prefs.getInt(PREF.SH1_FPS_CAP, DEF.SH1_FPS_CAP);
     sb.append(getString(R.string.sh1_diag_cap, cap)).append('\n');
