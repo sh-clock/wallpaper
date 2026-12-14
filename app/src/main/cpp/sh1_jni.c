@@ -82,6 +82,27 @@ extern const short *sh1_audio_voice_pcm(int i, int *frames, int *rate,
 extern int  sh1_audio_bed_row(int i, const char **sfx, int *bootPlay,
                               int *weatherDependent, int *voiceCount);
 
+/* W99-G (the KDT BGM consumer): the parsed-BGM getters the Java
+ * AudioTrack scheduler reads ONCE at boot — the same thin-getter contract
+ * as the bed surface above. The engine parses the room GLB's
+ * extras.SH1X.audio.bgm at scene load (sh1_audio_parse ->
+ * sh1_bgm_parse) and holds the decoded PCM in its (vag,pitch) cache;
+ * the Java side reads the parsed state through these and OWNS the
+ * noteOn/noteOff wall-clock timing + the loop wrap (the engine's own
+ * sequencer runs headlessly on Android — its SDL mixer path is the
+ * desktop's; no libSDL2 on this platform). No state lives in this TU.   */
+extern int  sh1_bgm_event_count(void);
+extern const char *sh1_bgm_kdt_name(void);
+extern double sh1_bgm_loop_start_time(void);
+extern double sh1_bgm_loop_end_time(void);
+extern int  sh1_bgm_event_get(int i, double *time, int *type, int *channel,
+                              int *note, int *vel, int *nVoices);
+extern int  sh1_bgm_event_voice_get(int ev, int v, int *vag, int *pitch,
+                                    double *rate, double *gain);
+extern const short *sh1_bgm_voice_pcm(int ev, int v, int *frames,
+                                      int *loopStart, int *loopEnd,
+                                      int *looping);
+
 /* v48 WAN-3: stop() no longer posts K_QUIT through the single key slot
  * (g_and_key, fog_poc.c) — a key() call landing between the post and
  * the engine's poll OVERWROTE the pending quit, the engine never quit
@@ -844,6 +865,132 @@ SH1_JNI_FN(nativeAudioVoicePcm)(JNIEnv *env, jclass clz, jint i) {
     const short *pcm = sh1_audio_voice_pcm((int)i, &frames, &rate,
                                            &loopStart, &loopEnd, &looping,
                                            &gain);
+    if (!pcm || frames <= 0)
+        return NULL;
+    jshortArray arr = (*env)->NewShortArray(env, (jsize)frames);
+    if (arr == NULL)
+        return NULL;
+    (*env)->SetShortArrayRegion(env, arr, 0, (jsize)frames,
+                                (const jshort *)pcm);
+    return arr;
+}
+
+/* ---- W99-G (the KDT BGM consumer): the nativeBgm* getter surface -----
+ *
+ * THIN bridges over sh1_bgm.c's getters — the bed's own nativeAudio*
+ * contract (the Java boot observer reads the parsed event stream ONCE
+ * per boot: the count + the per-event/per-voice arrays + the loop times
+ * + each (vag,pitch) pair's decoded PCM, then drives its own
+ * AudioTrack scheduler). Every index out of range reads as null — the
+ * hostile-GLB class never throws.                                        */
+
+/* the parsed event count — 0 = no song armed (the graceful no-op room:
+ * the Java side schedules nothing and raises no error) */
+JNIEXPORT jint JNICALL
+SH1_JNI_FN(nativeBgmEventCount)(JNIEnv *env, jclass clz) {
+    (void)env; (void)clz;
+    return sh1_bgm_event_count();
+}
+
+/* the KDT file name (src.kdt; "" when the block carried no src) — the
+ * status surface: "nothing armed" is the empty string, never null */
+JNIEXPORT jstring JNICALL
+SH1_JNI_FN(nativeBgmKdtName)(JNIEnv *env, jclass clz) {
+    (void)clz;
+    return (*env)->NewStringUTF(env, sh1_bgm_kdt_name());
+}
+
+/* {loopStart, loopEnd} SECONDS — the NRPN marker times the engine's own
+ * loop wrap jumps on (smf_mid.c:931-973); {-1, -1} when the song has no
+ * loop: the Java scheduler then plays the stream once */
+JNIEXPORT jdoubleArray JNICALL
+SH1_JNI_FN(nativeBgmLoopTimes)(JNIEnv *env, jclass clz) {
+    (void)clz;
+    double t[2] = { sh1_bgm_loop_start_time(), sh1_bgm_loop_end_time() };
+    jdoubleArray arr = (*env)->NewDoubleArray(env, 2);
+    if (arr == NULL)
+        return NULL;
+    (*env)->SetDoubleArrayRegion(env, arr, 0, 2, (const jdouble *)t);
+    return arr;
+}
+
+/* event i as {time, type, channel, note, vel, nVoices} — time is the
+ * ABSOLUTE second on the tempo timeline, type one of the BGMEV_* kinds
+ * (0 noteOn, 1 noteOff, 2 keyOff, 3 other — see the Java constants).
+ * NULL when i is out of range (the caller iterates 0 .. count). */
+JNIEXPORT jdoubleArray JNICALL
+SH1_JNI_FN(nativeBgmEvent)(JNIEnv *env, jclass clz, jint i) {
+    (void)clz;
+    double time;
+    int type, channel, note, vel, nVoices;
+    if (!sh1_bgm_event_get((int)i, &time, &type, &channel, &note, &vel,
+                           &nVoices))
+        return NULL;
+    double f[6] = { time, (double)type, (double)channel, (double)note,
+                    (double)vel, (double)nVoices };
+    jdoubleArray arr = (*env)->NewDoubleArray(env, 6);
+    if (arr == NULL)
+        return NULL;
+    (*env)->SetDoubleArrayRegion(env, arr, 0, 6, (const jdouble *)f);
+    return arr;
+}
+
+/* event ev's voice v as {vag, pitch, rate, gain} — the (vag,pitch) pair
+ * identifies the engine's decode-cache entry (the Java side builds ONE
+ * AudioTrack per pair), rate is the SPU playback Hz (the AudioTrack's
+ * own rate — the lossless no-resample law), gain the
+ * (vel/127)*(toneVol/127)*(1/32) law. NULL when ev/v is out of range. */
+JNIEXPORT jdoubleArray JNICALL
+SH1_JNI_FN(nativeBgmEventVoice)(JNIEnv *env, jclass clz, jint ev, jint v) {
+    (void)clz;
+    int vag, pitch;
+    double rate, gain;
+    if (!sh1_bgm_event_voice_get((int)ev, (int)v, &vag, &pitch, &rate,
+                                 &gain))
+        return NULL;
+    double f[4] = { (double)vag, (double)pitch, rate, gain };
+    jdoubleArray arr = (*env)->NewDoubleArray(env, 4);
+    if (arr == NULL)
+        return NULL;
+    (*env)->SetDoubleArrayRegion(env, arr, 0, 4, (const jdouble *)f);
+    return arr;
+}
+
+/* event ev's voice v PCM parameters as {frames, loopStart, loopEnd,
+ * looping} — the bed's nativeAudioVoiceGet role for the BGM: frames
+ * sizes the MODE_STATIC buffer, loopStart/loopEnd are the SPU
+ * sustain-loop FRAME indices (setLoopPoints while looping = 1). NULL
+ * when the voice's VAG carries no payload — the engine's own drop
+ * class, the caller skips it silently. */
+JNIEXPORT jdoubleArray JNICALL
+SH1_JNI_FN(nativeBgmVoiceGet)(JNIEnv *env, jclass clz, jint ev, jint v) {
+    (void)clz;
+    int frames, loopStart, loopEnd, looping;
+    if (!sh1_bgm_voice_pcm((int)ev, (int)v, &frames, &loopStart, &loopEnd,
+                           &looping))
+        return NULL;
+    if (frames <= 0)
+        return NULL;
+    double f[4] = { (double)frames, (double)loopStart, (double)loopEnd,
+                    (double)looping };
+    jdoubleArray arr = (*env)->NewDoubleArray(env, 4);
+    if (arr == NULL)
+        return NULL;
+    (*env)->SetDoubleArrayRegion(env, arr, 0, 4, (const jdouble *)f);
+    return arr;
+}
+
+/* event ev's voice v PCM16 mono payload at the voice's OWN rate (the
+ * decoded VAG — the same cache entry every event voice with the same
+ * (vag,pitch) pair references; the lossless SPU ADPCM decode). The
+ * bed's nativeAudioVoicePcm exact form (NewShortArray +
+ * SetShortArrayRegion); NULL when out of range or payload-less. */
+JNIEXPORT jshortArray JNICALL
+SH1_JNI_FN(nativeBgmVoicePcm)(JNIEnv *env, jclass clz, jint ev, jint v) {
+    (void)clz;
+    int frames, loopStart, loopEnd, looping;
+    const short *pcm = sh1_bgm_voice_pcm((int)ev, (int)v, &frames,
+                                         &loopStart, &loopEnd, &looping);
     if (!pcm || frames <= 0)
         return NULL;
     jshortArray arr = (*env)->NewShortArray(env, (jsize)frames);

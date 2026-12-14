@@ -56,7 +56,7 @@ echo "   sh1_android_ bridges: $n/17"
 [ "$n" = "17" ] || { echo "   FAIL: expected 17"; exit 1; }
 nm bench/w94g_graft_probe.o | grep -E ' (t|T|B|b|d) (run_window_android|sh_env_transition_start|g_hwBatch|sh1_hw_set_backend|sh1_hw_render|sh1_hw_shutdown|sh1_hw_get_backend)$'
 
-echo "== gate 4: nm — the W95-P3 audio surface (the sh1_audio_* getters + the nativeAudio* JNI bridges) =="
+echo "== gate 4: nm — the W95-P3 audio surface + the W99-G BGM surface =="
 # the unity TU must export every getter sh1_jni.c externs (the Android
 # AudioTrack path is fed purely through this seam)
 for sym in sh1_audio_bed_start sh1_audio_bed_stop sh1_audio_mute \
@@ -66,7 +66,17 @@ for sym in sh1_audio_bed_start sh1_audio_bed_stop sh1_audio_mute \
         || { echo "   FAIL: $sym not exported by the unity TU"; exit 1; }
 done
 echo "   sh1_audio_* getters: 8/8"
-# the JNI TU's own object: the 9 nativeAudio bridges + the full Java_ set.
+# W99-G: the 7 sh1_bgm_* getters the nativeBgm* bridges extern (the KDT
+# BGM consumer's parsed-state surface)
+for sym in sh1_bgm_event_count sh1_bgm_kdt_name sh1_bgm_loop_start_time \
+           sh1_bgm_loop_end_time sh1_bgm_event_get \
+           sh1_bgm_event_voice_get sh1_bgm_voice_pcm; do
+    nm bench/w94g_graft_probe.o | grep -q " T $sym\$" \
+        || { echo "   FAIL: $sym not exported by the unity TU"; exit 1; }
+done
+echo "   sh1_bgm_* getters: 7/7"
+# the JNI TU's own object: the 9 nativeAudio + the 7 nativeBgm bridges +
+# the full Java_ set.
 # -Wno-format-truncation/-Wno-format mirror the APK CMake target's own
 # compile options (app/src/main/cpp/CMakeLists.txt) — the glbPathBuf
 # snprintf in start() is sized 600 by design and known-truncation-safe
@@ -78,8 +88,11 @@ $CC -c $CFLAGS -Wno-format-truncation -Wno-format \
 na=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_.*_nativeAudio')
 echo "   nativeAudio* JNI bridges: $na/9"
 [ "$na" = "9" ] || { echo "   FAIL: expected 9 nativeAudio bridges"; exit 1; }
+nb=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_.*_nativeBgm')
+echo "   nativeBgm* JNI bridges: $nb/7"
+[ "$nb" = "7" ] || { echo "   FAIL: expected 7 nativeBgm bridges"; exit 1; }
 jb=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_')
 echo "   Java_ bridges total: $jb"
-[ "$jb" = "29" ] || { echo "   FAIL: expected 29 Java_ bridges"; exit 1; }
+[ "$jb" = "36" ] || { echo "   FAIL: expected 36 Java_ bridges"; exit 1; }
 echo "ANDROID GRAFT GATE: PASS"
 rm -f bench/w94g_graft_probe.o bench/w95p3_jni_probe.o

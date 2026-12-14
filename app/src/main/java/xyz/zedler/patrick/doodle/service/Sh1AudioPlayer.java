@@ -24,8 +24,13 @@ import android.content.SharedPreferences;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.SystemClock;
 import android.util.Log;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -73,6 +78,24 @@ import xyz.zedler.patrick.doodle.Constants.PREF;
  * while another app holds playback focus — the Android wallpaper-app
  * norm: play quietly under media, never interrupt. Full silence on
  * visibility loss is handled by {@code setActive}, not by focus.
+ *
+ * <p>W99-G (the KDT BGM consumer): the same architecture carries the
+ * room's {@code extras.SH1X.audio.bgm} song. The engine parses the KDT
+ * event stream at scene load and HOLDS the decoded per-note PCM in its
+ * (vag,pitch) cache; {@code scheduleBoot} reads that parsed state ONCE
+ * through the nativeBgm* getters (the Java side never re-parses the
+ * GLB) and THIS class arms the scheduler: one MODE_STATIC AudioTrack
+ * per (vag,pitch) tone pair (built at the voice's OWN rate with the SPU
+ * sustain-loop points), a 250 ms-lookahead Handler/Runnable scheduler
+ * on its own thread that posts each noteOn's retriggers at the event's
+ * EXACT wall moment and stops the matching key-ons at the noteOff, the
+ * NRPN loop wrap (rescheduling from the loop start at the loop end, the
+ * engine's own clock-jump law), a 24-live-AudioTrack cap with
+ * oldest-note-stop (the SPU's own smf_port[24] law), the 10-minute
+ * session cap (the engine's BGM_SESSION_CAP), and the same mute /
+ * activity / boot-generation / room-switch contracts as the bed. A
+ * room with no bgm block is the graceful no-op (0 events → nothing
+ * scheduled, zero errors).
  */
 final class Sh1AudioPlayer {
 
@@ -168,17 +191,21 @@ final class Sh1AudioPlayer {
         String status = Sh1Native.nativeAudioStatus();
         if (voices == 0) {
           Log.i(TAG, "boot: silent room (" + status + ")");
-          return;
+        } else {
+          // re-assert the bed with the runtime rain verdict (the engine's
+          // boot block already started it with the BOOT weather class);
+          // playable = the returned count
+          int playable = Sh1Native.nativeAudioBedStart(rain);
+          Log.i(TAG, "boot: " + status + " — playable " + playable
+              + (rain ? " (rain)" : ""));
+          if (playable > 0) {
+            buildTracks(rain);
+          }
         }
-        // re-assert the bed with the runtime rain verdict (the engine's
-        // boot block already started it with the BOOT weather class);
-        // playable = the returned count
-        int playable = Sh1Native.nativeAudioBedStart(rain);
-        Log.i(TAG, "boot: " + status + " — playable " + playable
-            + (rain ? " (rain)" : ""));
-        if (playable > 0) {
-          buildTracks(rain);
-        }
+        // W99-G (the KDT BGM consumer): the BGM arm — the SAME poll
+        // result (the parse landed); a bgm-only room (no bed voices)
+        // still arms, a no-bgm room is the graceful no-op inside
+        scheduleBgm(gen);
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
       } catch (Exception e) {
@@ -315,6 +342,10 @@ final class Sh1AudioPlayer {
     } catch (Throwable t) {
       Log.w(TAG, "stop: native bed stop failed", t);
     }
+    // W99-G: the BGM teardown (the same generation/teardown the bed
+    // uses — the observer dies on the bump, the armed song on the
+    // identity check below)
+    stopBgm();
     synchronized (sLock) {
       releaseLocked();
     }
@@ -322,13 +353,22 @@ final class Sh1AudioPlayer {
 
   /**
    * the wallpaper surface activity: invisible or frozen wallpapers are
-   * silent exactly like their raster is static
+   * silent exactly like their raster is static. The BGM clock FREEZES
+   * with it (the engine idles while invisible — no ticks — so its own
+   * BGM clock stops); resuming shifts the not-yet-fired timeline right
+   * by the pause span, the engine's frozen-clock semantics, drift-free.
    */
   static void setActive(boolean active) {
     synchronized (sLock) {
       sActive = active;
     }
     applyPlayState();
+    if (active) {
+      resumeBgmClock();
+    } else {
+      pauseBgmClock();
+    }
+    applyBgmPlayState();
   }
 
   /**
@@ -346,6 +386,10 @@ final class Sh1AudioPlayer {
       sMuted = muted;
     }
     applyPlayState();
+    // W99-G: the BGM tracks pause with the bed's own interplay; the
+    // BGM CLOCK keeps running (the engine's mute law — the mix is
+    // gated, the sequencer isn't; the song advances silently)
+    applyBgmPlayState();
   }
 
   /** the last known mute state (this class's mirror of the setting) */
@@ -356,10 +400,16 @@ final class Sh1AudioPlayer {
   }
 
   /** true when tracks are built (an OFF-at-boot leaves none — the
-   * unmute path then re-arms through scheduleBoot) */
+   * unmute path then re-arms through scheduleBoot); the BGM pool counts
+   * (a bgm-only room has no bed tracks to re-arm otherwise) */
   static boolean hasTracks() {
     synchronized (sLock) {
-      return !sTracks.isEmpty();
+      if (!sTracks.isEmpty()) {
+        return true;
+      }
+    }
+    synchronized (sBgmLock) {
+      return sBgm != null && !sBgm.pool.isEmpty();
     }
   }
 
@@ -409,5 +459,693 @@ final class Sh1AudioPlayer {
       track.release();
     }
     sTracks.clear();
+  }
+
+  /* ---- W99-G: the KDT BGM consumer (the AudioTrack scheduler) ---- */
+
+  /** the scheduler pass cadence — and its LOOKAHEAD: every event whose
+   *  wall moment falls within this window is posted at its EXACT moment
+   *  (postAtTime, never early; a moment already past fires immediately —
+   *  the engine's own missed-event burst) */
+  private static final long BGM_PASS_MS = 250L;
+  private static final long BGM_LOOKAHEAD_MS = 250L;
+
+  /** the SPU's own voice law (smf_io.c:14 smf_port[24]) as the LIVE
+   *  AudioTrack cap. The engine's oldest-STEAL is its own data — the
+   *  Java side keeps the cap with an OLDEST-NOTE-STOP */
+  private static final int BGM_MAX_TRACKS = 24;
+
+  /** the hostile-GLB guard: a song with more events than this never arms
+   *  (the C parse's own malloc failure is the first line of defense) */
+  private static final int BGM_MAX_EVENTS = 65_536;
+
+  /** the engine's own 10-minute wall-clock session cap (BGM_SESSION_CAP,
+   *  sh1_bgm.c) — the infinite KDT loop's documented viewer convenience */
+  private static final long BGM_SESSION_MS = 600_000L;
+
+  /** the scheduler looper (lazy, process-lifetime — the bed's own
+   *  executor pattern: created on the first armed song, never quit); the
+   *  note start/stop runnables ride it at their exact wall moments */
+  private static Handler sBgmHandler;
+
+  private static final Object sBgmLock = new Object();
+
+  /** the armed song (null = the no-op room / torn down). The object's
+   *  identity IS the boot generation: every posted runnable re-checks
+   *  it, so a superseding boot or a teardown turns the stale ones into
+   *  no-ops — the bed's boot-generation cancel, verbatim in spirit */
+  private static BgmSong sBgm;
+
+  /** the single periodic pass chain (self-reposting while armed) */
+  private static final Runnable sBgmPass = new Runnable() {
+    @Override
+    public void run() {
+      bgmPass();
+    }
+  };
+
+  /** one (vag,pitch) tone pair's pooled AudioTrack — the decoded VAG
+   *  PCM written once (the engine's own cache entry), constructed at
+   *  the voice's OWN rate with the SPU sustain-loop points */
+  private static final class BgmTrack {
+    final AudioTrack track;
+    BgmTrack(AudioTrack track) {
+      this.track = track;
+    }
+  }
+
+  /** one noteOn voice resolved at boot: its pooled track + the note's
+   *  gain (vel-dependent — the per-retrigger volume) */
+  private static final class BgmVoice {
+    final int pool;
+    final double gain;
+    BgmVoice(int pool, double gain) {
+      this.pool = pool;
+      this.gain = gain;
+    }
+  }
+
+  /** one parsed event — the C BgmEvent mirror (the sorted stream slot) */
+  private static final class BgmEvent {
+    final double time;
+    final int type;
+    final int channel;
+    final int note;
+    final int vel;
+    BgmVoice[] voices;                 /* non-empty for the noteOn kind */
+    BgmEvent(double time, int type, int channel, int note, int vel) {
+      this.time = time;
+      this.type = type;
+      this.channel = channel;
+      this.note = note;
+      this.vel = vel;
+      this.voices = new BgmVoice[0];
+    }
+  }
+
+  /** one live key-on: the identity the noteOff matches (the engine's
+   *  bgm_release law) + the pooled tracks it started */
+  private static final class BgmNote {
+    final int channel;
+    final int note;
+    final int[] pool;
+    BgmNote(int channel, int note, int[] pool) {
+      this.channel = channel;
+      this.note = note;
+      this.pool = pool;
+    }
+  }
+
+  /** the armed song's state (all under sBgmLock) */
+  private static final class BgmSong {
+    final List<BgmEvent> events = new ArrayList<>();
+    final List<BgmTrack> pool = new ArrayList<>();
+    final List<BgmNote> live = new ArrayList<>(); /* age order, oldest first */
+    double loopStart = -1.0;
+    double loopEnd = -1.0;
+    int loopHead = 0;        /* the first event at/after the loop start */
+    long wallBase = 0L;     /* SystemClock.uptimeMillis() at songBase    */
+    double songBase = 0.0;  /* the song seconds at wallBase             */
+    int cursor = 0;          /* the next event to schedule               */
+    long lastTick = 0L;      /* the session accumulation moment          */
+    long sessionMs = 0L;    /* the ACTIVE session (the pause freezes it) */
+    long pausedAt = 0L;      /* 0 = running; else the freeze moment       */
+    boolean walkWarned = false; /* the walk-guard log-once flag           */
+  }
+
+  /**
+   * The BGM boot arm (called from the bed's own boot observer once the
+   * parse is observable): reads the engine's PARSED state ONCE through
+   * the nativeBgm* getters — the event stream, the loop times and every
+   * (vag,pitch) pair's PCM/loop parameters — and arms the scheduler.
+   * The Java side never re-parses the GLB (the engine holds the decoded
+   * PCM in its cache — the bed's own reader pattern). A room with no
+   * bgm block is the graceful no-op: count 0 → nothing scheduled, zero
+   * errors.
+   *
+   * @param gen the boot generation (a newer scheduleBoot cancels the arm)
+   */
+  private static void scheduleBgm(final int gen) {
+    try {
+      int count = Sh1Native.nativeBgmEventCount();
+      if (count <= 0) {
+        return;                          /* no bgm block — the no-op room */
+      }
+      if (count > BGM_MAX_EVENTS) {      /* the hostile-GLB guard */
+        Log.w(TAG, "bgm: " + count + " events exceeds the "
+            + BGM_MAX_EVENTS + " cap — not armed");
+        return;
+      }
+      String kdt = Sh1Native.nativeBgmKdtName();
+      double[] loop = Sh1Native.nativeBgmLoopTimes();
+      double loopStart = (loop != null && loop.length >= 2) ? loop[0] : -1.0;
+      double loopEnd = (loop != null && loop.length >= 2) ? loop[1] : -1.0;
+      if (loopStart >= 0.0 && loopEnd <= loopStart) {
+        loopStart = loopEnd = -1.0;      /* the parse's own g_bgmHaveLoop law */
+      }
+      BgmSong song = new BgmSong();
+      song.loopStart = loopStart;
+      song.loopEnd = loopEnd;
+      /* the stream (the C parse's time-sorted order) + the (vag,pitch)
+       * tone pool: ONE AudioTrack per pair, built at the pair's OWN
+       * rate (the lossless no-resample law) with the SPU loop points */
+      HashMap<Long, Integer> pairs = new HashMap<>();
+      int dropped = 0;
+      for (int i = 0; i < count; i++) {
+        double[] e = Sh1Native.nativeBgmEvent(i);
+        if (e == null || e.length < 6) {
+          Log.w(TAG, "bgm: event " + i + " unreadable — not armed");
+          return;                        /* the stream changed mid-read */
+        }
+        BgmEvent ev = new BgmEvent(e[0], (int) e[1], (int) e[2],
+            (int) e[3], (int) e[4]);
+        int nVoices = (int) e[5];
+        if (ev.type == Sh1Native.BGM_EV_NOTEON && nVoices > 0) {
+          ArrayList<BgmVoice> voices = new ArrayList<>(nVoices);
+          for (int v = 0; v < nVoices; v++) {
+            double[] dv = Sh1Native.nativeBgmEventVoice(i, v);
+            if (dv == null || dv.length < 4 || dv[2] <= 0.0) {
+              dropped++;                /* the engine's payload-less drop class */
+              continue;
+            }
+            long key = ((long) (int) dv[0] << 32)
+                | ((long) (int) dv[1] & 0xffffffffL);
+            Integer pool = pairs.get(key);
+            if (pool == null) {
+              BgmTrack tone = buildBgmTrack(i, v, (int) Math.round(dv[2]));
+              if (tone == null) {
+                dropped++;              /* payload-less / track init failed */
+                continue;
+              }
+              song.pool.add(tone);
+              pool = song.pool.size() - 1;
+              pairs.put(key, pool);
+            }
+            voices.add(new BgmVoice(pool, dv[3]));
+          }
+          ev.voices = voices.toArray(new BgmVoice[0]);
+        }
+        song.events.add(ev);
+      }
+      if (song.events.isEmpty() || song.pool.isEmpty()) {
+        Log.i(TAG, "bgm: '" + kdt + "' carries no playable tone — silent");
+        return;
+      }
+      /* the loop head: the first event at/after the loop start (the
+       * engine's own wrap-rewind index, sh1_bgm_tick's cursor reset); a
+       * degenerate loop with NOTHING at/after its start plays once (the
+       * hostile-GLB class — the engine would spin its wrap silently) */
+      if (loopStart >= 0.0) {
+        int head = 0;
+        while (head < song.events.size()
+            && song.events.get(head).time < loopStart) {
+          head++;
+        }
+        if (head >= song.events.size()) {
+          Log.w(TAG, "bgm: the loop start " + loopStart
+              + " s is past the last event — playing once");
+          loopStart = loopEnd = -1.0;
+          song.loopStart = song.loopEnd = -1.0;
+        } else {
+          song.loopHead = head;
+        }
+      }
+      if (dropped > 0) {
+        Log.i(TAG, "bgm: " + dropped + " payload-less note voice(s)"
+            + " dropped (the engine's own cache-miss class)");
+      }
+      if (gen != sBootGen.get()) {
+        return;                         /* superseded by a newer boot */
+      }
+      armBgmSong(song, kdt);
+    } catch (Exception e) {
+      Log.e(TAG, "bgm: boot failed", e);
+    }
+  }
+
+  /**
+   * One (vag,pitch) pair's MODE_STATIC AudioTrack — the bed's own
+   * buildVoice form: constructed at the voice's OWN rate, PCM16 mono, the
+   * decoded payload written whole, setLoopPoints(loopStart, loopEnd, -1)
+   * while looping (FRAME indices — the SPU sustain loop). Null when the
+   * getters reject the voice (the payload-less class). The per-NOTE
+   * gain is NOT set here — it is vel-dependent and applied at every
+   * retrigger.
+   */
+  private static BgmTrack buildBgmTrack(int ev, int v, int rate) {
+    try {
+      double[] info = Sh1Native.nativeBgmVoiceGet(ev, v);
+      if (info == null || info.length < 4) {
+        return null;                    /* the payload-less voice */
+      }
+      int frames = (int) info[0];
+      if (frames <= 0 || rate <= 0) {
+        return null;
+      }
+      short[] pcm = Sh1Native.nativeBgmVoicePcm(ev, v);
+      if (pcm == null || pcm.length < frames) {
+        return null;
+      }
+      AudioTrack track = new AudioTrack.Builder()
+          .setAudioAttributes(new AudioAttributes.Builder()
+              .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+              .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+              .build())
+          .setAudioFormat(new AudioFormat.Builder()
+              .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+              .setSampleRate(rate)
+              .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+              .build())
+          .setTransferMode(AudioTrack.MODE_STATIC)
+          .setBufferSizeInBytes(frames * 2)
+          .build();
+      if (track.getState() != AudioTrack.STATE_INITIALIZED) {
+        track.release();
+        Log.e(TAG, "bgm: tone (" + ev + "," + v + ") AudioTrack init failed");
+        return null;
+      }
+      int written = track.write(pcm, 0, frames);
+      if (written != frames) {
+        track.release();
+        Log.e(TAG, "bgm: tone (" + ev + "," + v + ") wrote " + written
+            + "/" + frames + " frames");
+        return null;
+      }
+      if (info[3] != 0) {               /* the sustain loop */
+        int loopStart = Math.max(0, (int) info[1]);
+        int loopEnd = Math.min(frames, (int) info[2]);
+        if (loopEnd > loopStart
+            && track.setLoopPoints(loopStart, loopEnd, -1)
+                != AudioTrack.SUCCESS) {
+          Log.w(TAG, "bgm: tone (" + ev + "," + v + ") loop points rejected ("
+              + loopStart + ".." + loopEnd + " of " + frames + ")");
+        }
+      }
+      return new BgmTrack(track);
+    } catch (Exception e) {
+      Log.e(TAG, "bgm: tone (" + ev + "," + v + ") failed", e);
+      return null;
+    }
+  }
+
+  /** arm the parsed song: replace any prior song (the boot-generation
+   *  cancel — the stale song's pending runnables die on the identity
+   *  check), start the clock at now, post the first scheduler pass */
+  private static void armBgmSong(BgmSong song, String kdt) {
+    synchronized (sBgmLock) {
+      stopBgmLocked();
+      long now = SystemClock.uptimeMillis();
+      song.wallBase = now;
+      song.songBase = 0.0;
+      song.lastTick = now;
+      sBgm = song;
+    }
+    ensureBgmThread();
+    postBgmPass();
+    Log.i(TAG, "bgm: armed " + kdt + " — " + song.events.size()
+        + " events, " + song.pool.size() + " tone track(s)"
+        + (song.loopStart >= 0.0
+            ? ", loop " + song.loopStart + ".." + song.loopEnd
+                + " s (infinite)"
+            : ", no loop (plays once)"));
+  }
+
+  /** the scheduler looper — lazy, process-lifetime (the bed's own
+   *  executor pattern: created on the first armed song, never quit) */
+  private static void ensureBgmThread() {
+    synchronized (sBgmLock) {
+      if (sBgmHandler != null) {
+        return;
+      }
+      HandlerThread thread = new HandlerThread("sh1-bgm-scheduler");
+      thread.start();
+      sBgmHandler = new Handler(thread.getLooper());
+    }
+  }
+
+  /** (re)start the single scheduler pass chain */
+  private static void postBgmPass() {
+    Handler handler = sBgmHandler;
+    if (handler == null) {
+      return;
+    }
+    handler.removeCallbacks(sBgmPass);
+    handler.post(sBgmPass);
+  }
+
+  /**
+   * The scheduler pass (the camtrack scheduler's lookahead law): every
+   * event whose wall moment falls within the lookahead is posted at its
+   * EXACT moment (postAtTime — never early; already-past moments fire
+   * immediately, the engine's own missed-event burst); the loop wrap
+   * advances the clock mapping when the WRAP moment itself is within
+   * the lookahead (the NRPN jump: the clock wraps to the loop start,
+   * the cursor rewinds past the song head — the engine's own
+   * sh1_bgm_tick law, exact wall math so nothing drifts across wraps);
+   * the pass self-reposts while a song is armed and running.
+   */
+  private static void bgmPass() {
+    long now = SystemClock.uptimeMillis();
+    long horizon = now + BGM_LOOKAHEAD_MS;
+    boolean keep = false;
+    int guard = 0;
+    for (;;) {
+      if (++guard > 10_000) {           /* a hostile loop-span guard: the
+                                          * walk defers to the next pass */
+        synchronized (sBgmLock) {
+          if (sBgm != null && !sBgm.walkWarned) {
+            sBgm.walkWarned = true;    /* log once per song */
+            Log.w(TAG, "bgm: the walk guard tripped — deferring the "
+                + "schedule (a hostile loop span?)");
+          }
+        }
+        keep = true;
+        break;
+      }
+      synchronized (sBgmLock) {
+        BgmSong song = sBgm;
+        if (song == null) {
+          break;                        /* torn down — the pass chain ends */
+        }
+        if (song.pausedAt != 0L) {
+          break;                        /* frozen (an inactive wallpaper) */
+        }
+        keep = true;
+        song.sessionMs += now - song.lastTick;   /* the ACTIVE session */
+        song.lastTick = now;
+        if (song.sessionMs >= BGM_SESSION_MS) {  /* the engine's 10-min cap */
+          stopBgmLocked();
+          Log.i(TAG, "bgm: the 10-minute session cap — stopped");
+          keep = false;
+          break;
+        }
+        double endT = song.loopStart >= 0.0 ? song.loopEnd
+            : Double.POSITIVE_INFINITY; /* the iteration's schedule bound */
+        boolean dueLater = false;        /* the next event is beyond the
+                                          * lookahead (vs. past the loop end) */
+        while (song.cursor < song.events.size()
+            && song.events.get(song.cursor).time <= endT) {
+          BgmEvent ev = song.events.get(song.cursor);
+          long wall = song.wallBase + toWallMs(ev.time - song.songBase);
+          if (wall > horizon) {
+            dueLater = true;             /* due at a later pass */
+            break;
+          }
+          postBgmEvent(song, ev, wall);
+          song.cursor++;
+        }
+        if (dueLater) {
+          break;                        /* the next event isn't due yet */
+        }
+        /* the iteration is exhausted — the events past the loop end never
+         * fire (the engine's clock jumps before them); the wrap or the end */
+        if (song.loopStart < 0.0) {
+          break;                        /* no loop: the stream plays once */
+        }
+        long wallWrap = song.wallBase
+            + toWallMs(song.loopEnd - song.songBase);
+        if (wallWrap > horizon) {
+          break;
+        }
+        /* the wrap: the clock jumps to the loop start, the cursor rewinds
+         * to the first event at/after it (the song head never replays) */
+        song.wallBase = wallWrap;
+        song.songBase = song.loopStart;
+        song.cursor = song.loopHead;
+      }
+    }
+    if (keep && sBgmHandler != null) {
+      sBgmHandler.postDelayed(sBgmPass, BGM_PASS_MS);
+    }
+  }
+
+  /** an event's wall-moment posting — the runnable fires at the exact
+   *  moment and dies on the song-identity check when superseded */
+  private static void postBgmEvent(final BgmSong song, final BgmEvent ev,
+      long wall) {
+    sBgmHandler.postAtTime(() -> bgmFire(song, ev), wall);
+  }
+
+  /** the hostile-time clamp: a NaN lands at 0 (the immediate class);
+   *  the plain cast saturates the infinities (never posted — an
+   *  out-of-horizon moment breaks the walk first) */
+  private static long toWallMs(double songSeconds) {
+    if (Double.isNaN(songSeconds)) {
+      return 0L;
+    }
+    return (long) (songSeconds * 1000.0);
+  }
+
+  /** the event dispatch (on the scheduler thread): noteOns start their
+   *  voices' pooled tracks, noteOff/keyOff stop the matching key-ons */
+  private static void bgmFire(BgmSong song, BgmEvent ev) {
+    boolean play = shouldPlay();         /* the mute/activity gate */
+    synchronized (sBgmLock) {
+      if (song != sBgm) {
+        return;                         /* superseded by a newer boot */
+      }
+      if (ev.type == Sh1Native.BGM_EV_NOTEON) {
+        bgmNoteOnLocked(song, ev, play);
+      } else if (ev.type == Sh1Native.BGM_EV_NOTEOFF
+          || ev.type == Sh1Native.BGM_EV_KEYOFF) {
+        bgmNoteOffLocked(song, ev);
+      }
+      /* the data-only kinds ride the stream untouched (BGMEV_OTHER) */
+    }
+  }
+
+  /**
+   * The key-on: every voice's pooled track restarts at its head with the
+   * NOTE's gain (vel is the event's own — the volume is per-retrigger).
+   * The engine's laws kept: the same-(channel,note) identity is re-keyed
+   * (the prior key-on stops — bgm_voice_alloc's pass 1), and the live
+   * count stays at the SPU's 24-voice law by stopping the OLDEST note.
+   */
+  private static void bgmNoteOnLocked(BgmSong song, BgmEvent ev,
+      boolean play) {
+    for (Iterator<BgmNote> it = song.live.iterator(); it.hasNext(); ) {
+      BgmNote note = it.next();
+      if (note.channel == ev.channel && note.note == ev.note) {
+        stopNoteLocked(song, note);     /* the re-key pass */
+        it.remove();
+      }
+    }
+    /* dedupe the note's own voices (a shared (vag,pitch) pair restarts
+     * once) + cap the key-on at the SPU's own 24-voice law */
+    ArrayList<Integer> start = new ArrayList<>(ev.voices.length);
+    ArrayList<Double> gains = new ArrayList<>(ev.voices.length);
+    for (BgmVoice voice : ev.voices) {
+      if (start.size() >= BGM_MAX_TRACKS) {
+        break;                          /* the SPU's own voice cap */
+      }
+      if (!start.contains(voice.pool)) {
+        start.add(voice.pool);
+        gains.add(voice.gain);
+      }
+    }
+    if (start.isEmpty()) {
+      return;                           /* a payload-less key-on (dropped) */
+    }
+    /* the live cap: stop the OLDEST note until this key-on fits */
+    while (!song.live.isEmpty()
+        && liveTracksLocked(song) + newTracksLocked(song, start)
+            > BGM_MAX_TRACKS) {
+      stopNoteLocked(song, song.live.remove(0));
+    }
+    /* start the pooled tracks: the head at 0, the note's gain, the
+     * play gate (a muted key-on starts paused — the engine's silent
+     * advance; unmuting resumes the still-live ones) */
+    for (int k = 0; k < start.size(); k++) {
+      startPoolLocked(song, start.get(k), gains.get(k), play);
+    }
+    int[] pools = new int[start.size()];
+    for (int k = 0; k < pools.length; k++) {
+      pools[k] = start.get(k);
+    }
+    song.live.add(new BgmNote(ev.channel, ev.note, pools));
+  }
+
+  /**
+   * The key-off (noteOff/keyOff — the engine's bgm_release law): every
+   * live key-on with the event's (channel,note) identity stops. The
+   * engine releases the sustain loop and plays the tail to the VAG's
+   * natural end; the Java consumer stops at the noteOff's wall moment
+   * (the scheduler law the AudioTrack path prescribes — an immediate
+   * stop, the documented simplification).
+   */
+  private static void bgmNoteOffLocked(BgmSong song, BgmEvent ev) {
+    for (Iterator<BgmNote> it = song.live.iterator(); it.hasNext(); ) {
+      BgmNote note = it.next();
+      if (note.channel == ev.channel && note.note == ev.note) {
+        stopNoteLocked(song, note);
+        it.remove();
+      }
+    }
+  }
+
+  /** retrigger one pooled track: the head resets to 0 (the re-key law),
+   *  the NOTE's gain applies, the play gate carries the mute interplay */
+  private static void startPoolLocked(BgmSong song, int poolIdx,
+      double gain, boolean play) {
+    AudioTrack track = song.pool.get(poolIdx).track;
+    try {
+      if (track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+        track.pause();                  /* a shared/late restart */
+      }
+      track.setPlaybackHeadPosition(0); /* the fresh key-on position */
+      float vol = (float) Math.max(0.0, Math.min(1.0, gain));
+      if (track.setVolume(vol) != AudioTrack.SUCCESS) {
+        Log.w(TAG, "bgm: retrigger volume " + vol + " rejected");
+      }
+      if (play) {
+        track.play();
+      }
+    } catch (IllegalStateException e) {
+      Log.w(TAG, "bgm: retrigger failed", e);
+    }
+  }
+
+  /** stop one key-on's pooled tracks — a track SHARED with another live
+   *  key-on keeps sounding (the one-AudioTrack-per-pair law's share) */
+  private static void stopNoteLocked(BgmSong song, BgmNote note) {
+    for (int p : note.pool) {
+      if (!isPoolLiveLocked(song, p, note)) {
+        try {
+          song.pool.get(p).track.pause();
+        } catch (IllegalStateException ignored) {
+        }
+      }
+    }
+  }
+
+  /** the count of DISTINCT pooled tracks the live key-ons sound */
+  private static int liveTracksLocked(BgmSong song) {
+    int count = 0;
+    for (int p = 0; p < song.pool.size(); p++) {
+      if (isPoolLiveLocked(song, p, null)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /** the number of the given pooled tracks not already sounding */
+  private static int newTracksLocked(BgmSong song, List<Integer> start) {
+    int fresh = 0;
+    for (int p : start) {
+      if (!isPoolLiveLocked(song, p, null)) {
+        fresh++;
+      }
+    }
+    return fresh;
+  }
+
+  /** is the pooled track p referenced by any live key-on (except one)? */
+  private static boolean isPoolLiveLocked(BgmSong song, int p,
+      BgmNote except) {
+    for (BgmNote note : song.live) {
+      if (note == except) {
+        continue;
+      }
+      for (int q : note.pool) {
+        if (q == p) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /* the BGM interplay — the bed's own contracts, applied to the pooled
+   * tracks: setMuted pauses them (the BGM clock keeps running — the
+   * engine's own mute law: the mix is gated, the sequencer isn't);
+   * setActive pauses them AND freezes the clock while inactive (the
+   * engine idles while invisible — no ticks — so its BGM clock stops) */
+
+  private static void applyBgmPlayState() {
+    boolean play = shouldPlay();
+    List<AudioTrack> targets = new ArrayList<>();
+    synchronized (sBgmLock) {
+      BgmSong song = sBgm;
+      if (song == null) {
+        return;
+      }
+      for (int p = 0; p < song.pool.size(); p++) {
+        if (isPoolLiveLocked(song, p, null)) {
+          targets.add(song.pool.get(p).track);
+        }
+      }
+    }
+    for (AudioTrack track : targets) {
+      try {
+        if (play) {
+          if (track.getPlayState() == AudioTrack.PLAYSTATE_PAUSED) {
+            track.play();
+          }
+        } else {
+          track.pause();
+        }
+      } catch (IllegalStateException e) {
+        Log.w(TAG, "bgm: pause/resume failed", e);
+      }
+    }
+  }
+
+  /** the inactive wallpaper's clock freeze (the engine's idle law) */
+  private static void pauseBgmClock() {
+    synchronized (sBgmLock) {
+      if (sBgm != null && sBgm.pausedAt == 0L) {
+        sBgm.pausedAt = SystemClock.uptimeMillis();
+      }
+    }
+  }
+
+  /** the resume: the whole not-yet-fired timeline shifts right by the
+   *  pause span (the events keep their relative moments — the engine's
+   *  frozen-clock semantics, drift-free) + an immediate walk */
+  private static void resumeBgmClock() {
+    long now = SystemClock.uptimeMillis();
+    synchronized (sBgmLock) {
+      BgmSong song = sBgm;
+      if (song == null || song.pausedAt == 0L) {
+        return;
+      }
+      song.wallBase += now - song.pausedAt;
+      song.pausedAt = 0L;
+      song.lastTick = now;              /* the session cap resumes here */
+    }
+    postBgmPass();
+  }
+
+  /** the BGM teardown — the room switch / the service stop (the same
+   *  generation/teardown the bed uses: the observer dies on the boot-gen
+   *  bump, the armed song on the identity check; the pending runnables
+   *  become no-ops, the pass chain is retracted) */
+  private static void stopBgm() {
+    synchronized (sBgmLock) {
+      stopBgmLocked();
+    }
+    Handler handler = sBgmHandler;
+    if (handler != null) {
+      handler.removeCallbacks(sBgmPass);
+    }
+  }
+
+  private static void stopBgmLocked() { /* under sBgmLock */
+    BgmSong song = sBgm;
+    if (song == null) {
+      return;
+    }
+    sBgm = null;
+    song.live.clear();
+    for (BgmTrack tone : song.pool) {
+      try {
+        tone.track.pause();
+      } catch (IllegalStateException ignored) {
+      }
+      tone.track.release();
+    }
+    song.pool.clear();
+    song.events.clear();
   }
 }

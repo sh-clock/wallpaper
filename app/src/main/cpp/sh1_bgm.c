@@ -89,6 +89,28 @@ void sh1_bgm_tick(double dt);             /* fire due events + the loop wrap */
 void sh1_bgm_mix(short *out, int nOut);   /* additive onto out[]          */
 int  sh1_bgm_playing(void);
 
+/* the Java bridge surface (the bed's sh1_audio_* getter pattern): the
+ * BGM state + the event stream + the per-note voice PCM, read ONCE at
+ * boot by Sh1AudioPlayer (the Java scheduler owns the timing — the
+ * engine's own sequencer state, the live voice bank and the clock, is
+ * never read through these). Implemented below (the sh1_audio.c:275-304
+ * placement: after the lifecycle, before the mixer).                    */
+int  sh1_bgm_event_count(void);          /* 0 = no song armed */
+const char *sh1_bgm_kdt_name(void);      /* the KDT file name (the status) */
+double sh1_bgm_loop_start_time(void);    /* the loop's seconds (-1 = none) */
+double sh1_bgm_loop_end_time(void);      /* the wrap moment, seconds (-1) */
+int  sh1_bgm_event_get(int i, double *time, int *type, int *channel,
+                       int *note, int *vel, int *nVoices);
+/* type: the BGMEV_* enum — 0 noteOn, 1 noteOff, 2 keyOff, 3 other (the
+ * Java side exposes the values as documented constants)               */
+int  sh1_bgm_event_voice_get(int ev, int v, int *vag, int *pitch,
+                             double *rate, double *gain);
+/* the decoded PCM of a voice's VAG — frames/loop points like the bed's
+ * sh1_audio_voice_pcm (the cache entry the voice references; NULL when
+ * the VAG carries no payload)                                          */
+const short *sh1_bgm_voice_pcm(int ev, int v, int *frames, int *loopStart,
+                               int *loopEnd, int *looping);
+
 /* the FOGPOC_BGMDUMP self-check (the last section) — called from
  * sh1_bgm_parse before its definition */
 static void bgm_selfcheck(void);
@@ -464,6 +486,83 @@ void sh1_bgm_stop(void) {
 }
 
 int sh1_bgm_playing(void) { return g_bgmPlaying; }
+
+/* ==================================================================== */
+/* the Java bridge surface — the getters (the bed's sh1_audio.c:275-304 */
+/* pattern: after the lifecycle, before the mixer). They read ONLY the  */
+/* PARSED state — g_bgmEvents / g_bgmEventVoices / g_bgmCache / the src */
+/* fields — immutable between sh1_bgm_parse and sh1_bgm_free, the same */
+/* lifetime the bed's getters ride; the live voice bank and the clock */
+/* are the sequencer's own and are never exposed here. Every index is   */
+/* bounds-guarded (the hostile-GLB class: an out-of-range ev/v reads   */
+/* as absent — 0/NULL — never memory).                                  */
+/* ==================================================================== */
+int sh1_bgm_event_count(void) {
+    return g_bgmEventCount;         /* the sorted stream's size (0 = no song) */
+}
+
+const char *sh1_bgm_kdt_name(void) {
+    return g_bgmKdt;                /* src.kdt ("" when the block had no src) */
+}
+
+double sh1_bgm_loop_start_time(void) {
+    return g_bgmLoopStartTime;      /* the start marker's SECONDS (the emitted
+                                     * time — already seconds, no tick
+                                     * conversion; -1.0 = no marker)          */
+}
+
+double sh1_bgm_loop_end_time(void) {
+    return g_bgmLoopEndTime;        /* the end marker's seconds (the wrap
+                                     * moment); -1.0 = no marker              */
+}
+
+int sh1_bgm_event_get(int i, double *time, int *type, int *channel,
+                      int *note, int *vel, int *nVoices) {
+    if (i < 0 || i >= g_bgmEventCount || !g_bgmEvents) return 0;
+    const BgmEvent *e = &g_bgmEvents[i];   /* the time-sorted stream slot */
+    if (time)    *time    = e->time;      /* the ABSOLUTE tempo second   */
+    if (type)    *type    = e->type;       /* the BGMEV_* enum value     */
+    if (channel) *channel = e->channel;
+    if (note)    *note    = e->note;
+    if (vel)     *vel     = e->vel;
+    if (nVoices) *nVoices = e->nVoices;   /* noteOn only; 0 otherwise   */
+    return 1;
+}
+
+int sh1_bgm_event_voice_get(int ev, int v, int *vag, int *pitch,
+                            double *rate, double *gain) {
+    if (ev < 0 || ev >= g_bgmEventCount || !g_bgmEvents) return 0;
+    const BgmEvent *e = &g_bgmEvents[ev];
+    if (v < 0 || v >= e->nVoices || !g_bgmEventVoices) return 0;
+    int vi = e->firstVoice + v;            /* the flat voices[] window   */
+    if (vi < 0 || vi >= g_bgmEventVoiceCount) return 0;
+    const BgmEventVoice *evv = &g_bgmEventVoices[vi];
+    if (vag)   *vag   = evv->vag;          /* the cache key, part 1      */
+    if (pitch) *pitch = evv->pitch;        /* the cache key, part 2      */
+    if (rate)  *rate  = evv->rate;        /* the SPU playback Hz        */
+    if (gain)  *gain  = evv->gain;        /* (vel/127)*(toneVol/127)/32  */
+    return 1;
+}
+
+const short *sh1_bgm_voice_pcm(int ev, int v, int *frames, int *loopStart,
+                               int *loopEnd, int *looping) {
+    if (ev < 0 || ev >= g_bgmEventCount || !g_bgmEvents) return NULL;
+    const BgmEvent *e = &g_bgmEvents[ev];
+    if (v < 0 || v >= e->nVoices || !g_bgmEventVoices) return NULL;
+    int vi = e->firstVoice + v;
+    if (vi < 0 || vi >= g_bgmEventVoiceCount) return NULL;
+    int ci = g_bgmEventVoices[vi].cacheIdx;  /* -1 = the payload-less voice */
+    if (ci < 0 || ci >= g_bgmCacheCount) return NULL;
+    const BgmPcm *p = &g_bgmCache[ci];       /* the (vag,pitch) cache entry  */
+    if (frames)    *frames    = p->frames;
+    if (loopStart) *loopStart = p->loopStart;  /* frames; -1 = no marker   */
+    if (loopEnd)   *loopEnd   = p->loopEnd;    /* frames; -1 = no marker   */
+    /* the key-on loop arm — bgm_fire's own law (the decode's sustain
+     * flag + the valid loop points)                                      */
+    if (looping) *looping = (p->sustain && p->loopStart >= 0 &&
+                             p->loopEnd > p->loopStart) ? 1 : 0;
+    return p->pcm;                          /* NULL only when payload-less */
+}
 
 /* ==================================================================== */
 /* the mixer — the mix_frame_at walk (sh1_audio.c:295-326) verbatim:   */

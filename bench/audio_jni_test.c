@@ -33,6 +33,9 @@
 #include "sh1_math.c"
 #include "sh1_scene.c"
 #include "sh1_audio.c"
+#include "sh1_bgm.c"     /* W99-G: sh1_audio.c now references the BGM
+                          * sequencer (parse/free/mix) — the mini-unity
+                          * carries it like the real unity does */
 
 /* the FNV-1a digest of a voice's PCM payload — the stable, printable
  * identity of the exact PCM the nativeAudioVoicePcm bridge hands to

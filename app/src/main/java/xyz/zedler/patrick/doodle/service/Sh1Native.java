@@ -292,4 +292,74 @@ public final class Sh1Native {
      * sets loop points [loopStart, loopEnd) while looping.
      */
     public static native short[] nativeAudioVoicePcm(int index);
+
+    /* ---- W99-G: the KDT BGM surface (the AudioTrack scheduler path —
+     * the engine parses scenes[0].extras.SH1X.audio.bgm at scene load
+     * and holds the decoded PCM in its (vag,pitch) cache; these bridges
+     * are thin getters read ONCE at boot by Sh1AudioPlayer, which then
+     * owns the noteOn/noteOff wall-clock timing + the loop wrap) ---- */
+
+    /** the BGMEV_* event kinds (sh1_bgm.c's own enum — the "type" field
+     *  of {@link #nativeBgmEvent(int)}'s double[6]) */
+    public static final int BGM_EV_NOTEON = 0;   /* carries the voices[] */
+    public static final int BGM_EV_NOTEOFF = 1;
+    public static final int BGM_EV_KEYOFF = 2;
+    public static final int BGM_EV_OTHER = 3;    /* data-only kinds */
+
+    /**
+     * @return the parsed event count of the armed KDT song — 0 = no bgm
+     *         block (the graceful no-op: the caller schedules nothing
+     *         and raises no error)
+     */
+    public static native int nativeBgmEventCount();
+
+    /**
+     * @return the KDT file name (the src block's own kdt field; the
+     *         empty string when the block carried no src — never null)
+     */
+    public static native String nativeBgmKdtName();
+
+    /**
+     * @return {loopStart, loopEnd} SECONDS — the NRPN marker times the
+     *         engine's own loop wrap jumps on (play to the end marker,
+     *         jump the clock back to the start marker — the infinite
+     *         loop_count 127 law); {-1, -1} when the song carries no
+     *         loop: the scheduler then plays the stream once
+     */
+    public static native double[] nativeBgmLoopTimes();
+
+    /**
+     * One event as {time, type, channel, note, vel, nVoices} — time is
+     * the ABSOLUTE second on the tempo timeline (the emitted field, the
+     * ripper's tick_time law), type one of the {@code BGM_EV_*}
+     * constants above. Null when index is out of range (the caller
+     * iterates 0 .. {@link #nativeBgmEventCount()}).
+     */
+    public static native double[] nativeBgmEvent(int index);
+
+    /**
+     * One noteOn event's voice as {vag, pitch, rate, gain} — the
+     * (vag,pitch) pair identifies the engine's decode-cache entry (the
+     * Java side builds ONE AudioTrack per pair), rate is the SPU
+     * playback Hz (the AudioTrack's own rate — the lossless no-resample
+     * law), gain the (vel/127)*(toneVol/127)*(1/32) law. Null when
+     * event/voice is out of range.
+     */
+    public static native double[] nativeBgmEventVoice(int event, int voice);
+
+    /**
+     * One voice's PCM parameters as {frames, loopStart, loopEnd,
+     * looping} — frames sizes the MODE_STATIC buffer, loopStart/loopEnd
+     * are the SPU sustain-loop FRAME indices (setLoopPoints while
+     * looping = 1). Null when the voice's VAG carries no payload (the
+     * engine's own drop class — the caller skips it silently).
+     */
+    public static native double[] nativeBgmVoiceGet(int event, int voice);
+
+    /**
+     * One voice's PCM16 mono payload at its OWN rate (the decoded VAG —
+     * the same cache entry every event voice with the same (vag,pitch)
+     * pair references). Null when out of range or payload-less.
+     */
+    public static native short[] nativeBgmVoicePcm(int event, int voice);
 }
