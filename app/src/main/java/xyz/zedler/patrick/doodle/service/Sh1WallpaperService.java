@@ -1491,6 +1491,15 @@ public class Sh1WallpaperService extends WallpaperService {
     }
     SharedPreferences prefs = getPrefs(context);
     sExecutor.execute(() -> {
+      // v46 (W4-F1, the v48 WAJ-12 mirror for the session-START flip): the
+      // caller-thread guard above can pass while beginEditorPreview's own
+      // sExecutor task is still queued; this task would then run AFTER the
+      // session began — stopping the just-booted PREVIEW engine and booting
+      // the wallpaper behind the editor's surface. Defer, exactly like the
+      // early return above: endEditorPreview performs the deferred restart.
+      if (sEditorSession) {
+        return;
+      }
       boolean wasRunning = sEngineStarted;
       if (wasRunning) {
         Sh1AudioPlayer.stop();   // W95-P3: release the old room's tracks
