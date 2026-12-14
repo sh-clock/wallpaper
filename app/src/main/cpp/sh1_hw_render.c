@@ -2285,8 +2285,11 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                      * [top,right,left,bottom] emission); the old corner MEAN
                      * sat up to half the diamond height behind the anchor.
                      * A behind-camera anchor carries SZ3 = 0 -> OTZ 0 -> the
-                     * `> 32' test drops the quad. Non-cluster MASK quads keep
-                     * the v11 corner mean. */
+                     * `> 32' test drops the quad, exactly the
+                     * engine's RotTransPers verdict. Non-cluster MASK quads
+                     * (and 48/20 clusters without a (vi&3)==3 corner) take
+                     * the W89 (item 4) MAX vertex SZ — Gfx_MeshDraw's
+                     * per-quad rule, the SW twin sh1_water.c:3703-3711. */
                     float cz = 0.0f;
                     int bbAnchor = -1;
                     if (it->vcount == 48 || it->vcount == 20) {
@@ -2296,8 +2299,16 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                     if (bbAnchor >= 0) {
                         cz = xv[it->vbase + bbAnchor].z;
                     } else {
-                        for (int q = 0; q < nv; q++) cz += xv[it->vbase + vi[q]].z;
-                        cz /= (float)nv;
+                        /* W89 (item 4): the MAX vertex SZ — Gfx_MeshDraw's
+                         * per-quad rule (bodyprog_80056D8C.c:707-718:
+                         * field_18 = field_18C[idx0..3] with the three
+                         * keep-the-max ifs). A behind corner carries
+                         * SZ3 = 0 (the w77 stretch) and never wins the
+                         * MAX — exactly the engine's gte_stsz3 FIFO. */
+                        for (int q = 0; q < nv; q++) {
+                            float zq = xv[it->vbase + vi[q]].z;
+                            if (zq > cz) cz = zq;
+                        }
                     }
                     int cq8 = sh_f2i_sat(floorf(cz * 256.0f));  /* V44 D-3: RotTransPers OTZ<<2 truncates (billboard.c:263-266); v6 (W63): the defined saturated conversion. w77: a behind anchor is the SZ3 = 0 saturation (z = 0, transform_item2), no sentinel is left to overflow */
                     int cq6 = cq8 >> 2;
