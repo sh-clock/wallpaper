@@ -105,8 +105,16 @@ final class Sh1AudioPlayer {
   private static final long POLL_MS = 250L;
   private static final long TIMEOUT_MS = 12_000L;
 
-  /** one AudioTrack per playable voice (the audible beds cap at 3) */
-  private static final int MAX_TRACKS = 3;
+  /** one AudioTrack per EVERY playable voice — the ALL-voices SdVoKeyOn
+   *  law (w104 D2, the audio parity audit): the engine's bed_start keys
+   *  every voice of every playable row (sh1_audio.c:300-304), and the
+   *  cap this class may impose is the engine's own VOICE POOL bound
+   *  (SH1_AUDIO_VOICE_POOL 256, sh1_audio.c:94 — the W104-F pool, the
+   *  player's own documented limit), NOT a truncation of the audible
+   *  bed. The native parse (16 rows x 16 voices capped by the same
+   *  256-entry pool) already bounds what the getters can report, so
+   *  the bound here is the parity mirror; the corpus max playable is 2 */
+  private static final int MAX_TRACKS = 256;
 
   /** the boot generation: a newer scheduleBoot cancels the older boot */
   private static final AtomicInteger sBootGen = new AtomicInteger(0);
@@ -244,7 +252,11 @@ final class Sh1AudioPlayer {
         base += count;
       }
       if (built.size() == MAX_TRACKS) {
-        Log.w(TAG, "build: the " + MAX_TRACKS + "-track cap reached");
+        /* the C's own loud pool-full note (sh1_audio.c:241-248) — a room
+         * whose bed sums to the full 256-voice pool; the extra key-ons
+         * drop with the engine's own one-time warning */
+        Log.w(TAG, "build: the " + MAX_TRACKS + "-track pool cap reached "
+            + "(the C's SH1_AUDIO_VOICE_POOL law)");
       }
     } catch (Exception e) {
       Log.e(TAG, "build: failed", e);
@@ -310,17 +322,34 @@ final class Sh1AudioPlayer {
             + frames + " frames");
         return null;
       }
-      if (voice.optInt("looping", 0) != 0) {
-        int loopStart = Math.max(0, voice.getInt("loopStart"));
-        int loopEnd = Math.min(frames, voice.getInt("loopEnd"));
-        if (loopEnd > loopStart
-            && track.setLoopPoints(loopStart, loopEnd, -1)
-                != AudioTrack.SUCCESS) {
-          Log.w(TAG, "build: voice " + index + " loop points rejected ("
-              + loopStart + ".." + loopEnd + " of " + frames + ")");
-        }
+      /* w104 D4 (the C law): the wav_parse malformed-loop rule
+       * (sh1_audio.c:179-181) — a loop outside the data (or inverted)
+       * degrades to a ONE-SHOT; the raw smpl points are kept, never
+       * clamped into validity (the old Math.max/min clamps WARPED a
+       * malformed loop instead of dropping it). The native getter
+       * already applies this law (looping=0 for the malformed class);
+       * the re-derivation keeps the Java honest against a future
+       * getter change — the engine's own form, verbatim.            */
+      int loopStart = voice.getInt("loopStart");
+      int loopEnd = voice.getInt("loopEnd");
+      boolean looping = voice.optInt("looping", 0) != 0;
+      if (looping && (loopStart < 0 || loopEnd > frames || loopStart >= loopEnd)) {
+        looping = false;            /* the malformed loop: one-shot */
       }
-      float gain = (float) Math.max(0.0, Math.min(1.0, voice.optDouble("gain", 1.0)));
+      if (looping && track.setLoopPoints(loopStart, loopEnd, -1)
+              != AudioTrack.SUCCESS) {
+        Log.w(TAG, "build: voice " + index + " loop points rejected ("
+            + loopStart + ".." + loopEnd + " of " + frames + ")");
+      }
+      /* w104 D3 (the C law): the RAW jnum gain — the engine reads it
+       * with no clamp (sh1_audio.c:260 `v->gain = jnum(vj,"gain",1.0)`) and
+       * the mixer multiplies it verbatim (:380 — the short cast is the
+       * clipper); a hostile GLB's negative/over-unity gain phase-inverts /
+       * over-drives in the engine where the old [0,1] clamp silenced it.
+       * A platform rejection (a negative volume) logs below — the real
+       * corpus is the normalized SdUtKeyOnV 0..1, so this is the
+       * hostile-parity path only. */
+      float gain = (float) voice.optDouble("gain", 1.0);
       if (track.setVolume(gain) != AudioTrack.SUCCESS) {
         Log.w(TAG, "build: voice " + index + " volume " + gain + " rejected");
       }
@@ -731,9 +760,16 @@ final class Sh1AudioPlayer {
             + "/" + frames + " frames");
         return null;
       }
-      if (info[3] != 0) {               /* the sustain loop */
-        int loopStart = Math.max(0, (int) info[1]);
-        int loopEnd = Math.min(frames, (int) info[2]);
+      if (info[3] != 0) {               /* the sustain loop — the engine's
+                                          * own arm (bgm_fire: pcm->sustain &&
+                                          * loopStart >= 0 && loopEnd >
+                                          * loopStart, sh1_bgm.c:392-393):
+                                          * the RAW loop points, never
+                                          * clamped (w104 D4's same form;
+                                          * the getter already gated looping
+                                          * on their validity)             */
+        int loopStart = (int) info[1];
+        int loopEnd = (int) info[2];
         if (loopEnd > loopStart
             && track.setLoopPoints(loopStart, loopEnd, -1)
                 != AudioTrack.SUCCESS) {
@@ -993,7 +1029,11 @@ final class Sh1AudioPlayer {
         track.pause();                  /* a shared/late restart */
       }
       track.setPlaybackHeadPosition(0); /* the fresh key-on position */
-      float vol = (float) Math.max(0.0, Math.min(1.0, gain));
+      /* w104 D3's same form: the RAW engine gain — the C's (vel/127) *
+       * (toneVol/127)/32 (sh1_bgm.c:624-625) multiplied verbatim in the
+       * mixer (:504); the old [0,1] clamp capped a hostile vel/toneVol
+       * the engine scales raw (a platform rejection logs below) */
+      float vol = (float) gain;
       if (track.setVolume(vol) != AudioTrack.SUCCESS) {
         Log.w(TAG, "bgm: retrigger volume " + vol + " rejected");
       }
