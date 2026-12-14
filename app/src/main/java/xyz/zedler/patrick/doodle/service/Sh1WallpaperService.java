@@ -916,7 +916,19 @@ public class Sh1WallpaperService extends WallpaperService {
           }
         } else {
           int ti = prefs.getInt(PREF.SH1_TRACK, DEF.SH1_TRACK);
-          track = tracks.optJSONObject(Math.max(0, Math.min(ti, tracks.length() - 1)));
+          // v46 (W5-7): first ENABLED, the engine's active-track rule —
+          // the old clamp read track 0 (first, not first-enabled)
+          if (ti < 0 || ti >= tracks.length()) {
+            ti = 0;
+            for (int t = 0; t < tracks.length(); t++) {
+              JSONObject tr = tracks.optJSONObject(t);
+              if (tr != null && tr.optBoolean("enabled", true)) {
+                ti = t;
+                break;
+              }
+            }
+          }
+          track = tracks.optJSONObject(ti);
         }
       }
       if (track != null) {
@@ -957,6 +969,22 @@ public class Sh1WallpaperService extends WallpaperService {
       JSONObject model = models.getJSONObject(
           Math.max(0, Math.min(modelIndex, models.length() - 1)));
       JSONArray tracks = model.optJSONArray("tracks");
+      // v46 (W5-7): a negative/out-of-range SH1_TRACK (the -1 default after
+      // every scene switch) resolves to the FIRST ENABLED track at boot —
+      // the engine's own rule (sh1_camdat.c:728-732, playTarget) applies
+      // the ACTIVE track's weatherTarget for exactly this state; resolve
+      // the display tier the same way instead of skipping it.
+      if (tracks != null && tracks.length() > 0
+          && (trackIndex < 0 || trackIndex >= tracks.length())) {
+        trackIndex = 0;
+        for (int t = 0; t < tracks.length(); t++) {
+          JSONObject tr = tracks.optJSONObject(t);
+          if (tr != null && tr.optBoolean("enabled", true)) {
+            trackIndex = t;
+            break;
+          }
+        }
+      }
       if (tracks != null && trackIndex >= 0 && trackIndex < tracks.length()) {
         JSONObject tr = tracks.optJSONObject(trackIndex);
         if (tr != null) {

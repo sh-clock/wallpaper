@@ -299,6 +299,29 @@ public final class Sh1Camdat {
             if (tr == null) {
               continue;
             }
+            // v46 (W5-2): the engine DROPS tracks it cannot parse and
+            // COMPACTS its indices (cpp/sh1_camdat.c:722-726 — a failed
+            // camdat_load_track `continue's). The app's --track N
+            // numbering must enumerate only the tracks the engine keeps
+            // or the wallpaper circles / persisted SH1_TRACK select one
+            // index off the engine's list. The drop rules are
+            // camdat_load_track's own: unknown "type" string (:232-234)
+            // and a curve/polyline with < 2 points entries (:388).
+            String type = tr.optString("type", "");
+            boolean typeKnown =
+                type.equals("line") || type.equals("circle")
+                    || type.equals("curve") || type.equals("fixed")
+                    || type.equals("polyline") || type.equals("spiral")
+                    || type.equals("zigzag") || type.equals("figure8");
+            if (!typeKnown) {
+              continue;
+            }
+            if (type.equals("curve") || type.equals("polyline")) {
+              JSONArray pts = tr.optJSONArray("points");
+              if (pts == null || pts.length() < 2) {
+                continue;   // both need at least 2 anchors (the engine's :388)
+              }
+            }
             model.tracks.add(new Track(
                 tr.optString("id", ""),
                 tr.optString("name", "Track"),
