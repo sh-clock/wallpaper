@@ -422,8 +422,15 @@ public class Sh1ScenesBottomSheetDialogFragment extends BaseBottomSheetDialogFra
   }
 
   private static long documentSize(MainActivity activity, Uri uri) {
-    try {
-      return activity.getContentResolver().openAssetFileDescriptor(uri, "r").getLength();
+    // V49 (A8-F2): the AssetFileDescriptor must be CLOSED — the old form
+    // leaked the ParcelFileDescriptor on every BYOA import probe (the
+    // openAssetFileDescriptor("r") fd was never released; the audit's
+    // resource-cleanup class). try-with-resources closes it as soon as
+    // the length is read; getLength() reads a stored field, safe after
+    // close.
+    try (android.content.res.AssetFileDescriptor afd =
+        activity.getContentResolver().openAssetFileDescriptor(uri, "r")) {
+      return afd != null ? afd.getLength() : -1;
     } catch (Exception e) {
       return -1;   // unknown -> no early guard; the copy itself will fail cleanly
     }
