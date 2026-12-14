@@ -213,10 +213,49 @@ static void vk_barrier(VkCommandBuffer cb, VkImage img,
     b.newLayout = newL;
     b.image = img;
     b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, VK_REMAINING_ARRAY_LAYERS};
-    b.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    b.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
+    /* v46 (W3-4): the swanstation per-layout mask table
+     * (src/common/vulkan/texture.cpp:195-320 TransitionToLayout) — the
+     * old hardcoded COLOR_ATTACHMENT masks named the wrong producer/
+     * consumer stages for the transfer transitions. */
+    VkPipelineStageFlags srcStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+    VkAccessFlags srcAccess = 0;
+    switch (oldL) {
+        case VK_IMAGE_LAYOUT_UNDEFINED:
+        case VK_IMAGE_LAYOUT_PREINITIALIZED:
+            break;   /* no prior dependency (spec: ignored) */
+        case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
+            srcStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            srcAccess = VK_ACCESS_TRANSFER_WRITE_BIT;
+            break;
+        case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
+            srcStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            srcAccess = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            break;
+        case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+            srcStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+            srcAccess = VK_ACCESS_SHADER_READ_BIT;
+            break;
+        default:
+            break;
+    }
+    VkPipelineStageFlags dstStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    VkAccessFlags dstAccess = VK_ACCESS_SHADER_READ_BIT;
+    switch (newL) {
+        case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
+            dstStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            dstAccess = VK_ACCESS_TRANSFER_WRITE_BIT;
+            break;
+        case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
+            dstStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            dstAccess = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            break;
+        case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+        default:
+            break;
+    }
+    b.srcAccessMask = srcAccess;
+    b.dstAccessMask = dstAccess;
+    vkCmdPipelineBarrier(cb, srcStage, dstStage, 0,
                          0, nullptr, 0, nullptr, 1, &b);
 }
 
@@ -377,6 +416,12 @@ extern "C" int sh1_vk_hw_init(int w, int h, const unsigned char *texBlob,
     }
 
     /* --- the scene texture array (padded layers, wrap is in-shader) ----- */
+    if (texCount > 0 && tex == nullptr) {
+        /* v46 (W3-2): the caller's malloc can fail (tex == NULL, n > 0) —
+         * fail the init (software fallback) instead of dereferencing NULL */
+        VKLOGE("texture list missing (count %d)", texCount);
+        g_vk_failed = true; sh1_vk_hw_shutdown(); return 0;
+    }
     int layers = texCount > 0 ? texCount : 1;
     int maxW = 1, maxH = 1;
     for (int i = 0; i < texCount; i++) {
@@ -476,7 +521,8 @@ extern "C" int sh1_vk_hw_init(int w, int h, const unsigned char *texBlob,
                        (size_t)tex[i].w * 4);
         }
         VkCommandBufferBeginInfo cbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-        vkBeginCommandBuffer(g_cmd, &cbi);
+        if (vkBeginCommandBuffer(g_cmd, &cbi) != VK_SUCCESS)
+            { g_vk_failed = true; sh1_vk_hw_shutdown(); return 0; }
         vk_barrier(g_cmd, g_imgTex, VK_IMAGE_LAYOUT_UNDEFINED,
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkBufferImageCopy cpy{};
@@ -487,13 +533,17 @@ extern "C" int sh1_vk_hw_init(int w, int h, const unsigned char *texBlob,
                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cpy);
         vk_barrier(g_cmd, g_imgTex, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        vkEndCommandBuffer(g_cmd);
+        if (vkEndCommandBuffer(g_cmd) != VK_SUCCESS)
+            { vkResetCommandBuffer(g_cmd, 0);   /* W3-5: leave no recording state */
+              g_vk_failed = true; sh1_vk_hw_shutdown(); return 0; }
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         si.commandBufferCount = 1;
         si.pCommandBuffers = &g_cmd;
         vkResetFences(g_dev, 1, &g_fence);
-        vkQueueSubmit(g_queue, 1, &si, g_fence);
-        vkWaitForFences(g_dev, 1, &g_fence, VK_TRUE, UINT64_MAX);
+        if (vkQueueSubmit(g_queue, 1, &si, g_fence) != VK_SUCCESS)
+            { g_vk_failed = true; sh1_vk_hw_shutdown(); return 0; }
+        if (vkWaitForFences(g_dev, 1, &g_fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+            { g_vk_failed = true; sh1_vk_hw_shutdown(); return 0; }
     }
 
     /* --- sampler + descriptor set (set 0, binding 0: the array) --------- */
@@ -553,7 +603,8 @@ extern "C" int sh1_vk_hw_init(int w, int h, const unsigned char *texBlob,
         ci.codeSize = sizeof(g_hw_mesh_vk_frag_spv);
         ci.pCode = g_hw_mesh_vk_frag_spv;
         if (vkCreateShaderModule(g_dev, &ci, nullptr, &fsMod) != VK_SUCCESS)
-            { g_vk_failed = true; sh1_vk_hw_shutdown(); return 0; }
+            { vkDestroyShaderModule(g_dev, vsMod, nullptr);   /* v46 W3-3 */
+              g_vk_failed = true; sh1_vk_hw_shutdown(); return 0; }
     }
 
     /* --- the pipelines (SWANSTATION VERBATIM GraphicsPipelineBuilder) --- */
@@ -564,7 +615,10 @@ extern "C" int sh1_vk_hw_init(int w, int h, const unsigned char *texBlob,
         plb.AddPushConstants(VK_SHADER_STAGE_VERTEX_BIT |
                              VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16);
         g_pipelineLayout = plb.Create(g_dev);
-        if (g_pipelineLayout == VK_NULL_HANDLE) { g_vk_failed = true; sh1_vk_hw_shutdown(); return 0; }
+        if (g_pipelineLayout == VK_NULL_HANDLE) {
+            vkDestroyShaderModule(g_dev, vsMod, nullptr);   /* v46 W3-3 */
+            vkDestroyShaderModule(g_dev, fsMod, nullptr);
+            g_vk_failed = true; sh1_vk_hw_shutdown(); return 0; }
     }
     for (int pass = 0; pass < 2; pass++) {
         /* pass 0 = the Z pass (att0 write mask 0, att1 R); pass 1 = the
@@ -627,7 +681,10 @@ extern "C" int sh1_vk_hw_init(int w, int h, const unsigned char *texBlob,
         pb.SetPipelineLayout(g_pipelineLayout);
         pb.SetRenderPass(g_renderPass, 0);
         VkPipeline p = pb.Create(g_dev);
-        if (p == VK_NULL_HANDLE) { g_vk_failed = true; sh1_vk_hw_shutdown(); return 0; }
+        if (p == VK_NULL_HANDLE) {
+            vkDestroyShaderModule(g_dev, vsMod, nullptr);   /* v46 W3-3 */
+            vkDestroyShaderModule(g_dev, fsMod, nullptr);
+            g_vk_failed = true; sh1_vk_hw_shutdown(); return 0; }
         if (pass == 0) g_pipelineZ = p; else g_pipelineC = p;
     }
     vkDestroyShaderModule(g_dev, vsMod, nullptr);
@@ -749,7 +806,14 @@ extern "C" int sh1_vk_hw_render(unsigned char *rgbOut, float *zOut, int w,
                                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                g_bufReadZ, 1, &c0);
     }
-    if (vkEndCommandBuffer(g_cmd) != VK_SUCCESS) return 0;
+    if (vkEndCommandBuffer(g_cmd) != VK_SUCCESS) {
+        /* v46 (W3-5): end-failure leaves the RECORDING state; the next
+         * frame's vkBeginCommandBuffer would be invalid usage forever
+         * (g_vk_ok stays true, every frame silently falls back to SW).
+         * Reset now — licensed by the pool's RESET_COMMAND_BUFFER_BIT. */
+        vkResetCommandBuffer(g_cmd, 0);
+        return 0;
+    }
 
     /* submit + wait (synchronous — the engine loop is serial) */
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
