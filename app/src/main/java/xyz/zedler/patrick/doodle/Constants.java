@@ -96,6 +96,7 @@ public final class Constants {
     // W95-P3 (the audio stack): the ambient bed (the SH1X.audio block)
 
     public static final String SH1_AUDIO = "sh1_audio";                  // "Ambient sound" toggle
+    public static final String SH1_AUDIO_VOLUME = "sh1_audio_volume";    // W107: the host volume bus 0..100
 
     // W95-P3 (the cutscene scene entry): the "Opening (cutscene)" mode
 
@@ -184,6 +185,7 @@ public final class Constants {
     public static final int SH1_TILT_RATE = 5;               // F23: 5 Hz default polling
 
     public static final boolean SH1_AUDIO = true;           // W95-P3: the room ambience on (rooms without an audio block stay silent)
+    public static final int SH1_AUDIO_VOLUME = 100;         // W107: unity (no settings UI yet — the key is the seam)
     public static final boolean SH1_CUTSCENE = false;      // W95-P3: a room boot until the user picks the opening
 
     public static final boolean SH1_STORAGE_GUARD = true;   // safety only, never alters valid imports

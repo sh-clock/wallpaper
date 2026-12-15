@@ -69,6 +69,12 @@ import xyz.zedler.patrick.doodle.Constants.PREF;
  * <li>{@code setMuted} is the "Ambient sound" setting: the engine's own
  *     mute path (nativeAudioMute — the same state the desktop K_X /
  *     --mute flag drives) PLUS pausing the tracks.</li>
+ * <li>{@code setMasterVolume} is W107's HOST volume bus (0..100): the
+ *     engine's own master-volume law (nativeAudioMasterVolume — the
+ *     same bus the desktop cmd_volume IPC rides: sh1_audio_master_volume,
+ *     the mix_frame_at gain + the status line's "vol %") plus the same
+ *     linear factor on every per-voice AudioTrack gain (the bed's loops
+ *     re-applied live; the BGM's on every retrigger and live).</li>
  * </ul>
  *
  * <p>AUDIO FOCUS (the documented choice): a live wallpaper must never
@@ -133,6 +139,17 @@ final class Sh1AudioPlayer {
   /** the built tracks (empty = silent no-op: no audio block / setting
    * off / parse never landed) */
   private static final List<AudioTrack> sTracks = new ArrayList<>();
+
+  /** W107: the built bed tracks' BASE gains (the engine's per-voice
+   * SdUtKeyOnV gain, pre-master) — parallel to {@link #sTracks} by
+   * index, so a live master-volume change re-applies
+   * setVolume(baseGain * master) without rebuilding */
+  private static final List<Float> sTrackGains = new ArrayList<>();
+
+  /** W107: the HOST volume bus mirror (0..100 -> 0..1 linear) — read at
+   * every track build/retrigger, written by setMasterVolume (volatile:
+   * the boot/scheduler threads read it outside sLock) */
+  private static volatile float sMasterVol = 1.0f;
 
   private static boolean sMuted = false;
   private static boolean sActive = true;
@@ -240,6 +257,7 @@ final class Sh1AudioPlayer {
    */
   private static void buildTracks(boolean rain) {
     List<AudioTrack> built = new ArrayList<>();
+    List<Float> builtGains = new ArrayList<>();  // W107: the parallel base gains
     try {
       int base = 0;   // the parse appends the rows' voices consecutively
       for (int row = 0; row < 16 && built.size() < MAX_TRACKS; row++) {
@@ -253,7 +271,7 @@ final class Sh1AudioPlayer {
             && (!bedRow.optBoolean("weatherDependent", false) || rain);
         if (playable) {
           for (int k = 0; k < count && built.size() < MAX_TRACKS; k++) {
-            AudioTrack track = buildVoice(base + k);
+            AudioTrack track = buildVoice(base + k, builtGains);
             if (track != null) {
               built.add(track);
             }
@@ -278,6 +296,7 @@ final class Sh1AudioPlayer {
     synchronized (sLock) {
       releaseLocked();
       sTracks.addAll(built);
+      sTrackGains.addAll(builtGains);   // W107: the parallel base gains
     }
     if (shouldPlay()) {
       for (AudioTrack track : built) {
@@ -290,8 +309,9 @@ final class Sh1AudioPlayer {
     }
   }
 
-  /** one voice -> one AudioTrack, or null when the getters reject it */
-  private static AudioTrack buildVoice(int index) {
+  /** one voice -> one AudioTrack (with its base gain recorded for the
+   * W107 master-volume re-apply), or null when the getters reject it */
+  private static AudioTrack buildVoice(int index, List<Float> gainsOut) {
     try {
       String json = Sh1Native.nativeAudioVoiceGet(index);
       if (json == null) {
@@ -360,9 +380,17 @@ final class Sh1AudioPlayer {
        * corpus is the normalized SdUtKeyOnV 0..1, so this is the
        * hostile-parity path only. */
       float gain = (float) voice.optDouble("gain", 1.0);
-      if (track.setVolume(gain) != AudioTrack.SUCCESS) {
-        Log.w(TAG, "build: voice " + index + " volume " + gain + " rejected");
+      /* W107 (the HOST volume bus): the master volume factor rides the
+       * SAME per-voice setVolume call — the bus law is linear
+       * (sh1_audio_master_volume: 0..100 -> 0..1, applied once per
+       * frame in the engine's own mix_frame_at; here the per-track
+       * volume IS the audible path). The BASE gain is recorded for the
+       * live re-apply above. */
+      if (track.setVolume(gain * sMasterVol) != AudioTrack.SUCCESS) {
+        Log.w(TAG, "build: voice " + index + " volume "
+            + (gain * sMasterVol) + " rejected");
       }
+      gainsOut.add(gain);   // W107: the base gain, pre-master
       return track;
     } catch (Exception e) {
       Log.e(TAG, "build: voice " + index + " failed", e);
@@ -438,6 +466,70 @@ final class Sh1AudioPlayer {
     }
   }
 
+  /**
+   * W107 (the HOST volume bus) — the wallpaper's AudioTrack volume path.
+   * Mirrors the master volume 0..100 into the ENGINE's own bus
+   * (nativeAudioMasterVolume — the same law the desktop cmd_volume IPC
+   * rides: sh1_audio_master_volume scales mix_frame_at linearly + the
+   * status line carries "vol %") AND applies the same linear factor to
+   * every per-voice AudioTrack gain: the bed's built tracks re-apply
+   * live (setVolume(baseGain * master) — the looping MODE_STATIC tracks
+   * never re-fire on their own), the BGM's live pooled tracks re-apply
+   * now and every retrigger scales at its own key-on. Orthogonal to
+   * the mute (the K_X law gates the mix; this scales it).
+   *
+   * @param volume0100 0..100 (clamped; the engine's negative = no-op)
+   */
+  static void setMasterVolume(int volume0100) {
+    final int v = Math.max(0, Math.min(100, volume0100));
+    try {
+      Sh1Native.nativeAudioMasterVolume(v);
+    } catch (Throwable t) {
+      Log.w(TAG, "setMasterVolume: native volume failed", t);
+    }
+    final float vol = v / 100f;
+    sMasterVol = vol;
+    // the bed: re-apply the live looping tracks' base gains
+    List<AudioTrack> tracks;
+    List<Float> gains;
+    synchronized (sLock) {
+      tracks = new ArrayList<>(sTracks);
+      gains = new ArrayList<>(sTrackGains);
+    }
+    for (int i = 0; i < tracks.size() && i < gains.size(); i++) {
+      try {
+        if (tracks.get(i).setVolume(gains.get(i) * vol) != AudioTrack.SUCCESS) {
+          Log.w(TAG, "setMasterVolume: track volume "
+              + (gains.get(i) * vol) + " rejected");
+        }
+      } catch (IllegalStateException e) {
+        Log.w(TAG, "setMasterVolume: track re-apply failed", e);
+      }
+    }
+    // the BGM: re-apply the LIVE pooled tracks at their last note gain
+    // (a later note-on sets its own gain x master at the retrigger)
+    synchronized (sBgmLock) {
+      BgmSong song = sBgm;
+      if (song != null) {
+        for (int p = 0; p < song.pool.size(); p++) {
+          if (isPoolLiveLocked(song, p, null)) {
+            BgmTrack tone = song.pool.get(p);
+            try {
+              tone.track.setVolume((float) (tone.lastGain * vol));
+            } catch (IllegalStateException e) {
+              Log.w(TAG, "setMasterVolume: bgm re-apply failed", e);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /** the master volume mirror 0..100 (the last applied bus value) */
+  static int getMasterVolume() {
+    return Math.round(sMasterVol * 100f);
+  }
+
   /** true when tracks are built (an OFF-at-boot leaves none — the
    * unmute path then re-arms through scheduleBoot); the BGM pool counts
    * (a bgm-only room has no bed tracks to re-arm otherwise) */
@@ -498,6 +590,7 @@ final class Sh1AudioPlayer {
       track.release();
     }
     sTracks.clear();
+    sTrackGains.clear();   // W107: the parallel base gains
   }
 
   /* ---- W99-G: the KDT BGM consumer (the AudioTrack scheduler) ---- */
@@ -548,6 +641,10 @@ final class Sh1AudioPlayer {
    *  the voice's OWN rate with the SPU sustain-loop points */
   private static final class BgmTrack {
     final AudioTrack track;
+    /* W107: the last key-on's note gain (pre-master) — the live
+     * master-volume re-apply scales it without waiting for the next
+     * retrigger (a looping sustain tone can hold for many seconds) */
+    double lastGain = 1.0;
     BgmTrack(AudioTrack track) {
       this.track = track;
     }
@@ -1059,10 +1156,13 @@ final class Sh1AudioPlayer {
   }
 
   /** retrigger one pooled track: the head resets to 0 (the re-key law),
-   *  the NOTE's gain applies, the play gate carries the mute interplay */
+   *  the NOTE's gain applies (W107: scaled by the master volume — the
+   *  same linear bus law, live at every key-on), the play gate carries
+   *  the mute interplay */
   private static void startPoolLocked(BgmSong song, int poolIdx,
       double gain, boolean play) {
-    AudioTrack track = song.pool.get(poolIdx).track;
+    BgmTrack tone = song.pool.get(poolIdx);
+    AudioTrack track = tone.track;
     try {
       if (track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
         track.pause();                  /* a shared/late restart */
@@ -1072,10 +1172,11 @@ final class Sh1AudioPlayer {
        * (toneVol/127)/32 (sh1_bgm.c:624-625) multiplied verbatim in the
        * mixer (:504); the old [0,1] clamp capped a hostile vel/toneVol
        * the engine scales raw (a platform rejection logs below) */
-      float vol = (float) gain;
+      float vol = (float) (gain * sMasterVol);   /* W107: x the bus */
       if (track.setVolume(vol) != AudioTrack.SUCCESS) {
         Log.w(TAG, "bgm: retrigger volume " + vol + " rejected");
       }
+      tone.lastGain = gain;   /* W107: the live re-apply's base */
       if (play) {
         track.play();
       }
