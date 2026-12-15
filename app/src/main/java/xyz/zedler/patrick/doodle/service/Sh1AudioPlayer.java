@@ -202,6 +202,11 @@ final class Sh1AudioPlayer {
   static void scheduleBoot(SharedPreferences prefs, boolean rain) {
     final int gen = sBootGen.incrementAndGet();
     final boolean enabled = prefs.getBoolean(PREF.SH1_AUDIO, DEF.SH1_AUDIO);
+    // W109-V: the persisted host volume — the boot applies it so a fresh
+    // process boots at the user's volume, not the 100 default (a running
+    // process keeps the statics; live changes ride
+    // Sh1WallpaperService.applyAudioVolume)
+    final int bootVol = prefs.getInt(PREF.SH1_AUDIO_VOLUME, DEF.SH1_AUDIO_VOLUME);
     sBootExecutor.execute(() -> {
       try {
         // wait for the parse: voices > 0 (audio landed) or a presented
@@ -233,6 +238,12 @@ final class Sh1AudioPlayer {
               + " ms — no audio attempt");
           return;
         }
+        // W109-V: carry the persisted host volume into the fresh audio
+        // state — setMasterVolume arms BOTH the engine's own bus
+        // (nativeAudioMasterVolume) and the sMasterVol mirror the track
+        // build below reads, so the boot's voices carry the user's
+        // volume from their very first sample
+        setMasterVolume(bootVol);
         if (!enabled) {
           // the "Ambient sound" setting is OFF: mirror it into the
           // engine (the K_X/--mute state) and stay silent

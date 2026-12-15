@@ -217,6 +217,31 @@ public class SettingsFragment extends BaseFragment
     binding.sliderEnvironmentCropY.setLabelFormatter(
         value -> String.format(Locale.US, "%.2f", value));
 
+    /* W109-V: the AUDIO VOLUME slider (the W107 host volume bus — the
+     * seam's UI). LIVE like the crop sliders: the drag pushes the
+     * running wallpaper directly through the service's canonical
+     * applyAudioVolume seam (NO scene switch, NO restart — the volume
+     * is live-settable state); the release persists the pref through
+     * the standard flow. */
+    binding.sliderEnvironmentAudioVolume.addOnChangeListener((slider, value, fromUser) -> {
+      binding.textEnvironmentAudioVolumeValue.setText(volLabel((int) value));
+      if (fromUser) {
+        Sh1WallpaperService.applyAudioVolume((int) value);
+      }
+    });
+    binding.sliderEnvironmentAudioVolume.addOnSliderTouchListener(
+        new Slider.OnSliderTouchListener() {
+          @Override
+          public void onStartTrackingTouch(Slider slider) {
+          }
+
+          @Override
+          public void onStopTrackingTouch(Slider slider) {
+            persistVolumeFromSlider();
+          }
+        });
+    binding.sliderEnvironmentAudioVolume.setLabelFormatter(value -> volLabel((int) value));
+
     refreshValues();
   }
 
@@ -416,6 +441,13 @@ public class SettingsFragment extends BaseFragment
     binding.sliderEnvironmentCropY.setValue(crop[1]);
     binding.textEnvironmentCropXValue.setText(cropXLabel(crop[0]));
     binding.textEnvironmentCropYValue.setText(cropYLabel(crop[1]));
+
+    // W109-V: the audio volume (live-settable state like the crop — no
+    // restart, so a plain value refresh suffices)
+    int audioVol = Math.max(0, Math.min(
+        prefs.getInt(PREF.SH1_AUDIO_VOLUME, DEF.SH1_AUDIO_VOLUME), 100));
+    binding.sliderEnvironmentAudioVolume.setValue(audioVol);
+    binding.textEnvironmentAudioVolumeValue.setText(volLabel(audioVol));
   }
 
   /** set a switch without firing the change listener (refresh path) */
@@ -614,6 +646,11 @@ public class SettingsFragment extends BaseFragment
         y < 0 ? R.string.sh1_crop_up : R.string.sh1_crop_down, pct);
   }
 
+  /** W109-V: the concise audio volume label (row value + slider bubble) */
+  private String volLabel(int vol) {
+    return vol + "%";
+  }
+
   /**
    * v10.1 TASK 4: LIVE push — the presentation blit reads the offsets at
    * every frame, so the running wallpaper follows the drag directly. The
@@ -642,6 +679,18 @@ public class SettingsFragment extends BaseFragment
           .apply();
       // the canonical live-apply broadcast (the service re-asserts the
       // offsets on the running engine — same values, idempotent)
+      activity.requestSettingsRefresh();
+    }
+  }
+
+  /** W109-V: commit the audio volume (the release path) */
+  private void persistVolumeFromSlider() {
+    int vol = (int) binding.sliderEnvironmentAudioVolume.getValue();
+    SharedPreferences prefs = getSharedPrefs();
+    if (prefs.getInt(PREF.SH1_AUDIO_VOLUME, DEF.SH1_AUDIO_VOLUME) != vol) {
+      prefs.edit().putInt(PREF.SH1_AUDIO_VOLUME, vol).apply();
+      // the canonical live-apply broadcast (the service re-asserts the
+      // volume on the running engine — same value, idempotent)
       activity.requestSettingsRefresh();
     }
   }

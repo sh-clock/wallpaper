@@ -272,6 +272,47 @@
           android:valueTo="1"
           tools:ignore="DuplicateSpeakableTextCheck" />
 
+        <!-- W109-V: the AUDIO VOLUME row (the W107 host volume bus — the
+             seam's settings UI). LIVE like the crop sliders: the running
+             wallpaper's volume path follows the drag directly (no scene
+             switch, no restart); the release persists through the
+             standard flow. 0 = the engine's own mute law (silence),
+             100 = unity (the default). -->
+        <LinearLayout
+          android:id="@+id/linear_environment_audio_volume"
+          style="@style/Widget.Doodle.LinearLayout.ListItem.TwoLine">
+
+          <ImageView
+            android:id="@+id/image_environment_audio_volume"
+            style="@style/Widget.Doodle.ImageView.ListItem.Icon"
+            android:src="@drawable/ic_fog"
+            tools:ignore="ContentDescription" />
+
+          <LinearLayout style="@style/Widget.Doodle.LinearLayout.ListItem.TextBox.Stretch">
+
+            <TextView
+              style="@style/Widget.Doodle.TextView.ListItem.Title"
+              android:text="@string/sh1_audio_volume" />
+
+            <TextView
+              android:id="@+id/text_environment_audio_volume_value"
+              style="@style/Widget.Doodle.TextView.ListItem.Description"
+              android:text="@string/sh1_audio_volume_description" />
+
+          </LinearLayout>
+
+        </LinearLayout>
+
+        <com.google.android.material.slider.Slider
+          android:id="@+id/slider_environment_audio_volume"
+          style="@style/Widget.Doodle.Slider"
+          android:layout_marginStart="68dp"
+          android:layout_marginEnd="20dp"
+          android:valueFrom="0"
+          android:valueTo="100"
+          android:stepSize="1"
+          tools:ignore="DuplicateSpeakableTextCheck" />
+
 <TextView
           style="@style/Widget.Doodle.TextView.Category"
           android:text="@string/sh1_auto_section" />

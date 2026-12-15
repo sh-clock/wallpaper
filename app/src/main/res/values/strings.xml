@@ -159,6 +159,9 @@
 
   <string name="sh1_audio">Ambient sound</string>
   <string name="sh1_audio_description">Play the room\'s own ambience (W95)</string>
+  <!-- W109-V: the W107 host volume bus' slider row (the Settings page) -->
+  <string name="sh1_audio_volume">Audio volume</string>
+  <string name="sh1_audio_volume_description">%1$s</string>
 
   <string name="sh1_backup">Backup &amp; restore</string>
   <string name="sh1_backup_description">Export or import settings and config</string>

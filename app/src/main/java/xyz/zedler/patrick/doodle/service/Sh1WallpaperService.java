@@ -1444,13 +1444,34 @@ public class Sh1WallpaperService extends WallpaperService {
     // (sh1_audio_master_volume: the mix_frame_at gain + the status
     // line's "vol %") and scales every per-voice AudioTrack gain (the bed's
     // looping tracks re-applied live, the BGM's at every retrigger).
-    // No settings slider yet — the key is the seam (default 100 = unity).
-    int audioVol = prefs.getInt(PREF.SH1_AUDIO_VOLUME, DEF.SH1_AUDIO_VOLUME);
-    if (audioVol != sAppliedAudioVol) {
-      sAppliedAudioVol = audioVol;
-      Sh1AudioPlayer.setMasterVolume(audioVol);
-      Log.i(TAG, "applySettingsToEngine: audio volume -> " + audioVol + "%");
+    // W109-V: the Settings-page slider rides the same seam LIVE — the
+    // shared law + mirror live in applyAudioVolume below.
+    applyAudioVolume(prefs.getInt(PREF.SH1_AUDIO_VOLUME, DEF.SH1_AUDIO_VOLUME));
+  }
+
+  /**
+   * W109-V (the Settings page's AUDIO VOLUME slider): the live apply of
+   * the W107 host volume bus — the exact law the applySettingsToEngine
+   * hunk above rides, extracted so the Settings-page slider's drag can
+   * push the running wallpaper directly (no scene switch, no restart —
+   * the volume is live-settable state like the crop offsets). The mirror
+   * (sAppliedAudioVol) makes the call idempotent: the next
+   * SETTINGS_CHANGED re-asserts the same value with no re-apply. The
+   * audio boot path (Sh1AudioPlayer.scheduleBoot) applies the pref at
+   * every engine (re)boot, so a fresh process boots at the user's
+   * volume too.
+   *
+   * @param volume0100 0..100 (clamped; 0 = the engine's own mute law —
+   *                    silence, no special casing beyond the value)
+   */
+  public static void applyAudioVolume(int volume0100) {
+    int vol = Math.max(0, Math.min(100, volume0100));
+    if (vol == sAppliedAudioVol) {
+      return;   // already applied (the idempotent mirror)
     }
+    sAppliedAudioVol = vol;
+    Sh1AudioPlayer.setMasterVolume(vol);
+    Log.i(TAG, "applyAudioVolume: audio volume -> " + vol + "%");
   }
 
   /**
