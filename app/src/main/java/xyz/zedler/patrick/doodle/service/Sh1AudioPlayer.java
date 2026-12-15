@@ -102,6 +102,36 @@ import xyz.zedler.patrick.doodle.Constants.PREF;
  * activity / boot-generation / room-switch contracts as the bed. A
  * room with no bgm block is the graceful no-op (0 events → nothing
  * scheduled, zero errors).
+ *
+ * <p>W109 (the BGM LAYER LAW): the game NEVER plays a KDT's full
+ * channel arrangement at once — the per-frame Bgm_LayersUpdate
+ * (bgm_update.c:120-262) drives 8 layer volumes toward the song's
+ * fresh-boot flag targets (turn-ON at TWICE the turn-OFF rate — the
+ * decomp's own "@hack" doubling at bgm_update.c:211) and the SEQ
+ * routes them: slot 0 = the whole-BGM master (volumeBgm, sd_call.c:804
+ * — it multiplies EVERY voice), the slots 1..7 = the per-channel CC7
+ * through the song's layerChannels row (smf_io.c:1549 — a slot at 0
+ * is SILENT, an unmanaged slot keeps the default CC7 127). The
+ * engine's own C mix applies the factors live at every mix call;
+ * THIS class closes the same law on the on-device AudioTrack path
+ * (the W109-W twin-sync left the Java scheduler reading the parsed
+ * stream but never the layer factors — an on-device OPEN cutscene
+ * still played the full arrangement, the owner's "two overlapped
+ * tracks" report): {@code scheduleBgm} reads the row/flags/fade ONCE
+ * through the nativeBgmLayer* getters (the law arms only when BOTH
+ * the row and the flags are present — a legacy all-channels block
+ * keeps every factor 1, exactly the C parse's own arm gate), the
+ * scheduler pass walks the 8 volumes from the arm's 0 (the engine's
+ * fresh-boot zeroing), and every noteOn retrigger applies gain x
+ * master x the channel's slot factor READ AT FIRE TIME (a note fired
+ * 5 s into the fade gets the CURRENT master value) — the W107
+ * master-volume re-apply carries the same factors at its own moment.
+ * The documented simplifications: the walk advances on the pass's
+ * 250 ms grid (the engine walks its own 30 Hz tick — the walk is
+ * linear in dt, so the values coincide and the target snap lands
+ * within one pass), and a HELD sustain tone carries its key-on's fade
+ * value until its next retrigger or master re-apply (the engine
+ * re-evaluates every frame; the AudioTrack volume is fire-time).
  */
 final class Sh1AudioPlayer {
 
@@ -508,6 +538,11 @@ final class Sh1AudioPlayer {
     }
     // the BGM: re-apply the LIVE pooled tracks at their last note gain
     // (a later note-on sets its own gain x master at the retrigger)
+    // W109: the layer factors ride the re-apply — the whole-BGM master
+    // x the last key-on's channel slot factor, read at the re-apply
+    // moment (the live fade; a held sustain tone otherwise carries its
+    // key-on's fade value until its next retrigger — the fire-time
+    // simplification the class header documents)
     synchronized (sBgmLock) {
       BgmSong song = sBgm;
       if (song != null) {
@@ -515,7 +550,8 @@ final class Sh1AudioPlayer {
           if (isPoolLiveLocked(song, p, null)) {
             BgmTrack tone = song.pool.get(p);
             try {
-              tone.track.setVolume((float) (tone.lastGain * vol));
+              tone.track.setVolume((float) (tone.lastGain * vol
+                  * bgmVoiceLayerGainLocked(song, tone.lastChannel)));
             } catch (IllegalStateException e) {
               Log.w(TAG, "setMasterVolume: bgm re-apply failed", e);
             }
@@ -615,6 +651,10 @@ final class Sh1AudioPlayer {
    *  sh1_bgm.c) — the infinite KDT loop's documented viewer convenience */
   private static final long BGM_SESSION_MS = 600_000L;
 
+  /** W109: the layer slots — layerVols[0..7], bgm_update.c's own
+   *  Bgm_LayersUpdate law (slot 0 = the whole-BGM master) */
+  private static final int BGM_LAYER_SLOTS = 8;
+
   /** the scheduler looper (lazy, process-lifetime — the bed's own
    *  executor pattern: created on the first armed song, never quit); the
    *  note start/stop runnables ride it at their exact wall moments */
@@ -645,6 +685,10 @@ final class Sh1AudioPlayer {
      * master-volume re-apply scales it without waiting for the next
      * retrigger (a looping sustain tone can hold for many seconds) */
     double lastGain = 1.0;
+    /* W109: the last key-on's channel — the re-apply's layer factor
+     * rides it (a pooled track's audible state IS the last key-on's
+     * own, the one-AudioTrack-per-pair share law) */
+    int lastChannel = -1;
     BgmTrack(AudioTrack track) {
       this.track = track;
     }
@@ -707,6 +751,14 @@ final class Sh1AudioPlayer {
     long sessionMs = 0L;    /* the ACTIVE session (the pause freezes it) */
     long pausedAt = 0L;      /* 0 = running; else the freeze moment       */
     boolean walkWarned = false; /* the walk-guard log-once flag           */
+    /* W109: the BGM LAYER LAW state (a null row = the law not armed —
+     * the legacy all-channels form, every factor 1): the parsed song
+     * row + the fade inputs, and the 8 layer volumes the pass's walk
+     * advances from the arm's 0 toward the flag targets              */
+    int[] layerRow = null;                  /* the 16-entry song row  */
+    final double[] layerVol = new double[BGM_LAYER_SLOTS];  /* from 0 */
+    final double[] layerTarget = new double[BGM_LAYER_SLOTS]; /* flags */
+    double layerFade = 0.0;                  /* the Q12 fadeSpeed       */
   }
 
   /**
@@ -744,6 +796,27 @@ final class Sh1AudioPlayer {
       song = new BgmSong();
       song.loopStart = loopStart;
       song.loopEnd = loopEnd;
+      /* W109 (the BGM LAYER LAW): the parsed layer inputs — the song row,
+       * the fresh-boot flags, the fade — read ONCE with the rest of the
+       * boot surface. The law arms only when BOTH the row and the flags
+       * landed (the getters return EMPTY arrays for the legacy form —
+       * the C parse's own arm gate, a block without layerChannels /
+       * layerFlags never under-mutes what the game plays); the 8 volumes
+       * arm at 0 (the engine's fresh-boot zeroing law) and the walk
+       * fades them toward the flag targets.                           */
+      int[] layerRow = Sh1Native.nativeBgmLayerRow();
+      double[] layerFlags = Sh1Native.nativeBgmLayerFlags();
+      double layerFade = Sh1Native.nativeBgmLayerFade();
+      if (layerRow != null && layerRow.length > 0
+          && layerFlags != null && layerFlags.length > 0) {
+        song.layerRow = layerRow;
+        for (int s = 0; s < BGM_LAYER_SLOTS && s < layerFlags.length; s++) {
+          song.layerTarget[s] = layerFlags[s] > 0.0 ? 1.0 : 0.0;
+        }
+        /* the C parse's own clamp (a hostile fadeSpeed <= 0 keeps the
+         * engine default Q12(0.1)) */
+        song.layerFade = layerFade > 0.0 ? layerFade : 0.1;
+      }
       /* the stream (the C parse's time-sorted order) + the (vag,pitch)
        * tone pool: ONE AudioTrack per pair, built at the pair's OWN
        * rate (the lossless no-resample law) with the SPU loop points */
@@ -939,7 +1012,10 @@ final class Sh1AudioPlayer {
         + (song.loopStart >= 0.0
             ? ", loop " + song.loopStart + ".." + song.loopEnd
                 + " s (infinite)"
-            : ", no loop (plays once)"));
+            : ", no loop (plays once)")
+        + (song.layerRow != null
+            ? ", layer law armed (fade " + song.layerFade + "/s)"
+            : ""));
   }
 
   /** the scheduler looper — lazy, process-lifetime (the bed's own
@@ -1003,7 +1079,8 @@ final class Sh1AudioPlayer {
           break;                        /* frozen (an inactive wallpaper) */
         }
         keep = true;
-        song.sessionMs += now - song.lastTick;   /* the ACTIVE session */
+        long dtMs = now - song.lastTick;  /* W109: the fade walk's dt */
+        song.sessionMs += dtMs;           /* the ACTIVE session */
         song.lastTick = now;
         if (song.sessionMs >= BGM_SESSION_MS) {  /* the engine's 10-min cap */
           stopBgmLocked();
@@ -1011,6 +1088,7 @@ final class Sh1AudioPlayer {
           keep = false;
           break;
         }
+        advanceBgmLayersLocked(song, dtMs);  /* W109: the layer fade walk */
         double endT = song.loopStart >= 0.0 ? song.loopEnd
             : Double.POSITIVE_INFINITY; /* the iteration's schedule bound */
         boolean dueLater = false;        /* the next event is beyond the
@@ -1049,6 +1127,73 @@ final class Sh1AudioPlayer {
     if (keep && sBgmHandler != null) {
       sBgmHandler.postDelayed(sBgmPass, BGM_PASS_MS);
     }
+  }
+
+  /**
+   * W109: the LAYER FADE walk — the engine's per-frame Bgm_LayersUpdate
+   * (bgm_update.c:120-262) sampled at the scheduler's own pass cadence:
+   * the 8 layer volumes (slot 0 = the master) advance from the arm's 0
+   * toward the parsed flag targets — the turn-ON rate is TWICE the
+   * turn-OFF (the decomp's own "@hack" doubling, bgm_update.c:211 —
+   * (dt*fade)&gt;&gt;11 vs (dt*fade)&gt;&gt;12 at :217). The walk is linear in
+   * dt, so the 250 ms sampling reaches the same values the engine's
+   * 30 Hz grid does; the target snap clamps at the same wall moment
+   * (bgm_update.c:222-237's own clamp law, mirrored). The pause freeze
+   * (the inactive wallpaper) stops the walk with the clock — the
+   * engine idles while invisible, no ticks, no fade.
+   */
+  private static void advanceBgmLayersLocked(BgmSong song, long dtMs) {
+    if (song.layerRow == null || dtMs <= 0L) {
+      return;               /* the legacy form / a zero-length pass */
+    }
+    double adv = (dtMs / 1000.0) * song.layerFade;
+    if (adv > 1.0) {
+      adv = 1.0;            /* the engine's own huge-dt clamp */
+    }
+    for (int s = 0; s < BGM_LAYER_SLOTS; s++) {
+      double t = song.layerTarget[s];
+      double v = song.layerVol[s];
+      if (v < t) {
+        v += 2.0 * adv;     /* the ON rate: (dt*fade)>>11 — the @hack */
+        if (v > t) v = t;
+      } else if (v > t) {
+        v -= adv;           /* the OFF rate: (dt*fade)>>12 */
+        if (v < t) v = t;
+      }
+      song.layerVol[s] = v;
+    }
+  }
+
+  /** W109: the whole-BGM master — slot 0's volume (volumeBgm =
+   *  (v*40)/127, sd_call.c:804 — the seq mvol multiplies EVERY note);
+   *  1.0 for the legacy (law-not-armed) form, the C's own
+   *  bgm_master_factor law */
+  private static double bgmMasterLayerLocked(BgmSong song) {
+    return song.layerRow == null ? 1.0 : song.layerVol[0];
+  }
+
+  /** W109: the channel's slot factor — the song row maps the SEQ
+   *  channel to a layer slot: slot 0 or >7 = UNMANAGED (the default
+   *  CC7 127 = full) = factor 1 (the hostile row included); a managed
+   *  slot 1..7 = its CURRENT volume (0 = SILENT — the CC7 law,
+   *  smf_io.c:1549). 1.0 for the legacy form, the C's own
+   *  bgm_layer_factor law. */
+  private static double bgmSlotLayerLocked(BgmSong song, int channel) {
+    if (song.layerRow == null) {
+      return 1.0;
+    }
+    int slot = song.layerRow[channel & 0xF];
+    if (slot <= 0 || slot >= BGM_LAYER_SLOTS) {
+      return 1.0;
+    }
+    return song.layerVol[slot];
+  }
+
+  /** W109: the two together — the per-voice layer gain every retrigger
+   *  and the master-volume re-apply multiply in (read at the call's own
+   *  moment: the fire moment / the re-apply moment — the fade is live) */
+  private static double bgmVoiceLayerGainLocked(BgmSong song, int channel) {
+    return bgmMasterLayerLocked(song) * bgmSlotLayerLocked(song, channel);
   }
 
   /** an event's wall-moment posting — the runnable fires at the exact
@@ -1124,11 +1269,12 @@ final class Sh1AudioPlayer {
             > BGM_MAX_TRACKS) {
       stopNoteLocked(song, song.live.remove(0));
     }
-    /* start the pooled tracks: the head at 0, the note's gain, the
-     * play gate (a muted key-on starts paused — the engine's silent
-     * advance; unmuting resumes the still-live ones) */
+    /* start the pooled tracks: the head at 0, the note's gain (scaled by
+     * the master bus + the LAYER factors read AT the fire moment — the
+     * fade is live), the play gate (a muted key-on starts paused — the
+     * engine's silent advance; unmuting resumes the still-live ones) */
     for (int k = 0; k < start.size(); k++) {
-      startPoolLocked(song, start.get(k), gains.get(k), play);
+      startPoolLocked(song, start.get(k), gains.get(k), ev.channel, play);
     }
     int[] pools = new int[start.size()];
     for (int k = 0; k < pools.length; k++) {
@@ -1157,10 +1303,13 @@ final class Sh1AudioPlayer {
 
   /** retrigger one pooled track: the head resets to 0 (the re-key law),
    *  the NOTE's gain applies (W107: scaled by the master volume — the
-   *  same linear bus law, live at every key-on), the play gate carries
-   *  the mute interplay */
+   *  same linear bus law, live at every key-on; W109: scaled by the
+   *  LAYER factors — the whole-BGM master x the channel's slot factor,
+   *  READ AT FIRE TIME: the fade is live, a note fired 5 s into the
+   *  fade gets the current master value), the play gate carries the
+   *  mute interplay */
   private static void startPoolLocked(BgmSong song, int poolIdx,
-      double gain, boolean play) {
+      double gain, int channel, boolean play) {
     BgmTrack tone = song.pool.get(poolIdx);
     AudioTrack track = tone.track;
     try {
@@ -1172,11 +1321,14 @@ final class Sh1AudioPlayer {
        * (toneVol/127)/32 (sh1_bgm.c:624-625) multiplied verbatim in the
        * mixer (:504); the old [0,1] clamp capped a hostile vel/toneVol
        * the engine scales raw (a platform rejection logs below) */
-      float vol = (float) (gain * sMasterVol);   /* W107: x the bus */
+      float vol = (float) (gain * sMasterVol
+          * bgmVoiceLayerGainLocked(song, channel));  /* W107 x the bus,
+                                                          W109 x the law */
       if (track.setVolume(vol) != AudioTrack.SUCCESS) {
         Log.w(TAG, "bgm: retrigger volume " + vol + " rejected");
       }
-      tone.lastGain = gain;   /* W107: the live re-apply's base */
+      tone.lastGain = gain;        /* W107: the live re-apply's base */
+      tone.lastChannel = channel;  /* W109: the re-apply's layer slot */
       if (play) {
         track.play();
       }

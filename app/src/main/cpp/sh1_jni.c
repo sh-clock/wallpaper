@@ -104,6 +104,15 @@ extern int  sh1_bgm_event_voice_get(int ev, int v, int *vag, int *pitch,
 extern const short *sh1_bgm_voice_pcm(int ev, int v, int *frames,
                                       int *loopStart, int *loopEnd,
                                       int *looping);
+/* W109 (the BGM LAYER LAW): the parsed layer inputs — the row, the
+ * fresh-boot flag targets, the fade speed. Parse-time data only: the
+ * Java AudioTrack scheduler owns the clock and runs the fade walk
+ * itself; the row/flags read as NULL when the law is not armed (the
+ * C parse arms it only when BOTH layerChannels and layerFlags landed)
+ * and the fade as 0.                                    */
+extern const int    *sh1_bgm_layer_row(void);
+extern const double *sh1_bgm_layer_flags(void);
+extern double sh1_bgm_layer_fade(void);
 
 /* v48 WAN-3: stop() no longer posts K_QUIT through the single key slot
  * (g_and_key, fog_poc.c) — a key() call landing between the post and
@@ -1025,4 +1034,55 @@ SH1_JNI_FN(nativeBgmVoicePcm)(JNIEnv *env, jclass clz, jint ev, jint v) {
     (*env)->SetShortArrayRegion(env, arr, 0, (jsize)frames,
                                 (const jshort *)pcm);
     return arr;
+}
+
+/* ---- W109 (the BGM LAYER LAW): the nativeBgmLayer* getter surface -----
+ *
+ * The PARSED layer inputs for the Java AudioTrack scheduler's OWN fade:
+ * the 16-entry layerChannels row, the fresh-boot layerFlags targets and
+ * the fadeSpeed — parse-time data only (the C's live layerVols are the
+ * mix path's own state, never read through these; the Java side owns
+ * the clock and runs Bgm_LayersUpdate's walk itself). The row/flags
+ * read as EMPTY arrays and the fade as 0 when the law is not armed (a
+ * block without BOTH layerChannels and layerFlags — the legacy
+ * all-channels form the Java scheduler then keeps).                        */
+
+/* the song's layerChannels row — the 16 SEQ-channel slots (a channel's
+ * slot 0 or >7 = UNMANAGED, the default CC7 127); EMPTY when the law
+ * is not armed */
+JNIEXPORT jintArray JNICALL
+SH1_JNI_FN(nativeBgmLayerRow)(JNIEnv *env, jclass clz) {
+    (void)clz;
+    const int *row = sh1_bgm_layer_row();
+    jsize n = row ? 16 : 0;
+    jintArray arr = (*env)->NewIntArray(env, n);
+    if (arr == NULL)
+        return NULL;
+    if (row)
+        (*env)->SetIntArrayRegion(env, arr, 0, 16, (const jint *)row);
+    return arr;
+}
+
+/* the fresh-boot layerFlags as the 8 slot targets (bit b armed -> slot b
+ * 1.0, else 0.0 — the Java scheduler arms the 8 layer volumes at 0 and
+ * fades them toward these); EMPTY when the law is not armed */
+JNIEXPORT jdoubleArray JNICALL
+SH1_JNI_FN(nativeBgmLayerFlags)(JNIEnv *env, jclass clz) {
+    (void)clz;
+    const double *flags = sh1_bgm_layer_flags();
+    jsize n = flags ? 8 : 0;
+    jdoubleArray arr = (*env)->NewDoubleArray(env, n);
+    if (arr == NULL)
+        return NULL;
+    if (flags)
+        (*env)->SetDoubleArrayRegion(env, arr, 0, 8, (const jdouble *)flags);
+    return arr;
+}
+
+/* the layer fade speed (the Q12 fadeSpeed field; 0.0 when the law is
+ * not armed — the Java walk then never runs) */
+JNIEXPORT jdouble JNICALL
+SH1_JNI_FN(nativeBgmLayerFade)(JNIEnv *env, jclass clz) {
+    (void)env; (void)clz;
+    return sh1_bgm_layer_fade();
 }

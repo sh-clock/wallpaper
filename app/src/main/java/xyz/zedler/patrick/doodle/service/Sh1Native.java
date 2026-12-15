@@ -381,4 +381,37 @@ public final class Sh1Native {
      * pair references). Null when out of range or payload-less.
      */
     public static native short[] nativeBgmVoicePcm(int event, int voice);
+
+    /* ---- W109 (the BGM LAYER LAW): the parsed layer inputs (bgm_update.c's
+     * Bgm_LayersUpdate drives 8 layer volumes toward the fresh-boot flag
+     * targets; slot 0 = the whole-BGM master, the slots 1..7 = the
+     * per-channel CC7 through the song's layerChannels row). Parse-time
+     * data only — the Java scheduler owns the clock and runs the fade
+     * walk itself; read ONCE at the BGM boot like the rest of the
+     * nativeBgm* surface. ---- */
+
+    /**
+     * W109: the song's layerChannels row — the 16 SEQ-channel slots
+     * (channel c's row entry names its layer slot; 0 or &gt;7 =
+     * UNMANAGED, the default CC7 127). EMPTY when the law is not armed
+     * (the parsed block carried no layerChannels or no layerFlags —
+     * the legacy all-channels form: every voice's factor stays 1).
+     */
+    public static native int[] nativeBgmLayerRow();
+
+    /**
+     * W109: the fresh-boot layerFlags as the 8 slot targets — entry s is
+     * 1.0 when the parsed flags armed slot s (else 0.0). The scheduler
+     * arms the 8 layer volumes at 0 and fades them toward these (the
+     * engine's Bgm_LayersUpdate: turn-ON at 2x the turn-OFF). EMPTY
+     * when the law is not armed.
+     */
+    public static native double[] nativeBgmLayerFlags();
+
+    /**
+     * W109: the layer fade speed (the parsed fadeSpeed, the Q12 law —
+     * the engine default 0.1/s). 0 when the law is not armed — the
+     * Java fade walk then never runs.
+     */
+    public static native double nativeBgmLayerFade();
 }

@@ -112,6 +112,16 @@ int  sh1_bgm_event_voice_get(int ev, int v, int *vag, int *pitch,
  * the VAG carries no payload)                                          */
 const short *sh1_bgm_voice_pcm(int ev, int v, int *frames, int *loopStart,
                                int *loopEnd, int *looping);
+/* W109: the LAYER LAW parse surface — the Java AudioTrack scheduler runs
+ * its OWN fade (the Java side owns the clock), so the C exposes only the
+ * PARSED inputs: the 16-entry song row, the fresh-boot flag targets and
+ * the fade speed. The row/flags read as NULL when the law is not armed
+ * (the C's g_bgmHaveLayerLaw gate — a block without BOTH layerChannels
+ * and layerFlags is the legacy all-channels form) and the fade as 0 —
+ * the empty-array contract the nativeBgmLayer* bridges mirror.        */
+const int    *sh1_bgm_layer_row(void);    /* SEQ ch -> slot (16 entries) */
+const double *sh1_bgm_layer_flags(void);  /* the 8 slot targets 0/1      */
+double sh1_bgm_layer_fade(void);           /* the fadeSpeed; 0 = unarmed */
 
 /* the FOGPOC_BGMDUMP self-check (the last section) — called from
  * sh1_bgm_parse before its definition */
@@ -668,6 +678,26 @@ const short *sh1_bgm_voice_pcm(int ev, int v, int *frames, int *loopStart,
     if (looping) *looping = (p->sustain && p->loopStart >= 0 &&
                              p->loopEnd > p->loopStart) ? 1 : 0;
     return p->pcm;                          /* NULL only when payload-less */
+}
+
+/* W109: the LAYER LAW parse surface (the W109 twin-sync's on-device
+ * close — the Java AudioTrack scheduler owns the clock, so the C hands
+ * it the parsed inputs and the Java runs the fade itself). The
+ * row/flags return NULL when the law is not armed (g_bgmHaveLayerLaw —
+ * the C parse arms it only when BOTH layerChannels AND layerFlags
+ * landed; a legacy/degraded block keeps the all-channels form) and the
+ * fade reads 0 — the same not-armed contract the mix-side factors
+ * carry (bgm_layer_factor/bgm_master_factor both read 1.0 unarmed).  */
+const int *sh1_bgm_layer_row(void) {
+    return g_bgmHaveLayerLaw ? g_bgmLayerCh : NULL;
+}
+
+const double *sh1_bgm_layer_flags(void) {
+    return g_bgmHaveLayerLaw ? g_bgmLayerTarget : NULL;
+}
+
+double sh1_bgm_layer_fade(void) {
+    return g_bgmHaveLayerLaw ? g_bgmFadeSpeed : 0.0;
 }
 
 /* ==================================================================== */
