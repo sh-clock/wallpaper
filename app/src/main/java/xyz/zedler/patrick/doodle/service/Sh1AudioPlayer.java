@@ -615,6 +615,8 @@ final class Sh1AudioPlayer {
    * @param gen the boot generation (a newer scheduleBoot cancels the arm)
    */
   private static void scheduleBgm(final int gen) {
+    BgmSong song = null;   /* v50 E-F1: the finally guard's scope — every
+                              non-arm exit must release the built pool */
     try {
       int count = Sh1Native.nativeBgmEventCount();
       if (count <= 0) {
@@ -632,7 +634,7 @@ final class Sh1AudioPlayer {
       if (loopStart >= 0.0 && loopEnd <= loopStart) {
         loopStart = loopEnd = -1.0;      /* the parse's own g_bgmHaveLoop law */
       }
-      BgmSong song = new BgmSong();
+      song = new BgmSong();
       song.loopStart = loopStart;
       song.loopEnd = loopEnd;
       /* the stream (the C parse's time-sorted order) + the (vag,pitch)
@@ -704,12 +706,39 @@ final class Sh1AudioPlayer {
             + " dropped (the engine's own cache-miss class)");
       }
       if (gen != sBootGen.get()) {
-        return;                         /* superseded by a newer boot */
+        return;                         /* superseded by a newer boot — the
+                                          finally releases the built pool (the
+                                          v50 E-F1 leak: the boot executor
+                                          races the service executor; the
+                                          tracks hold native MODE_STATIC
+                                          buffers no finalizer ever frees) */
       }
       armBgmSong(song, kdt);
+      song = null;                      /* armed — sBgm owns the pool now */
     } catch (Exception e) {
-      Log.e(TAG, "bgm: boot failed", e);
+      Log.e(TAG, "bgm: boot failed", e);  /* the finally releases the pool */
+    } finally {
+      if (song != null) {
+        releaseBgmPool(song);
+      }
     }
+  }
+
+  /** v50 E-F1: release a BUILT (never-armed) song's pool — the same
+   *  pause+release law stopBgmLocked applies to the armed song; every
+   *  scheduleBgm exit that does not hand the song to armBgmSong must run
+   *  this (the unreadable-event return, the empty-pool return, the
+   *  superseded-boot return, the catch) — the built AudioTracks hold
+   *  native MODE_STATIC buffers that no finalizer releases. */
+  private static void releaseBgmPool(BgmSong song) {
+    for (BgmTrack tone : song.pool) {
+      try {
+        tone.track.pause();
+      } catch (IllegalStateException ignored) {
+      }
+      tone.track.release();
+    }
+    song.pool.clear();
   }
 
   /**
