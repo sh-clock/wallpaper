@@ -367,11 +367,40 @@ jobs:
           anm_paired = {n.rsplit('/', 1)[-1][:-4] + '.glb'
                         for n in z.namelist()
                         if n.startswith('assets/sh1/') and n.endswith('.ANM')}
-          non_scene = (cutscene | anm_paired) & glbs
+          # W105: the NEIGHBOR class — the mapLink support GLBs (the
+          # 126-room staging): a room's SH1X.mapLink.neighbors[].file
+          # names the GLBs the engine's sh1x_load_neighbors merges at
+          # runtime. They are consumed by the MERGE (loaded when the
+          # ACTIVE room's camera looks toward the map edge), never by
+          # the picker — the third accepted class, DERIVED from the
+          # APK's own GLBs' mapLink blocks (no hardcoded list; a
+          # restage follows automatically).
+          import struct
+          neighbors = set()
+          for n in z.namelist():
+              if not (n.startswith('assets/sh1/') and n.endswith('.glb')):
+                  continue
+              with z.open(n) as fh:
+                  head = fh.read(20)
+                  if len(head) < 20:
+                      continue
+                  jlen = struct.unpack('<I', head[12:16])[0]
+                  try:
+                      js = json.loads(fh.read(jlen))
+                  except Exception:
+                      continue
+              ml = ((js.get('scenes') or [{}])[0]
+                    .get('extras', {}).get('SH1X', {}).get('mapLink')) or {}
+              for nb in (ml.get('neighbors') or []):
+                  f = nb.get('file') if isinstance(nb, dict) else None
+                  if f:
+                      neighbors.add(f)
+          non_scene = (cutscene | anm_paired | neighbors) & glbs
           orphans = glbs - files - non_scene
           assert not orphans, \
-              'GLBs outside models[] AND outside the cutscene class (invisible in the picker): %s' % sorted(orphans)
-          print('non-scene GLBs (cutscene surface, exempt): %s' % sorted(non_scene))
+              'GLBs outside models[] AND outside the cutscene/neighbor class (invisible in the picker): %s' % sorted(orphans)
+          print('non-scene GLBs (cutscene surface, exempt): %s' % sorted(cutscene & glbs))
+          print('mapLink neighbor GLBs (merge-consumed, exempt): %d' % len(neighbors & glbs))
           byoa = files - glbs
           if byoa:
               print('NOTE: %d camdat entries without a bundled GLB (BYOA scenes): %s'
