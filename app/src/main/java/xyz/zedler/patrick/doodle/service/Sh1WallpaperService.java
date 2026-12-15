@@ -241,6 +241,10 @@ public class Sh1WallpaperService extends WallpaperService {
   private static volatile float sAppliedCropX = 0.0f;
   private static volatile float sAppliedCropY = 0.0f;
 
+  /** W107: the last master volume pushed to the RUNNING engine (the
+   * HOST volume bus — Integer.MIN_VALUE until the first apply) */
+  private static volatile int sAppliedAudioVol = Integer.MIN_VALUE;
+
   /** v9.2 F30: the track id of the RUNNING wallpaper (per-track env overrides) */
   private static volatile String sAppliedTrackId = null;
 
@@ -1433,6 +1437,19 @@ public class Sh1WallpaperService extends WallpaperService {
     // unmute the silence
     if (audioOn && !Sh1AudioPlayer.hasTracks()) {
       Sh1AudioPlayer.scheduleBoot(prefs, audioRain(sAppliedWeather));
+    }
+    // W107 (the HOST volume bus): the wallpaper's AudioTrack volume path —
+    // the same law the desktop cmd_volume IPC rides. The master volume
+    // (0..100) mirrors into the engine's own bus
+    // (sh1_audio_master_volume: the mix_frame_at gain + the status
+    // line's "vol %") and scales every per-voice AudioTrack gain (the bed's
+    // looping tracks re-applied live, the BGM's at every retrigger).
+    // No settings slider yet — the key is the seam (default 100 = unity).
+    int audioVol = prefs.getInt(PREF.SH1_AUDIO_VOLUME, DEF.SH1_AUDIO_VOLUME);
+    if (audioVol != sAppliedAudioVol) {
+      sAppliedAudioVol = audioVol;
+      Sh1AudioPlayer.setMasterVolume(audioVol);
+      Log.i(TAG, "applySettingsToEngine: audio volume -> " + audioVol + "%");
     }
   }
 

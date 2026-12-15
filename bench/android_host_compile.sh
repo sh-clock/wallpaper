@@ -18,9 +18,10 @@
 #                 + the sh1_hw_{set_backend,render,shutdown,get_backend}
 #                 seam API on the compiled object
 #   4. nm         the W95-P3 AUDIO surface: the unity TU exports the
-#                 sh1_audio_* getters the JNI TU externs (8), and
-#                 sh1_jni.c's own object carries the 9 nativeAudio*
-#                 bridges + the full 29-strong Java_ bridge set (20 lifecycle + 9 audio)
+#                 sh1_audio_* getters the JNI TU externs (8 + W107's 2
+#                 master-volume pair), and sh1_jni.c's own object carries
+#                 the nativeAudio* bridges (9 + W107's 2) + the full
+#                 Java_ bridge set
 #
 # Usage: bash bench/android_host_compile.sh   (from the repo root)
 set -e
@@ -58,14 +59,25 @@ nm bench/w94g_graft_probe.o | grep -E ' (t|T|B|b|d) (run_window_android|sh_env_t
 
 echo "== gate 4: nm — the W95-P3 audio surface + the W99-G BGM surface =="
 # the unity TU must export every getter sh1_jni.c externs (the Android
-# AudioTrack path is fed purely through this seam)
+# AudioTrack path is fed purely through this seam) — W107 adds the
+# master-volume pair
 for sym in sh1_audio_bed_start sh1_audio_bed_stop sh1_audio_mute \
-           sh1_audio_muted sh1_audio_status sh1_audio_voice_count \
-           sh1_audio_voice_pcm sh1_audio_bed_row; do
+           sh1_audio_muted sh1_audio_master_volume \
+           sh1_audio_master_volume_get sh1_audio_status \
+           sh1_audio_voice_count sh1_audio_voice_pcm sh1_audio_bed_row; do
     nm bench/w94g_graft_probe.o | grep -q " T $sym\$" \
         || { echo "   FAIL: $sym not exported by the unity TU"; exit 1; }
 done
-echo "   sh1_audio_* getters: 8/8"
+echo "   sh1_audio_* getters: 10/10"
+# W106: the cutscene-audio stack the sh1_main.c arm/disarm sites call (the
+# unity TU's own consumers — the export check proves the carry compiled)
+for sym in sh1_audio_cutscene_arm sh1_audio_cutscene_disarm \
+           sh1_audio_cutscene_tick sh1_audio_cutscene_active \
+           sh1_audio_cutscene_song; do
+    nm bench/w94g_graft_probe.o | grep -q " T $sym\$" \
+        || { echo "   FAIL: $sym not exported by the unity TU"; exit 1; }
+done
+echo "   sh1_audio_cutscene_* (W106): 5/5"
 # W99-G: the 7 sh1_bgm_* getters the nativeBgm* bridges extern (the KDT
 # BGM consumer's parsed-state surface)
 for sym in sh1_bgm_event_count sh1_bgm_kdt_name sh1_bgm_loop_start_time \
@@ -86,13 +98,13 @@ $CC -c $CFLAGS -Wno-format-truncation -Wno-format \
     -I app/src/main/cpp -I "$STUBS" \
     app/src/main/cpp/sh1_jni.c -o bench/w95p3_jni_probe.o
 na=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_.*_nativeAudio')
-echo "   nativeAudio* JNI bridges: $na/9"
-[ "$na" = "9" ] || { echo "   FAIL: expected 9 nativeAudio bridges"; exit 1; }
+echo "   nativeAudio* JNI bridges: $na/11"
+[ "$na" = "11" ] || { echo "   FAIL: expected 11 nativeAudio bridges"; exit 1; }
 nb=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_.*_nativeBgm')
 echo "   nativeBgm* JNI bridges: $nb/7"
 [ "$nb" = "7" ] || { echo "   FAIL: expected 7 nativeBgm bridges"; exit 1; }
 jb=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_')
 echo "   Java_ bridges total: $jb"
-[ "$jb" = "36" ] || { echo "   FAIL: expected 36 Java_ bridges"; exit 1; }
+[ "$jb" = "38" ] || { echo "   FAIL: expected 38 Java_ bridges"; exit 1; }
 echo "ANDROID GRAFT GATE: PASS"
 rm -f bench/w94g_graft_probe.o bench/w95p3_jni_probe.o

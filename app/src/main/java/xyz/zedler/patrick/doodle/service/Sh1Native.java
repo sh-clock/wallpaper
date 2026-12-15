@@ -257,10 +257,29 @@ public final class Sh1Native {
     public static native boolean nativeAudioMuted();
 
     /**
+     * W107 (the HOST volume bus): the wallpaper's AudioTrack volume
+     * path — the same law the desktop cmd_volume IPC rides. Mirrors the
+     * master volume (0..100) into the engine's own bus
+     * (sh1_audio_master_volume: the mix_frame_at gain + the status line's
+     * "vol %"); Sh1AudioPlayer scales its per-voice AudioTrack gains
+     * with the same factor. Idempotent, orthogonal to the mute.
+     *
+     * @param volume 0..100 (values outside clamp; negative = the no-op)
+     */
+    public static native void nativeAudioMasterVolume(int volume);
+
+    /**
+     * @return the engine's current bus volume 0..100 (the diagnostics
+     *         cross-check — the Java mirror owns the applied state)
+     */
+    public static native int nativeAudioMasterVolumeGet();
+
+    /**
      * @return the sh1_audio_status line, e.g.
      *         "audio: PLAYING bed rows=1 voices=1 playable=1 (vab
-     *         MEP000.VAB, reverb 20)" — distinguishes "parse not landed
-     *         yet" from a silent room (bed rows=0)
+     *         MEP000.VAB, reverb 20, backend X, vol 100%)" —
+     *         W107 carries the bus volume; distinguishes "parse not
+     *         landed yet" from a silent room (bed rows=0)
      */
     public static native String nativeAudioStatus();
 

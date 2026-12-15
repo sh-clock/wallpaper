@@ -74,6 +74,8 @@ extern int  sh1_audio_bed_start(int weatherRain);   /* playable-count law below 
 extern void sh1_audio_bed_stop(void);
 extern void sh1_audio_mute(int m);
 extern int  sh1_audio_muted(void);
+extern void sh1_audio_master_volume(int volume0100);  /* W107: the host bus */
+extern int  sh1_audio_master_volume_get(void);
 extern void sh1_audio_status(char *out, int cap);
 extern int  sh1_audio_voice_count(void);
 extern const short *sh1_audio_voice_pcm(int i, int *frames, int *rate,
@@ -778,10 +780,34 @@ SH1_JNI_FN(nativeAudioMuted)(JNIEnv *env, jclass clz) {
     return sh1_audio_muted() ? JNI_TRUE : JNI_FALSE;
 }
 
+/* W107 (the HOST volume bus): the wallpaper's AudioTrack volume path —
+ * the same law the desktop cmd_volume IPC rides. The Java player's
+ * master volume (0..100) mirrors into the engine's own bus
+ * (sh1_audio_master_volume: the mix_frame_at gain — the engine's
+ * headless mixer path + the deterministic dumps — and the status
+ * line's "vol %"); Sh1AudioPlayer scales its per-voice AudioTrack
+ * gains with the same factor (Android's audible path is the
+ * AudioTrack pool). Idempotent, orthogonal to the mute. */
+JNIEXPORT void JNICALL
+SH1_JNI_FN(nativeAudioMasterVolume)(JNIEnv *env, jclass clz, jint volume) {
+    (void)env; (void)clz;
+    sh1_audio_master_volume((int)volume);
+}
+
+/* the engine's current bus volume (0..100) — the status surface's own
+ * getter; the Java mirror owns the applied state, this is the
+ * cross-check / diagnostics read */
+JNIEXPORT jint JNICALL
+SH1_JNI_FN(nativeAudioMasterVolumeGet)(JNIEnv *env, jclass clz) {
+    (void)env; (void)clz;
+    return (jint)sh1_audio_master_volume_get();
+}
+
 /* the sh1_audio_status line (the boot print + --audio-status CLI form):
- * "audio: PLAYING bed rows=N voices=N playable=N (vab X, reverb N)".
- * Lets the Kotlin boot observer distinguish "parse not landed yet"
- * (no/zero-voice status) from a silent room (bed rows=0). */
+ * "audio: PLAYING bed rows=N voices=N playable=N (vab X, reverb N,
+ * backend X, vol N%)" — W107 carries the bus volume. Lets the Kotlin
+ * boot observer distinguish "parse not landed yet" (no/zero-voice
+ * status) from a silent room (bed rows=0). */
 JNIEXPORT jstring JNICALL
 SH1_JNI_FN(nativeAudioStatus)(JNIEnv *env, jclass clz) {
     (void)clz;
