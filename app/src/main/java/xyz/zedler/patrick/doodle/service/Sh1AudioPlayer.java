@@ -206,9 +206,19 @@ final class Sh1AudioPlayer {
           int playable = Sh1Native.nativeAudioBedStart(rain);
           Log.i(TAG, "boot: " + status + " — playable " + playable
               + (rain ? " (rain)" : ""));
-          if (playable > 0) {
-            buildTracks(rain);
-          }
+          /* v50 E-F2: buildTracks UNCONDITIONALLY. The C law
+           * (sh1_audio_bed_start, sh1_audio.c) STOPS every old voice
+           * before starting the (possibly EMPTY) playable set — a
+           * rain->dry re-assert on an all-weatherDependent room returns
+           * playable == 0 and the C goes SILENT. The old playable > 0
+           * guard skipped the rebuild, so the stale rain loops (infinite
+           * setLoopPoints) kept sounding until the next scene switch.
+           * buildTracks' EMPTY build still runs releaseLocked() under
+           * sLock — the exact stop. (Latent on the shipped corpus: the
+           * 3 all-wd rooms are neighbor-only; a restage or BYOA GLB
+           * with an all-rain bed hits it. The flip path re-enters HERE
+           * via applySettingsToEngine's scheduleBoot.) */
+          buildTracks(rain);
         }
         // W99-G (the KDT BGM consumer): the BGM arm — the SAME poll
         // result (the parse landed); a bgm-only room (no bed voices)
