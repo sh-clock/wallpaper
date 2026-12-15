@@ -1491,10 +1491,14 @@ static int run_window_win32(LiveApp *A, int winW, int winH) {
      * W104 fallback resolves SDL2.dll first, then the Windows-native
      * winmm waveOut (needs nothing shipped). Absent both = a silent
      * no-op, never an error — the run_window_sdl contract.          */
-    if (sh1_audio_device_open(44100))
-        printf("realtime: ambient bed audio ON (M mutes)\n");
+    if (sh1_audio_device_open(44100)) {
+        char ast[128];
+        sh1_audio_status(ast, (int)sizeof(ast));
+        printf("realtime: ambient bed audio ON (M mutes) — %s\n", ast);
+    }
     else
-        printf("realtime: audio unavailable (no SDL2, no waveOut device) — silent\n");
+        fprintf(stderr, "realtime: audio unavailable (no SDL2, no "
+                "waveOut device) — silent\n");
 
     MSG msg;
     double prev = now_sec(), statT = 0;
@@ -1647,10 +1651,14 @@ static int run_window_sdl(LiveApp *A, int winW, int winH) {
            winW, winH, A->fb.w, A->fb.h);
     /* W95: the dynamic SDL2 audio device (the same dlopen contract as
      * the window itself: absent SDL2 audio = a silent no-op). */
-    if (sh1_audio_device_open(44100))
-        printf("realtime: ambient bed audio ON (M mutes)\n");
+    if (sh1_audio_device_open(44100)) {
+        char ast[128];
+        sh1_audio_status(ast, (int)sizeof(ast));
+        printf("realtime: ambient bed audio ON (M mutes) — %s\n", ast);
+    }
     else
-        printf("realtime: audio unavailable (no SDL2 audio device) — silent\n");
+        fprintf(stderr, "realtime: audio unavailable (no SDL2 audio "
+                "device) — silent\n");
 
     double prev = now_sec(), statT = 0;
     int frames = 0, quit = 0;
@@ -2113,6 +2121,9 @@ static int run_window_x11(LiveApp *A) {
         double dt = t0 - prev;
         prev = t0;
         sh1_bgm_tick(dt);   /* W99-G: the KDT BGM event clock (the frame delta) */
+        sh1_audio_tick();   /* W105: the device top-up on the X11 path — the
+                            * W104-audit finding: bgm_tick without the device
+                            * top-up starves the queue on the no-SDL2 loop */
         /* v20: whole-tick 30 Hz lockstep — same as the Win32 loop above */
         CamPose cp = live_advance(A, dt);
         if (live_done(A)) break;
@@ -3178,6 +3189,8 @@ int main(int argc, char **argv) {
     const char *audioDumpPath = NULL;     /* W95: --audio-dump FILE.wav  */
     double audioDumpSec = 5.0;            /* W95: --audio-dump seconds   */
     int audioStatus = 0;                  /* W95: --audio-status         */
+    int audioTest = 0;                    /* W105: --audio-test — the
+                                          * silence bisection beep */
     int audioMute = 0;                    /* W95: --mute                 */
     int benchmark = 0, benchFrames = 600;
     unsigned snowSeed = SNOW_SEED_DEFAULT;
@@ -3710,6 +3723,7 @@ int main(int argc, char **argv) {
             }
         }
         else if (!strcmp(a, "--audio-status")) audioStatus = 1;
+        else if (!strcmp(a, "--audio-test")) audioTest = 1;
         else if (!strcmp(a, "--mute")) audioMute = 1;
         else if (!strcmp(a, "--nosnow")) { snowEnabled = 0; snowForced = 0; }
         else if (!strcmp(a, "--snow")) { snowEnabled = 1; snowForced = 1; }
@@ -6482,6 +6496,13 @@ int main(int argc, char **argv) {
         char astat[128];
         sh1_audio_status(astat, (int)sizeof(astat));
         printf("[audio] %s\n", astat);
+        /* W105: --audio-test arms the bisection beep — it rides the SAME
+         * device mix as the bed/BGM (beep audible + no room audio = the
+         * GLB data path; beep inaudible = the device path). */
+        if (audioTest) {
+            sh1_audio_beep_start(2.0);
+            printf("[audio] test beep armed: 440 Hz, 2 s, 0.25 FS\n");
+        }
     }
     /* W95: --audio-dump FILE — the DETERMINISTIC bed render (the same
      * mixer the SDL device path uses; identical bytes on every platform
@@ -6498,7 +6519,8 @@ int main(int argc, char **argv) {
             printf("[audio] dumped %d frames (%.2f s) to %s\n", n,
                    (float)n / 44100.0f, audioDumpPath);
         else
-            printf("[audio] nothing to dump (no playable bed)\n");
+            printf("[audio] nothing to dump (no playable bed AND no BGM "
+                   "song)\n");
         return 0;
     }
     /* ---- W77: the FIRE particle family (src/maps/common/particles/fire.c,
