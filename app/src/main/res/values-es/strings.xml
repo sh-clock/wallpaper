@@ -67,6 +67,14 @@
     <item quantity="many">cada %1$d horas</item>
     <item quantity="other">cada %1$d hora/s</item>
   </plurals>
+  <!-- v50 E-F4: the 16-locale set's Spanish _days entry (the crowdin sync
+       gap — every other locale of the set carries it; the runtime fell
+       back to the English base "days" plural) -->
+  <plurals name="appearance_random_interval_days">
+    <item quantity="one">cada %1$d día</item>
+    <item quantity="many">cada %1$d días</item>
+    <item quantity="other">cada %1$d día/s</item>
+  </plurals>
   <!-- PARALLAX -->
 
 <!-- SIZE -->
