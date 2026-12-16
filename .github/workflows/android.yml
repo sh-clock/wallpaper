@@ -233,6 +233,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (v4.4.0)
 
+      # W114 (the PoC factory feed): refresh the corpus the gate is ABOUT
+      # TO VERIFY from the PoC's CI-built sh1-glbs-full-<tag>.zip release
+      # asset BEFORE the suite runs (the V45 contract: gate what ships).
+      # env-gated on POC_PAT — the script itself skips gracefully (a loud
+      # note + the committed assets) when the secret is unset, and
+      # hard-fails only on an explicitly REJECTED PAT.
+      - name: PoC factory GLB feed (W114; skips without POC_PAT)
+        env:
+          POC_PAT: ${{ secrets.POC_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash tools/fetch_poc_glbs.sh
+
       - name: Build the host verification engine (the twin, software path)
         run: ./bench/build_host_engine.sh
 
@@ -298,6 +310,22 @@ jobs:
           # RUNS, not pushes). PR heads and v* tags (bump skipped -> empty
           # output) keep their existing refs.
           ref: ${{ github.event.pull_request.head.sha || needs.bump.outputs.sha || github.ref }}
+
+      # W114 (the PoC factory feed): pull the sh1 GLB corpus the APK ships
+      # from the PoC's CI-built sh1-glbs-full-<tag>.zip release asset
+      # (auth: secrets.POC_PAT; the primary sets the secret). Workspace-
+      # only refresh, overwrite-only, never committed — the committed GLBs
+      # stay the no-secret fallback (the script's loud note). The version-
+      # bump mechanism above (asset=PATCH / code=MINOR off the git diff) is
+      # UNTOUCHED: this feed never lands a commit, and an APK that shipped
+      # factory GLBs under a code-bump version still converges on device
+      # via the versionCode-keyed asset refresh (Sh1Storage.copyAssetsIf-
+      # Needed re-copies the APK's own bundled assets on every update).
+      - name: PoC factory GLB feed (W114; skips without POC_PAT)
+        env:
+          POC_PAT: ${{ secrets.POC_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash tools/fetch_poc_glbs.sh
 
       - name: Set up JDK 17 (with the gradle dependency cache)
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4 (v4.9.1)
