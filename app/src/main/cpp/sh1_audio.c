@@ -353,6 +353,12 @@ typedef struct {
     unsigned long long counter;  /* the pitch counter (12-bit fraction) */
     unsigned pitch;               /* the pitch register (capped 0x3FFF)    */
     int playing;
+    int serialXa;                 /* W111: the CD-XA serial-input voice —
+                                   * the hardware law (spu.cpp:1699-1707:
+                                   * the CD audio sums per frame straight
+                                   * into the mix, ApplyVolume(cd, vol) —
+                                   * NO voice interpolator, NO pitch
+                                   * counter, NO ADSR): a 1:1 flag */
 } Sh1AudioVoice;
 
 #define SH1_AUDIO_MAX_VOICES 16
@@ -1069,10 +1075,14 @@ static void cs_xa_resolve(void) {
          * (sd_call.c:896 -> Sd_XaVolumeSet(84,84) :900-901 -> the SPU
          * serial-input volume, SdSetSerialVol :1170-1173) */
         v->gain = 84.0f / 128.0f;
-        /* the pitch register: 44100 (the wav44 zigzag form) -> 0x1000 =
-         * the identity — the XA stream never passes an SPU voice's
-         * interpolator; the native-rate fallback resamples through the
-         * SPU's own Gaussian (the bed's universal law) */
+        /* W111: the SERIAL-INPUT law — the 44100 wav44 payload IS the
+         * CD-ROM output-stage stream (the ripper's zigzag form): it sums
+         * per output frame straight into the mix (spu.cpp:1699-1707),
+         * bypassing the voice interpolator entirely (the old pitch
+         * 0x1000 "identity" premise was false — the Gaussian never is:
+         * DC gain 0.826 at ii=0). A native-rate payload (no wav44) has
+         * no serial stream and rides the Gaussian resample fallback. */
+        v->serialXa = (v->rate == 44100) ? 1 : 0;
         int pitch = (int)(((long long)v->rate * 0x1000LL + 22050)
                            / 44100);
         if (pitch < 0) pitch = 0;
@@ -1468,6 +1478,32 @@ static void mix_frame_at(short *out, int nOut) {
             Sh1AudioVoice *v = &g_voices[i];
             if (!v->playing || !v->pcm) continue;
             bedLive++;
+            /* W111: the CD-XA SERIAL INPUT — swanstation's own mix law
+             * (spu.cpp:1699-1707): the CD audio frame sums STRAIGHT into
+             * the mix accumulator (ApplyVolume(cd_audio, cd_volume) — no
+             * interpolation, no pitch counter, no ADSR envelope: the
+             * serial input is not an SPU voice). The old path routed the
+             * XA payload through sh1_spu_gauss_sample with pitch 0x1000
+             * under a "0x1000 = the identity" premise that is FALSE (the
+             * Gaussian kernel at ii=0 is a fixed FIR with DC gain
+             * 0.826 — every voiceline played ~17% quiet + low-passed).
+             * The serial flag rides ONLY the 44100 wav44 payload (the
+             * exact CD-ROM output-stage stream); a 37800 native payload
+             * has no serial stream and keeps the Gaussian resample as
+             * the documented fallback. */
+            if (v->serialXa) {
+                unsigned long long ctr = v->counter;
+                for (int f = 0; f < nOut; f++) {
+                    if (ctr >= (unsigned long long)v->frames) {
+                        v->playing = 0;   /* the serial stream's own end */
+                        break;
+                    }
+                    acc[f] += (int)((double)v->pcm[ctr] * (double)v->gain);
+                    ctr++;
+                }
+                v->counter = ctr;
+                continue;
+            }
             unsigned long long ctr = v->counter;
             const unsigned pitch = v->pitch;
             for (int f = 0; f < nOut; f++) {
@@ -1896,7 +1932,6 @@ void sh1_audio_status(char *out, int cap) {
                  sh1_audio_master_volume_get());
 }
 
-/* ==================================================================== */
 /* the Java bridge surface (the W111 XA voiceline scheduler seam —     */
 /* the sh1_bgm.c AudioTrack seam's own pattern, appended at the       */
 /* twin's EOF: the PoC's sh1_audio.c is BYTE-COPIED and ends at       */
