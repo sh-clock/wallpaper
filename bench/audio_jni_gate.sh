@@ -18,8 +18,14 @@
 #               @9819Hz, sustain loop 112..12768, gain 0.96142,
 #               bootPlay) + the playable law + the mute round trip
 #   3. THRF905  the 3 s deterministic dump md5 == the PoC reference
-#               5a414ef1ca2da53b59dcf282f5421822 (the same mixer the
-#               SDL device path uses; byte-identical everywhere)
+#               88381fc6c1c5872c25037c0e7493cdd1 (the W110 SPU output
+#               stage — the 4-tap Gaussian resampler on the hardware
+#               pitch counter changed the bytes from the W95-era
+#               5a414ef1ca2da53b59dcf282f5421822 on every twin together;
+#               the same mixer the SDL device path uses;
+#               byte-identical everywhere; twin == PoC HEAD verified at
+#               the W110 carry on BOTH the PoC corpus and the twin's own
+#               shipped assets/sh1 corpus)
 #   4. SC00FF   2 beds, both event-flag-gated -> data-only boot
 #               (playable=0) — the silent-at-boot contract
 #   5. APU0002  1 data-only bed (the carousel squeak MEP604 @10680Hz)
@@ -75,9 +81,9 @@ D=$(mktemp --suffix=.wav)
 ./bench/audio_jni_test "$RIP/THRF905.glb" --dump "$D" 3 > /dev/null
 MD5=$(md5sum "$D" | cut -d' ' -f1)
 rm -f "$D"
-[ "$MD5" = "5a414ef1ca2da53b59dcf282f5421822" ] \
+[ "$MD5" = "88381fc6c1c5872c25037c0e7493cdd1" ] \
     || { echo "   FAIL: dump md5 $MD5 != the PoC reference"; exit 1; }
-echo "   md5 $MD5 == the W95-A reference (cross-twin byte-identical)"
+echo "   md5 $MD5 == the W110 reference (cross-twin byte-identical)"
 
 echo "== gate 4: SC00FF — 2 event-flag-gated beds, data-only boot =="
 OUT=$(./bench/audio_jni_test "$RIP/SC00FF.glb")
