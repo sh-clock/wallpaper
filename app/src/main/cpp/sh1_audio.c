@@ -1447,3 +1447,36 @@ void sh1_audio_status(char *out, int cap) {
                  g_vabName[0] ? g_vabName : "-", g_reverbDepth, g_backend,
                  sh1_audio_master_volume_get());
 }
+
+/* ==================================================================== */
+/* the Java bridge surface (the W111 XA voiceline scheduler seam —     */
+/* the sh1_bgm.c AudioTrack seam's own pattern, appended at the       */
+/* twin's EOF: the PoC's sh1_audio.c is BYTE-COPIED and ends at       */
+/* sh1_audio_status above; everything below is TWIN-ONLY.              */
+/*                                                                       */
+/* The armed cutscene's XA rows, read by Sh1AudioPlayer's poll-based    */
+/* output stage: the ENGINE fires the rows at its own cutscene times   */
+/* (sh1_audio_cutscene_tick flips fired — the same law the desktop     */
+/* mixer obeys); the Java AudioTrack path OBSERVES the fired flag at   */
+/* its own cadence and plays the row's bound pool voice (the bed's     */
+/* own nativeAudioVoiceGet/Pcm getters at the row's voiceIdx). The    */
+/* rows are rewritten at each cutscene arm (g_csXaCount=0 then the    */
+/* refill) — the same per-parse lifetime the bed/BGM getters ride;    */
+/* the Java boot-generation guard cancels a stale read (the same      */
+/* contract the nativeBgm* surface documents). No state lives          */
+/* outside this TU.                                                     */
+/* ==================================================================== */
+int sh1_audio_cutscene_xa_count(void) {
+    return g_csXaCount;    /* 0 = no cutscene program armed (a plain    */
+}                          /* room boot: the caller's graceful no-op)   */
+
+int sh1_audio_cutscene_xa_row(int i, double *at, int *sfxId,
+                              int *voiceIdx, int *fired) {
+    if (i < 0 || i >= g_csXaCount) return 0;
+    const Sh1CsXaRow *r = &g_csXa[i];
+    if (at)       *at       = r->at;        /* the DMS timeline second  */
+    if (sfxId)     *sfxId    = r->sfxId;    /* the SD_Call task id      */
+    if (voiceIdx) *voiceIdx = r->voiceIdx;  /* the pool voice; -1 = the  */
+    if (fired)    *fired    = r->fired;     /* data-only row (no staged */
+    return 1;                                /* chara payload)          */
+}

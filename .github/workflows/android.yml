@@ -375,8 +375,19 @@ jobs:
           # the picker — the third accepted class, DERIVED from the
           # APK's own GLBs' mapLink blocks (no hardcoded list; a
           # restage follows automatically).
+          # W111: the CHARA class — the W110 corpus's self-contained
+          # chara GLBs (glbs_chara staged beside the rooms): a GLB
+          # whose OWN JSON carries extras.chara.anm.anmRaw embeds its
+          # animation ("only the glb necessary" — the owner's own law)
+          # and is consumed by the cutscene/chara boot path (--chara,
+          # the DMS-roster auto-actor, the charaSpawns) — never by the
+          # picker. DERIVED structurally from the APK's own GLBs in
+          # the same JSON walk (a restage follows automatically); the
+          # LEGACY actor GLBs (no anmRaw embed) keep riding the
+          # anm_paired class above (their .ANM companion files).
           import struct
           neighbors = set()
+          chara_self = set()
           for n in z.namelist():
               if not (n.startswith('assets/sh1/') and n.endswith('.glb')):
                   continue
@@ -389,23 +400,28 @@ jobs:
                       js = json.loads(fh.read(jlen))
                   except Exception:
                       continue
-              ml = ((js.get('scenes') or [{}])[0]
-                    .get('extras', {}).get('SH1X', {}).get('mapLink')) or {}
+              scene0 = (js.get('scenes') or [{}])[0].get('extras', {})
+              ml = scene0.get('SH1X', {}).get('mapLink') or {}
               for nb in (ml.get('neighbors') or []):
                   f = nb.get('file') if isinstance(nb, dict) else None
                   if f:
                       neighbors.add(f)
-          non_scene = (cutscene | anm_paired | neighbors) & glbs
+              ch = scene0.get('chara') or {}
+              anm = ch.get('anm') or {}
+              if isinstance(anm, dict) and anm.get('anmRaw'):
+                  chara_self.add(n.rsplit('/', 1)[-1])
+          non_scene = (cutscene | anm_paired | neighbors | chara_self) & glbs
           orphans = glbs - files - non_scene
           assert not orphans, \
-              'GLBs outside models[] AND outside the cutscene/neighbor class (invisible in the picker): %s' % sorted(orphans)
+              'GLBs outside models[] AND outside the cutscene/neighbor/chara class (invisible in the picker): %s' % sorted(orphans)
           print('non-scene GLBs (cutscene surface, exempt): %s' % sorted(cutscene & glbs))
           print('mapLink neighbor GLBs (merge-consumed, exempt): %d' % len(neighbors & glbs))
+          print('self-contained chara GLBs (cutscene/chara boot, exempt): %d' % len(chara_self & glbs))
           byoa = files - glbs
           if byoa:
               print('NOTE: %d camdat entries without a bundled GLB (BYOA scenes): %s'
                     % (len(byoa), sorted(byoa)))
-          print('corpus consistent: %d picker scenes + %d cutscene GLBs, GLB <-> models[] 1:1'
+          print('corpus consistent: %d picker scenes + %d cutscene/chara GLBs, GLB <-> models[] 1:1'
                 % (len(glbs - non_scene), len(non_scene)))
           EOF
 

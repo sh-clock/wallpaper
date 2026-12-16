@@ -69,15 +69,22 @@ for sym in sh1_audio_bed_start sh1_audio_bed_stop sh1_audio_mute \
         || { echo "   FAIL: $sym not exported by the unity TU"; exit 1; }
 done
 echo "   sh1_audio_* getters: 10/10"
-# W106: the cutscene-audio stack the sh1_main.c arm/disarm sites call (the
-# unity TU's own consumers — the export check proves the carry compiled)
+# the W106 cutscene-audio stack + the W110/W111 XA surface the
+# sh1_main.c arm/registration sites and sh1_jni.c's nativeAudioCutsceneXa*
+# bridges call (the unity TU's own consumers — the export check proves the
+# carry compiled; W111's xa_count/xa_row pair is the twin-side seam the
+# Java voiceline scheduler polls)
 for sym in sh1_audio_cutscene_arm sh1_audio_cutscene_disarm \
            sh1_audio_cutscene_tick sh1_audio_cutscene_active \
-           sh1_audio_cutscene_song; do
+           sh1_audio_cutscene_song \
+           sh1_audio_cutscene_xa_resolve \
+           sh1_audio_xa_register \
+           sh1_audio_cutscene_xa_count \
+           sh1_audio_cutscene_xa_row; do
     nm bench/w94g_graft_probe.o | grep -q " T $sym\$" \
         || { echo "   FAIL: $sym not exported by the unity TU"; exit 1; }
 done
-echo "   sh1_audio_cutscene_* (W106): 5/5"
+echo "   sh1_audio_cutscene_*/xa (W106+W110+W111): 8/8"
 # W99-G: the sh1_bgm_* getters the nativeBgm* bridges extern (the KDT
 # BGM consumer's parsed-state surface) + W109's layer-law parse surface
 # (the row/flags/fade getters the nativeBgmLayer* bridges read — the
@@ -101,13 +108,13 @@ $CC -c $CFLAGS -Wno-format-truncation -Wno-format \
     -I app/src/main/cpp -I "$STUBS" \
     app/src/main/cpp/sh1_jni.c -o bench/w95p3_jni_probe.o
 na=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_.*_nativeAudio')
-echo "   nativeAudio* JNI bridges: $na/11"
-[ "$na" = "11" ] || { echo "   FAIL: expected 11 nativeAudio bridges"; exit 1; }
+echo "   nativeAudio* JNI bridges: $na/13"
+[ "$na" = "13" ] || { echo "   FAIL: expected 13 nativeAudio bridges"; exit 1; }
 nb=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_.*_nativeBgm')
 echo "   nativeBgm* JNI bridges: $nb/10"
 [ "$nb" = "10" ] || { echo "   FAIL: expected 10 nativeBgm bridges"; exit 1; }
 jb=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_')
 echo "   Java_ bridges total: $jb"
-[ "$jb" = "41" ] || { echo "   FAIL: expected 41 Java_ bridges"; exit 1; }
+[ "$jb" = "43" ] || { echo "   FAIL: expected 43 Java_ bridges"; exit 1; }
 echo "ANDROID GRAFT GATE: PASS"
 rm -f bench/w94g_graft_probe.o bench/w95p3_jni_probe.o

@@ -132,6 +132,38 @@ import xyz.zedler.patrick.doodle.Constants.PREF;
  * within one pass), and a HELD sustain tone carries its key-on's fade
  * value until its next retrigger or master re-apply (the engine
  * re-evaluates every frame; the AudioTrack volume is fire-time).
+ *
+ * <p>W111 (the CHARA XA VOICELINES — the W110-4 law carried on-device):
+ * the room GLB's {@code audio.cutscenes[NAME].events[]} rows
+ * {@code {kind:"xa", at, sfxId}} are the game's own
+ * SD_Call(Sfx_XaAudio*) sites on the cutscene's DMS timeline; the LINE
+ * PAYLOAD rides in the staged chara GLB's extras {@code chara.voices[]}
+ * (the owner's "embed them in the EXTRAs field of the character's GLB"
+ * law — the 44100 Hz wav44 output-stage form the engine registers). The
+ * ENGINE fires them at its own cutscene times into its voice pool (the
+ * 84/128 serial gain law, the one-shot form); Android's audible path is
+ * THIS class, so {@code scheduleXa} (after the boot completes — the
+ * cutscene arm + the chara loads + the resolve all land before the
+ * first presented frame) reads the bound rows through the
+ * nativeAudioCutsceneXa* getters and builds the bound rows' pool
+ * voices as MODE_STATIC one-shot AudioTracks (the bed's own
+ * {@code buildVoice} form at the voice's own rate — 44100, the wav44
+ * form; the pool getter's own gain carries the 84/128 serial law) —
+ * then a 100 ms OBSERVATION PASS polls the rows' fired flags (the
+ * flag {@code sh1_audio_cutscene_tick} flips at the engine's EXACT
+ * cutscene moment) and plays each line once at the moment it observes
+ * the flip: the engine's own timeline is the fire source, never a
+ * Java reconstruction of it, and the freeze semantics are inherent
+ * (an invisible wallpaper's engine idles — no ticks, no fires, the
+ * pass holds). The lines ride the BED track pool ({@code sTracks}) so
+ * the whole bed lifecycle covers them: stop() releases, the
+ * mute/activity gates pause/resume a mid-line one-shot, the W107
+ * master-volume re-apply rescales a held line. A row with no staged
+ * chara payload reads as data-only (voiceIdx -1, the ripper's
+ * contract — nothing scheduled, a note logged); a plain room boot (no
+ * cutscene program armed) is the count==0 no-op; a fire observed while
+ * muted is the engine's own silent-advance class (the mix is gated,
+ * the timeline advances — the line's window passes unplayed).
  */
 final class Sh1AudioPlayer {
 
@@ -282,6 +314,12 @@ final class Sh1AudioPlayer {
         // result (the parse landed); a bgm-only room (no bed voices)
         // still arms, a no-bgm room is the graceful no-op inside
         scheduleBgm(gen);
+        // W111 (the chara XA voicelines): the cutscene's XA rows — a
+        // cutscene boot arms them at the cutscene arm and the chara
+        // loads bind the staged payloads before the first frame; a
+        // plain room boot (no cutscene program) is the count==0 no-op
+        // inside scheduleXa(gen).
+        scheduleXa(gen);
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
       } catch (Exception e) {
@@ -454,6 +492,9 @@ final class Sh1AudioPlayer {
     // uses — the observer dies on the bump, the armed song on the
     // identity check below)
     stopBgm();
+    // W111: the XA voiceline teardown (the armed pass dies; the built
+    // one-shot tracks release with the BED pool below)
+    stopXa();
     synchronized (sLock) {
       releaseLocked();
     }
@@ -1490,5 +1531,292 @@ final class Sh1AudioPlayer {
     }
     song.pool.clear();
     song.events.clear();
+  }
+
+  /* ---- W111: the CHARA XA VOICELINE scheduler (the engine-observed
+   * fire law — the class header's W111 paragraph). The arm reads the
+   * cutscene's BOUND rows once; the pass polls the ENGINE's own fired
+   * flags and plays each line's one-shot track at the observed flip;
+   * the tracks ride the BED pool (sTracks) for the whole lifecycle.   */
+
+  /** the observation pass cadence — every poll is one native getter
+   *  round-trip per UNFIRED line; a fire lands within one cadence of
+   *  the engine's exact moment (the flag flip itself is the engine's) */
+  private static final long XA_PASS_MS = 100L;
+
+  /** the engine's own row cap (SH1_AUDIO_MAX_XA, sh1_audio.c:532) —
+   *  the hostile-GLB guard: a bigger count never arms a pass */
+  private static final int XA_MAX_ROWS = 16;
+
+  private static final Object sXaLock = new Object();
+
+  /** the armed cutscene's line set (null = nothing armed: the plain
+   *  room boot, or all lines already fired) */
+  private static XaArm sXa;
+
+  /** one bound XA row's playable form: the pool voice's AudioTrack
+   *  (built once at the arm — a MODE_STATIC one-shot at the voice's
+   *  own 44100 wav44 rate, the 84/128 serial gain as its volume) plus
+   *  the row's own identity for the poll's re-read */
+  private static final class XaLine {
+    final int index;      /* the row's nativeAudioCutsceneXaRow index */
+    final int sfxId;
+    final double at;       /* the DMS timeline second (diagnostics) */
+    final AudioTrack track;
+    boolean played;        /* the observed flip consumed */
+
+    XaLine(int index, int sfxId, double at, AudioTrack track) {
+      this.index = index;
+      this.sfxId = sfxId;
+      this.at = at;
+      this.track = track;
+    }
+  }
+
+  /** the armed pass state — the boot-generation identity the stale
+   *  passes and fires die on (the BgmSong identity pattern) */
+  private static final class XaArm {
+    final int gen;
+    final List<XaLine> lines;
+
+    XaArm(int gen, List<XaLine> lines) {
+      this.gen = gen;
+      this.lines = lines;
+    }
+  }
+
+  /** the observation pass — one self-reposting chain step (the
+   *  sBgmPass pattern: a static Runnable so removeCallbacks retracts
+   *  the whole chain) */
+  private static final Runnable sXaPass = new Runnable() {
+    @Override
+    public void run() {
+      xaPass();
+    }
+  };
+
+  /**
+   * W111: the XA voiceline arm. The engine's whole boot block (the
+   * cutscene arm, the DMS parse, the chara GLB loads + the XA payload
+   * registration, the resolve that binds the rows to pool voices)
+   * completes before the FIRST presented frame, so this waits for that
+   * frame (or the engine dying / the timeout) — the rows' final state
+   * is what it then reads. Each BOUND row's pool voice becomes one
+   * MODE_STATIC one-shot AudioTrack through the bed's own buildVoice
+   * (the voice's own rate — 44100, the wav44 output-stage form — and
+   * its own 84/128 serial gain); the tracks join the BED pool
+   * (sTracks) so the bed's whole lifecycle covers them, and the pass
+   * polls the rows' fired flags — the ENGINE's own fire moments —
+   * until every line has fired. A plain room boot (no cutscene
+   * program) is the count==0 no-op; the data-only rows (no staged
+   * chara payload) log the ripper's data-only note and schedule
+   * nothing.
+   */
+  private static void scheduleXa(final int gen) {
+    List<AudioTrack> built = new ArrayList<>();   /* released on every
+                                                     non-arm exit (the
+                                                     v50 E-F1 leak law) */
+    try {
+      /* the boot-final wait: the first presented frame is the boot's
+       * end — the rows are armed AND resolved by then; the engine
+       * dying (a corrupt GLB) and the 12 s guard bound the wait */
+      long deadline = System.currentTimeMillis() + TIMEOUT_MS;
+      boolean landed = false;
+      while (System.currentTimeMillis() < deadline) {
+        if (gen != sBootGen.get() || !Sh1Native.isRunning()) {
+          return;   /* superseded by a newer boot / the engine died */
+        }
+        if (Sh1Native.grabFrame() != null) {
+          landed = true;
+          break;
+        }
+        Thread.sleep(POLL_MS);
+      }
+      if (gen != sBootGen.get()) {
+        return;
+      }
+      if (!landed) {
+        Log.w(TAG, "xa: nothing presented in " + TIMEOUT_MS
+            + " ms — no voiceline attempt");
+        return;
+      }
+      int rows = Sh1Native.nativeAudioCutsceneXaCount();
+      if (rows <= 0) {
+        return;             /* no cutscene program armed — the no-op */
+      }
+      if (rows > XA_MAX_ROWS) {
+        Log.w(TAG, "xa: " + rows + " rows exceeds the engine's own "
+            + XA_MAX_ROWS + " cap — not armed");
+        return;
+      }
+      List<XaLine> lines = new ArrayList<>();
+      List<Float> builtGains = new ArrayList<>();
+      int dataOnly = 0;
+      for (int i = 0; i < rows; i++) {
+        double[] r = Sh1Native.nativeAudioCutsceneXaRow(i);
+        if (r == null || r.length < 4) {
+          Log.w(TAG, "xa: row " + i + " unreadable — not armed");
+          return;                 /* the rows changed mid-read (a new
+                                     arm raced) — the gen guard owns it */
+        }
+        int sfxId = (int) r[1];
+        int voiceIdx = (int) r[2];
+        if (voiceIdx < 0) {
+          dataOnly++;    /* the ripper's data-only row contract */
+          continue;
+        }
+        AudioTrack track = buildVoice(voiceIdx, builtGains);
+        if (track != null) {
+          built.add(track);
+          lines.add(new XaLine(i, sfxId, r[0], track));
+        }
+      }
+      if (dataOnly > 0) {
+        Log.i(TAG, "xa: " + dataOnly + " data-only row(s) (no staged "
+            + "chara payload — the ripper's contract; nothing fired)");
+      }
+      if (lines.isEmpty()) {
+        return;                 /* nothing playable — silent */
+      }
+      if (gen != sBootGen.get()) {
+        return;                 /* superseded — the finally releases */
+      }
+      /* the tracks join the BED pool: stop()'s releaseLocked frees
+       * them, applyPlayState pauses/resumes a mid-line one-shot, the
+       * W107 master-volume re-apply rescales a held line. They are
+       * NOT started here — only the observed engine fire plays one. */
+      synchronized (sLock) {
+        sTracks.addAll(built);
+        sTrackGains.addAll(builtGains);
+      }
+      synchronized (sXaLock) {
+        sXa = new XaArm(gen, lines);
+      }
+      ensureBgmThread();        /* the scheduler looper owns the pass */
+      postXaPass();
+      StringBuilder sb = new StringBuilder();
+      for (XaLine line : lines) {
+        sb.append(" [").append(line.sfxId).append(" @ ")
+            .append(Math.round(line.at * 10.0) / 10.0).append("s]");
+      }
+      Log.i(TAG, "xa: armed " + lines.size()
+          + " voiceline track(s), engine-fired" + sb);
+      built.clear();             /* armed — sTracks owns them now */
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } catch (Exception e) {
+      Log.e(TAG, "xa: boot failed", e);
+    } finally {
+      /* the never-armed tracks (the unreadable row, the superseded
+       * boot, the build failure) release here — the v50 E-F1 law */
+      for (AudioTrack track : built) {
+        try {
+          track.pause();
+        } catch (IllegalStateException ignored) {
+        }
+        track.release();
+      }
+    }
+  }
+
+  /** (re)start the observation pass chain (the postBgmPass form) */
+  private static void postXaPass() {
+    Handler handler = sBgmHandler;
+    if (handler == null) {
+      return;
+    }
+    handler.removeCallbacks(sXaPass);
+    handler.post(sXaPass);
+  }
+
+  /**
+   * The observation pass: re-read every UNFIRED line's row (the
+   * engine's own fired flag — the flag sh1_audio_cutscene_tick flips
+   * at the exact cutscene moment); a flip plays the line's one-shot
+   * track (the shouldPlay gate — the muted fire is the engine's own
+   * silent-advance class: the mix is gated, the timeline advances).
+   * The chain self-reposts while any line is unfired and ends when
+   * all have fired (the tracks themselves ride sTracks until the
+   * next stop). A row that reads unreadable mid-pass (a new cutscene
+   * re-arm) retires the arm — the boot-gen identity owns the rest.
+   */
+  private static void xaPass() {
+    XaArm arm;
+    synchronized (sXaLock) {
+      arm = sXa;
+    }
+    if (arm == null) {
+      return;
+    }
+    if (arm.gen != sBootGen.get()) {
+      synchronized (sXaLock) {
+        sXa = null;           /* a newer boot owns the surface */
+      }
+      return;
+    }
+    boolean keep = false;
+    for (XaLine line : arm.lines) {
+      if (line.played) {
+        continue;
+      }
+      double[] r;
+      try {
+        r = Sh1Native.nativeAudioCutsceneXaRow(line.index);
+      } catch (Throwable t) {
+        Log.w(TAG, "xa: row read failed — retiring the arm", t);
+        synchronized (sXaLock) {
+          sXa = null;
+        }
+        return;
+      }
+      if (r == null || r.length < 4) {
+        /* the rows were rewritten (a new cutscene arm) — retire; the
+         * next boot's scheduleXa arms the new set */
+        synchronized (sXaLock) {
+          sXa = null;
+        }
+        return;
+      }
+      if (r[3] == 0.0) {
+        keep = true;           /* not fired yet — the pass continues */
+        continue;
+      }
+      line.played = true;
+      boolean play = shouldPlay();
+      try {
+        if (play) {
+          line.track.play();
+        }
+        Log.i(TAG, "xa: sfxId " + line.sfxId + " fires at t=" + line.at
+            + "s" + (play ? "" : " (muted — the engine's silent advance)"));
+      } catch (IllegalStateException e) {
+        Log.w(TAG, "xa: fire failed", e);
+      }
+    }
+    if (!keep) {
+      synchronized (sXaLock) {
+        if (sXa == arm) {
+          sXa = null;          /* every line fired — the chain ends */
+        }
+      }
+      return;
+    }
+    Handler handler = sBgmHandler;
+    if (handler != null) {
+      handler.postDelayed(sXaPass, XA_PASS_MS);
+    }
+  }
+
+  /** the XA teardown — stop()'s own: the arm dies (the pass's gen
+   *  check retracts the chain; the removeCallbacks ends it now), the
+   *  tracks themselves release through the BED pool's releaseLocked */
+  private static void stopXa() {
+    synchronized (sXaLock) {
+      sXa = null;
+    }
+    Handler handler = sBgmHandler;
+    if (handler != null) {
+      handler.removeCallbacks(sXaPass);
+    }
   }
 }

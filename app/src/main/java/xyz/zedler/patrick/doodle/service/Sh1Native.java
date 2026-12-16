@@ -312,6 +312,41 @@ public final class Sh1Native {
      */
     public static native short[] nativeAudioVoicePcm(int index);
 
+    /* ---- W111 (the chara XA voicelines): the armed cutscene's XA row
+     * surface (the engine's own W110 law, observed — the room GLB's
+     * audio.cutscenes[NAME].events[] {kind:"xa", at, sfxId} rows fire at
+     * the ENGINE's own cutscene times; the payloads ride in the chara
+     * GLBs' extras as the 44100 Hz wav44 output-stage form). These
+     * getters are read by the poll-based output stage Sh1AudioPlayer
+     * runs after the boot completes — the same thin-getter contract as
+     * the bed/BGM surfaces. ---- */
+
+    /**
+     * @return the ARMED cutscene's XA voiceline row count — 0 when no
+     *         cutscene program is armed (a plain room boot: the caller
+     *         schedules nothing and raises no error, exactly the
+     *         no-bgm-room no-op class)
+     */
+    public static native int nativeAudioCutsceneXaCount();
+
+    /**
+     * One XA row as {at, sfxId, voiceIdx, fired} — {@code at} is the
+     * DMS timeline SECOND the engine fires the line at; {@code sfxId}
+     * the SD_Call task id (the row's own identity); {@code voiceIdx}
+     * the sh1_audio voice POOL index the staged chara payload bound to
+     * ({@code -1} = the data-only row: no chara GLB carried the line's
+     * payload — the ripper's data-only contract, nothing to schedule);
+     * {@code fired} the ENGINE's own fire state — the flag
+     * {@code sh1_audio_cutscene_tick} flips at the exact cutscene
+     * moment, the observable the Java output stage polls (a poll that
+     * sees it flip plays the pool voice once through
+     * {@link #nativeAudioVoiceGet(int)} / {@link #nativeAudioVoicePcm(int)}
+     * at voiceIdx — the voice's own rate is the 44100 wav44 form and
+     * its gain carries the 84/128 serial law). Null when the index is
+     * out of range (iterate 0 .. {@link #nativeAudioCutsceneXaCount()}).
+     */
+    public static native double[] nativeAudioCutsceneXaRow(int index);
+
     /* ---- W99-G: the KDT BGM surface (the AudioTrack scheduler path —
      * the engine parses scenes[0].extras.SH1X.audio.bgm at scene load
      * and holds the decoded PCM in its (vag,pitch) cache; these bridges
