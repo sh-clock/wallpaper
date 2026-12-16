@@ -465,3 +465,31 @@ jobs:
             exit 1
           fi
           echo "release v$V complete: both APKs present and non-zero"
+
+  # ---- release hygiene (W111): keep the newest 3 releases only (W111's
+  # answer to the 83-release pile; the APK distribution channel stays clean,
+  # tags remain). Runs after verify-release so the fresh APK is never pruned.
+  release-hygiene:
+    needs: [bump, build, verify-release]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Prune old releases (keep newest 3)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          KEEP=3
+          gh api --paginate "/repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | [.id, .tag_name] | @tsv' | sort -n > /tmp/rel.tsv
+          mapfile -t rows < /tmp/rel.tsv
+          total=${#rows[@]}
+          echo "releases: $total (keep newest $KEEP)"
+          if [ "$total" -le "$KEEP" ]; then echo "nothing to prune"; exit 0; fi
+          for r in "${rows[@]:0:$((total-KEEP))}"; do
+            id=$(cut -f1 <<<"$r"); tag=$(cut -f2 <<<"$r")
+            echo "pruning $tag (id $id)"
+            gh api -X DELETE "/repos/${GITHUB_REPOSITORY}/releases/$id"
+          done
+          echo "kept newest $KEEP of $total"
