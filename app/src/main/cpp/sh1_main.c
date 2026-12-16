@@ -3483,9 +3483,9 @@ int main(int argc, char **argv) {
      * --chara GLB may repeat (up to 4 charas); each renders at the DMS
      * cutscene record (name-paired), else the room's charaSpawns, else
      * --chara-pos; the skin is driven by the chara's own .ANM. */
-    char anmCharaGlbs[4][512]; int anmCharaCount = 0;   /* --chara F.GLB   */
-    char anmCharaAnms[4][512]; int anmCharaAnmSet = 0;  /* --chara-anm F   */
-    int anmCharaCounts[4]; int anmCharaCountSet = 0;    /* --chara-count N */
+    char anmCharaGlbs[6][512]; int anmCharaCount = 0;   /* --chara F.GLB   */
+    char anmCharaAnms[6][512]; int anmCharaAnmSet = 0;  /* --chara-anm F   */
+    int anmCharaCounts[6]; int anmCharaCountSet = 0;    /* --chara-count N */
     int anmStatus = -1, anmStatusUpper = -1;            /* --anm-status   */
     int anmKfStart = -1, anmKfEnd = -1, anmKfRate = 30;  /* --anm-kf S:E:R */
     int anmKfSet = 0;
@@ -4705,8 +4705,8 @@ int main(int argc, char **argv) {
              * (extras.chara.charaFileInfo.animFile, resolved against
              * input/ then the GLB's own dir) - HB_BASE.ANM for Harry,
              * COC.ANM for the Creeper. */
-            if (anmCharaCount >= 4) {
-                fprintf(stderr, "--chara: max 4 charas\n");
+            if (anmCharaCount >= 6) {
+                fprintf(stderr, "--chara: max 6 charas\n");
                 return 1;
             }
             snprintf(anmCharaGlbs[anmCharaCount], 512, "%s", argv[++i]);
@@ -4723,7 +4723,7 @@ int main(int argc, char **argv) {
              * pose through the GLB's own skeleton) */
             snprintf(anmCharaAnms[0], 512, "%s", argv[++i]);
             anmCharaAnmSet = 1;
-            for (int k = 1; k < 4; k++) anmCharaAnms[k][0] = 0;
+            for (int k = 1; k < 6; k++) anmCharaAnms[k][0] = 0;
         }
         else if (!strcmp(a, "--chara-count") && i + 1 < argc) {
             if (!cli_int(argv[++i], &anmCharaCounts[0]) ||
@@ -5685,7 +5685,7 @@ int main(int argc, char **argv) {
                     n--;
                     b--;
                 }
-        for (int a = 0; a < n && anmCharaCount < 4; a++) {
+        for (int a = 0; a < n && anmCharaCount < 6; a++) {
             /* B4-F18: probe the booted GLB's own dir too (every other
              * W97 search surface does — a user-staged HERO.glb beside
              * the room GLB must resolve) */

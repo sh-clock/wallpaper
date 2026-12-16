@@ -83,6 +83,16 @@ extern const short *sh1_audio_voice_pcm(int i, int *frames, int *rate,
                                        int *looping, float *gain);
 extern int  sh1_audio_bed_row(int i, const char **sfx, int *bootPlay,
                               int *weatherDependent, int *voiceCount);
+/* W111 (the chara XA voicelines): the armed cutscene's XA rows — the
+ * engine fires them at its own cutscene times (sh1_audio_cutscene_tick
+ * flips the row's fired flag, exactly the desktop mixer's law); the
+ * Java AudioTrack path OBSERVES the fired flag at its own cadence and
+ * plays the row's bound pool voice through the nativeAudioVoiceGet/Pcm
+ * getters above (the row's voiceIdx indexes the same pool). Read-only
+ * parse state, the same thin-getter contract as the bed surface.       */
+extern int  sh1_audio_cutscene_xa_count(void);
+extern int  sh1_audio_cutscene_xa_row(int i, double *at, int *sfxId,
+                                      int *voiceIdx, int *fired);
 
 /* W99-G (the KDT BGM consumer): the parsed-BGM getters the Java
  * AudioTrack scheduler reads ONCE at boot — the same thin-getter contract
@@ -907,6 +917,55 @@ SH1_JNI_FN(nativeAudioVoicePcm)(JNIEnv *env, jclass clz, jint i) {
         return NULL;
     (*env)->SetShortArrayRegion(env, arr, 0, (jsize)frames,
                                 (const jshort *)pcm);
+    return arr;
+}
+
+/* ---- W111 (the chara XA voicelines): the cutscene XA row surface -----
+ *
+ * The engine's own W110 law, observed: the room GLB's audio.cutscenes
+ * [NAME].events[] rows {kind:"xa", at, sfxId} fire at the ENGINE's own
+ * cutscene times (sh1_audio_cutscene_tick — the DMS timeline seconds),
+ * the payloads riding in the chara GLBs' extras (the owner's embed law;
+ * the wav44 44100 Hz output-stage form is what the engine registers).
+ * The desktop's audible path is the engine's own mixer; ANDROID's is
+ * the AudioTrack pool — the Java scheduler polls these getters, and a
+ * row whose fired flag flipped plays its bound pool voice ONCE (the
+ * one-shot law) through the nativeAudioVoiceGet/Pcm getters at the
+ * row's voiceIdx (the same pool the bed reads; the XA voice's own
+ * gain carries the 84/128 serial law and its rate is the 44100 wav44
+ * form). voiceIdx < 0 = the data-only row (no staged chara payload —
+ * the ripper's data-only contract; nothing to schedule).            */
+
+/* the ARMED cutscene's XA row count — 0 = no cutscene program armed
+ * (a plain room boot: the graceful no-op, the caller schedules
+ * nothing and raises no error) */
+JNIEXPORT jint JNICALL
+SH1_JNI_FN(nativeAudioCutsceneXaCount)(JNIEnv *env, jclass clz) {
+    (void)env; (void)clz;
+    return sh1_audio_cutscene_xa_count();
+}
+
+/* row i as {at, sfxId, voiceIdx, fired} — at is the DMS timeline
+ * SECOND the engine fires the row at; sfxId the SD_Call task id;
+ * voiceIdx the sh1_audio voice POOL index the chara payload bound to
+ * (-1 = data-only); fired the ENGINE's own fire state (the flag
+ * sh1_audio_cutscene_tick flips at the exact cutscene moment — the
+ * observable the Java output stage polls). NULL when i is out of
+ * range (the caller iterates 0 .. nativeAudioCutsceneXaCount()). */
+JNIEXPORT jdoubleArray JNICALL
+SH1_JNI_FN(nativeAudioCutsceneXaRow)(JNIEnv *env, jclass clz, jint i) {
+    (void)clz;
+    double at = 0.0;
+    int sfxId = 0, voiceIdx = -1, fired = 0;
+    if (!sh1_audio_cutscene_xa_row((int)i, &at, &sfxId, &voiceIdx,
+                                   &fired))
+        return NULL;
+    double r[4] = { at, (double)sfxId, (double)voiceIdx,
+                    (double)(fired ? 1 : 0) };
+    jdoubleArray arr = (*env)->NewDoubleArray(env, 4);
+    if (arr == NULL)
+        return NULL;
+    (*env)->SetDoubleArrayRegion(env, arr, 0, 4, (const jdouble *)r);
     return arr;
 }
 
