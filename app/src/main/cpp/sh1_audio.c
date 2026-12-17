@@ -10,7 +10,24 @@
  *                          frames, loop:{start,end,sustain}, wav(b64),
  *                          vagBytes(b64) } ] } ],
  *     events: [ ... data-only (W95: no WAV) ... ],
- *     vab: the bank identity }
+ *     vab: the bank identity + the W118 RAW PAYLOAD: vabBytes(b64) —
+ *          the byte-exact .VAB the engine loads for the room's overlay
+ *          (the whole SFX bank; the closest-to-the-original PS1 form,
+ *          the anmRaw precedent's audio twin) }
+ *
+ * W118 — THE VAB PAYLOAD LAW (the GLB-alone contract, sh1_anm.c:845+/
+ * :1067-1081 anmRaw precedent): the player retains the GLB's OWN
+ * embedded vabBytes as the room's SFX bank of record (validated: the
+ * pVAB/pBAV magic, the VabHdr ps/ts/vs/mvol/fsize, the size-table
+ * closure sum(size[1..vs])*8 == fsize - vh — the ripper's own _VabBank
+ * law, ipd2gltf.py:3087-3145). The staged DISK file (input/SND/<name>
+ * .VAB, input/, the booted GLB's dir) is a FALLBACK, never a
+ * requirement — the embed always wins. The bank is exposed for the
+ * SFX path (sh1_audio_vab_bytes): a player that wants any of the
+ * map's other SFX (the "some sound effects are missing" class — every
+ * sfxId resolves inside the bank, sfxId-1280 -> g_Vab_InfoTable,
+ * sd_dat.c:815) decodes its VAG the same DuckStation way the wav was
+ * made. FOGPOC_VABDUMP=1 prints the retained bank's law.
  *
  * PLAYBACK DEFAULT: the bed rows with bootPlay == true; a
  * weatherDependent row plays only while the runtime weather includes
@@ -398,6 +415,159 @@ static double g_masterVol = 1.0; /* W107: the HOST volume surface (0..100
 static char g_vabName[24];
 static int g_reverbDepth = -1;
 
+/* W118: the RAW VAB PAYLOAD — the GLB's own embedded SFX bank (the
+ * anmRaw precedent's audio twin; the whole .VAB the engine loads for
+ * the room's overlay). The retained bytes are the bank of record for
+ * the SFX path; the header fields mirror the metadata block. */
+static unsigned char *g_vabRaw = NULL;   /* malloc'd .VAB bytes          */
+static int g_vabRawSize = 0;              /* == vab.fileSize (fsize)     */
+static int g_vabPs = 0, g_vabTs = 0, g_vabVs = 0, g_vabMvol = 0,
+           g_vabFsize = 0;
+static int g_vabFromGlb = 0;              /* 1 = the embed, 0 = disk     */
+
+static void vab_payload_free(void) {
+    free(g_vabRaw);
+    g_vabRaw = NULL;
+    g_vabRawSize = 0;
+    g_vabPs = g_vabTs = g_vabVs = g_vabMvol = g_vabFsize = 0;
+    g_vabFromGlb = 0;
+}
+
+/* the booted-GLB dir accessor (sh1_main.c; the W115 corpus-scan
+ * precedent — declared here so the W118 disk fallback below can probe
+ * the GLB's own directory, the sh1_anm.c:1852 candidate law) */
+const char *sh1_main_glb_dir(void);
+
+/* the _VabBank header law (ipd2gltf.py:3095-3145): the pVAB/pBAV
+ * magic, VabHdr ps@0x12 ts@0x14 vs@0x16 mvol@0x18, fsize@0x0C, and
+ * the size-table closure sum(size[1..vs])*8 == fsize - (0xA20 +
+ * ps*0x200) — the ripper's own validity gate. Takes ownership of raw
+ * on success (frees on failure). */
+static int vab_bank_parse(unsigned char *raw, int n) {
+    if (n < 0x20) { free(raw); return 0; }
+    if (memcmp(raw, "pVAB", 4) != 0 && memcmp(raw, "pBAV", 4) != 0) {
+        free(raw);
+        return 0;
+    }
+    int fsize = raw[0x0C] | (raw[0x0D] << 8) | (raw[0x0E] << 16) |
+                ((int)raw[0x0F] << 24);
+    int ps = raw[0x12] | (raw[0x13] << 8);
+    int ts = raw[0x14] | (raw[0x15] << 8);
+    int vs = raw[0x16] | (raw[0x17] << 8);
+    int mvol = raw[0x18];
+    int vh = 0xA20 + ps * 0x200;              /* smf_snd.c:558 */
+    if (fsize <= 0 || fsize > n || vs < 1 || vs > 255 || ps < 0 ||
+        ps > 127 || vh > n) { free(raw); return 0; }
+    /* the size table: u16[256] at 0x820 + ps*0x200 (== vh - 0x200);
+     * the closure law (smf_snd.c:1428-33 — the ripper's own gate,
+     * ipd2gltf.py:3140-3145): sum(size[1..vs])*8 == fsize - vh */
+    const unsigned char *sz = raw + 0x820 + ps * 0x200;
+    long long body = 0;
+    for (int i = 1; i <= vs; i++)
+        body += (long long)(sz[i * 2] | (sz[i * 2 + 1] << 8)) * 8;
+    if (body != (long long)fsize - vh) { free(raw); return 0; }
+    g_vabRaw = raw;
+    g_vabRawSize = n;
+    g_vabPs = ps; g_vabTs = ts; g_vabVs = vs;
+    g_vabMvol = mvol; g_vabFsize = fsize;
+    return 1;
+}
+
+/* W118: load the room's SFX bank — the GLB's OWN embedded vabBytes
+ * first (the GLB-alone law, the anmRaw precedent: the embed IS the
+ * payload of record), the staged disk file as the FALLBACK (input/SND,
+ * input/, the booted GLB's dir — the sh1_anm.c:1852 candidate law;
+ * never a requirement: absent everywhere = a note, the room still
+ * plays its bed through the pre-decoded WAV payloads). */
+static void vab_payload_load(const JValue *aud) {
+    vab_payload_free();
+    const JValue *vab = jget(aud, "vab");
+    if (vab) {
+        const char *b64 = jstr(vab, "vabBytes", "");
+        if (b64 && b64[0]) {
+            int need = (int)(strlen(b64) * 3 / 4) + 4;
+            unsigned char *raw = (unsigned char *)malloc((size_t)need);
+            if (raw) {
+                int nb = sh_b64_decode(b64, raw, need);
+                if (nb > 0 && vab_bank_parse(raw, nb)) {
+                    g_vabFromGlb = 1;
+                    return;     /* the embed wins — no disk probe at all */
+                }
+                free(raw);
+                fprintf(stderr, "sh1_audio: vab.vabBytes invalid (magic/"
+                                "header/closure) — the bank not retained\n");
+            }
+        }
+    }
+    /* the disk fallback (only when the GLB carried no payload) */
+    if (!g_vabName[0]) return;
+    char name[32];
+    snprintf(name, sizeof(name), "%s", g_vabName);
+    if (!strchr(name, '.')) strncat(name, ".VAB", sizeof(name) - strlen(name) - 1);
+    const char *dir0 = sh1_main_glb_dir();
+    const char *cands[3] = { "input/SND", "input", dir0 };
+    for (int pc = 0; pc < 3 && !g_vabRaw; pc++) {
+        if (!cands[pc] || !cands[pc][0]) continue;
+        char path[1024];
+        snprintf(path, sizeof(path), "%s/%s", cands[pc], name);
+        long len = 0;
+        unsigned char *buf = read_whole_file(path, &len);
+        if (!buf) continue;
+        /* the engine's own file-size law: the bank is the first fsize
+         * bytes (g_AudioData[task-160].fileSize — the disc image pads
+         * past it); vab_bank_parse validates the closure either way */
+        int fsz = (int)len;
+        int hdr_fsz = buf[0x0C] | (buf[0x0D] << 8) | (buf[0x0E] << 16) |
+                      ((int)buf[0x0F] << 24);
+        if (hdr_fsz > 0 && hdr_fsz <= fsz) fsz = hdr_fsz;
+        unsigned char *raw = (unsigned char *)malloc((size_t)fsz);
+        if (raw) {
+            memcpy(raw, buf, (size_t)fsz);
+            if (!vab_bank_parse(raw, fsz)) raw = NULL;   /* freed inside */
+        }
+        free(buf);
+        if (g_vabRaw) printf("[audio] vab %s: the bank from the DISK "
+                             "fallback %s (the GLB carried no vabBytes — "
+                             "the anmRaw candidate law)\n", g_vabName, path);
+    }
+}
+
+/* W118: the FOGPOC_VABDUMP harness (the FOGPOC_BGMDUMP precedent,
+ * sh1_bgm.c): print the retained bank's own law + the first VAG's
+ * address proof — the payload-recognition evidence. */
+static void vab_payload_dump(void) {
+    const char *e = getenv("FOGPOC_VABDUMP");
+    if (!e || !e[0]) return;
+    if (!g_vabRaw) {
+        printf("[vab] dump: no bank retained (%s) — the GLB carried no "
+               "vabBytes and no disk file was staged\n",
+               g_vabName[0] ? g_vabName : "-");
+        return;
+    }
+    int vh = 0xA20 + g_vabPs * 0x200;
+    const unsigned char *sz = g_vabRaw + 0x820 + g_vabPs * 0x200;
+    int vag0 = sz[2] | (sz[3] << 8);        /* the size table's first entry */
+    long long off0 = (long long)vag0 * 8;    /* VAG 1 address (from vh) */
+    printf("[vab] dump: %s %d B (%s) ps=%d ts=%d vs=%d mvol=%d fsize=%d "
+           "vh=0x%X closure=OK size[1]=%d (VAG1 @ vh+%lld) — the %s law "
+           "(magic %c%c%c%c)\n",
+           g_vabName, g_vabRawSize, g_vabFromGlb ? "GLB embed" : "disk",
+           g_vabPs, g_vabTs, g_vabVs, g_vabMvol, g_vabFsize, vh, vag0,
+           off0, "sum(size[1..vs])*8 == fsize - vh (smf_snd.c:1428-33)",
+           g_vabRaw[0], g_vabRaw[1], g_vabRaw[2], g_vabRaw[3]);
+}
+
+/* W118: the SFX-bank accessors — the retained raw .VAB for the SFX path
+ * (a player resolves any sfxId inside it: sfxId-1280 -> g_Vab_InfoTable
+ * -> the program/tone; the decode is the same DuckStation law the wav
+ * was made with). NULL/0 when the room carries no bank. */
+const unsigned char *sh1_audio_vab_bytes(int *sizeOut) {
+    if (sizeOut) *sizeOut = g_vabRaw ? g_vabRawSize : 0;
+    return g_vabRaw;
+}
+int sh1_audio_vab_from_glb(void) { return g_vabFromGlb; }
+
+
 /* the dynamic SDL audio device (the run_window_sdl contract)          */
 static void *g_sdlso = NULL;
 static unsigned int g_audiodev = 0;
@@ -513,6 +683,77 @@ void sh1_audio_beep_start(double seconds);
 /* string, which jnum turns into the 1.0 default — both consumers      */
 /* correct).                                                            */
 /* ==================================================================== */
+/* W118: the RAW vagBytes decode — the DuckStation SPU::Voice::          */
+/* DecodeBlock port (the bgm_adpcm_block twin, sh1_bgm.c:318-352; the   */
+/* ripper's own _vadpcm_decode_block, ipd2gltf.py:3053-3084) + the SPU  */
+/* loop-point scan (the _VabBank.decode_vag law, ipd2gltf.py:3160-     */
+/* 3187: flag 0x04 = loop start, 0x01 = loop end (jump after this      */
+/* block), 0x02 = the sustain-loop end). The RAW payload's own player  */
+/* path: a voice whose wav is absent still plays from the byte-exact   */
+/* game data — the "closest to the original" law's playback proof.    */
+/* ==================================================================== */
+static void vag_adpcm_block(const unsigned char *blk, int *s1p, int *s2p,
+                            short *out28) {
+    int shift = blk[0] & 0x0F;
+    int fidx = (blk[0] >> 4) & 0x07;
+    if (shift > 12) shift = 9;   /* spu.h:191-197 */
+    if (fidx > 4) fidx = 4;      /* spu.h:191-197 */
+    static const int fp[5] = {0, 60, 115, 98, 122};
+    static const int fn[5] = {0, 0, -52, -55, -60};
+    int s1 = *s1p, s2 = *s2p;
+    for (int i = 0; i < 14; i++) {
+        unsigned char b = blk[2 + i];
+        for (int lo = 0; lo < 2; lo++) {   /* the LOW nibble first */
+            int nib = lo ? (b >> 4) : (b & 0x0F);
+            int sample = (nib < 8 ? (nib << 12) : (nib << 12) - 0x10000) >> shift;
+            unsigned u = (unsigned)(sample + ((s1 * fp[fidx]) >> 6) +
+                                    ((s2 * fn[fidx]) >> 6));
+            int s32 = (u & 0x80000000u)
+                    ? (int)(u - 0x80000000u) - 2147483647 - 1
+                    : (int)u;
+            if (s32 < -32768) s32 = -32768;
+            else if (s32 > 32767) s32 = 32767;
+            out28[i * 2 + lo] = (short)s32;
+            s2 = s1;
+            s1 = s32;
+        }
+    }
+    *s1p = s1;
+    *s2p = s2;
+}
+
+/* decode a RAW 4-bit SPU-ADPCM VAG block stream into v->pcm + the SPU
+ * loop points (rate/frames from the stream; the caller applies the
+ * voice's own sampleRate/pitch). Returns 1 on success. */
+static int vag_bytes_decode(const unsigned char *raw, int nb,
+                            Sh1AudioVoice *v) {
+    if (nb <= 0 || (nb & 15)) return 0;    /* 16 B/block, whole blocks */
+    int nBlocks = nb / 16;
+    int frames = nBlocks * 28;
+    short *pcm = (short *)malloc((size_t)frames * sizeof(short));
+    if (!pcm) return 0;
+    int s1 = 0, s2 = 0, ls = -1, le = -1, leFlags = 0;
+    for (int bi = 0; bi < nBlocks; bi++) {
+        const unsigned char *blk = raw + bi * 16;
+        unsigned f = blk[1];
+        if (f & 0x04) ls = bi;      /* loop start: the repeat address */
+        if (f & 0x01) { le = bi; leFlags = (int)f; }
+        vag_adpcm_block(blk, &s1, &s2, pcm + bi * 28);
+    }
+    v->pcm = pcm;
+    v->frames = frames;
+    v->rate = 44100;                 /* the caller re-pins the emitted rate */
+    v->loopStart = ls >= 0 ? 28 * ls : -1;
+    v->loopEnd = le >= 0 ? 28 * (le + 1) : -1;
+    v->looping = (leFlags & 0x02) ? 1 : 0;
+    /* the malformed-loop guard (the wav_parse one-shot law, :147-149) */
+    if (v->looping && (v->loopStart < 0 || v->loopEnd > frames ||
+                       v->loopStart >= v->loopEnd))
+        v->looping = 0;
+    return 1;
+}
+
+/* ==================================================================== */
 static int bed_rows_parse(const JValue *bed) {
     int nBed = jcount(bed);
     if (nBed > SH1_AUDIO_MAX_BED) nBed = SH1_AUDIO_MAX_BED;
@@ -542,15 +783,34 @@ static int bed_rows_parse(const JValue *bed) {
             const JValue *vj = jat(vs, k);
             if (!vj || vj->type != JV_OBJ) continue;
             const char *b64 = jstr(vj, "wav", "");
-            if (!b64 || !b64[0]) continue;
-            int need = (int)(strlen(b64) * 3 / 4) + 4;
+            /* W118: the RAW payload's own path — a voice whose wav is
+             * absent (or a raw-only emission) still plays from its
+             * byte-exact vagBytes (the DuckStation decode above, the
+             * same law the ripper's wav was made with). The wav stays
+             * the primary payload when present. */
+            const char *vb64 = jstr(vj, "vagBytes", "");
+            if ((!b64 || !b64[0]) && (!vb64 || !vb64[0])) continue;
+            const char *use64 = (b64 && b64[0]) ? b64 : vb64;
+            int need = (int)(strlen(use64) * 3 / 4) + 4;
             unsigned char *raw = (unsigned char *)malloc((size_t)need);
             if (!raw) continue;
-            int nb = sh_b64_decode(b64, raw, need);
+            int nb = sh_b64_decode(use64, raw, need);
             Sh1AudioVoice *v = &g_voices[g_voiceCount];
             memset(v, 0, sizeof(*v));
             v->gain = (float)jnum(vj, "gain", 1.0);
-            if (nb > 0 && wav_parse(raw, nb, v)) {
+            int ok = 0;
+            if (use64 == b64)
+                ok = (nb > 0 && wav_parse(raw, nb, v));
+            else
+                ok = (nb > 0 && vag_bytes_decode(raw, nb, v));
+            if (ok) {
+                /* the vagBytes path re-pins the emitted sample rate
+                 * (the ripper's rateLaw 44100*pitch/0x1000 — the wav
+                 * path carries it in the RIFF fmt chunk itself) */
+                if (use64 == vb64) {
+                    int sr = jint(vj, "sampleRate", 0);
+                    if (sr > 0) v->rate = sr;
+                }
                 /* W106: the row's own volume multiplier — the RESOLVED
                  * fraction the ripper emits (gen_cutscene_audio.py:205-
                  * 215): the direct Sd_SfxPlay family carries the
@@ -762,6 +1022,12 @@ int sh1_audio_parse(const JValue *json) {
         snprintf(g_vabName, sizeof(g_vabName), "%s", vn);
         g_reverbDepth = jint(src, "reverbDepth", -1);
     }
+    /* W118: the room's SFX BANK — the GLB's own embedded vabBytes (the
+     * GLB-alone law; the whole .VAB the engine loads for this overlay,
+     * validated + retained for the SFX path) with the staged disk file
+     * as the fallback (never a requirement). */
+    vab_payload_load(aud);
+    vab_payload_dump();
     const JValue *bed = jarr(aud, "bed");
     /* W99-G: the KDT BGM rides the SAME parse (the w99-bgm-1 block of
      * the same audio dict — the event stream + the VAG payload table);
@@ -788,6 +1054,7 @@ void sh1_audio_free(void) {
     g_active = 0;
     g_vabName[0] = 0;
     g_reverbDepth = -1;
+    vab_payload_free();   /* W118: the retained SFX bank dies with the bed */
     g_meArmed = 0;          /* W117: the machine dies with the pool */
     g_meXaCount = 0;
     sh1_bgm_free();     /* W99-G: the BGM block frees with the bed */
@@ -2436,11 +2703,15 @@ void sh1_audio_status(char *out, int cap) {
         snprintf(out, (size_t)cap, "audio: disabled");
     else
         snprintf(out, (size_t)cap,
-                 "audio: %s bed rows=%d voices=%d playable=%d (vab %s, "
-                 "reverb %d, backend %s, vol %d%%)",
+                 "audio: %s bed rows=%d voices=%d playable=%d (vab %s"
+                 "%s%s, reverb %d, backend %s, vol %d%%)",
                  g_active ? "PLAYING" : "idle",
                  bed, g_voiceCount, playable,
-                 g_vabName[0] ? g_vabName : "-", g_reverbDepth, g_backend,
+                 g_vabName[0] ? g_vabName : "-",
+                 g_vabRaw ? " +" : "",
+                 g_vabRaw ? (g_vabFromGlb ? "rawBank(GLB)" : "rawBank(disk)")
+                          : "",
+                 g_reverbDepth, g_backend,
                  sh1_audio_master_volume_get());
 }
 /* the Java bridge surface (the W111 XA voiceline scheduler seam —     */
