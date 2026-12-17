@@ -200,6 +200,16 @@ static int g_cutPrevPoseValid = 0;
 /* path + the browser enumeration read it at the LiveApp init)            */
 static char g_cutGlbDir[512] = ".";
 
+/* W115 (the PoC carry): the accessor the audio corpus scan rides         */
+/* (sh1_audio.c's cs_xa_corpus_scan) — the SAME third search dir the      */
+/* --cutscene auto-actor probes (the dirs[] law).  On THIS twin the       */
+/* chara GLBs sit BESIDE the booted room GLB in the flat assets/sh1      */
+/* staging (the JNI passes --input <filesDir>/sh1 but never chdir's, so  */
+/* a CWD-relative "glbs_chara" probe can never resolve on-device).       */
+const char *sh1_main_glb_dir(void) {
+    return (g_cutGlbDir[0] && strcmp(g_cutGlbDir, ".")) ? g_cutGlbDir : NULL;
+}
+
 /* case-insensitive name compare (the browser list's dedupe + sort; the   */
 /* rip's own file names vary in case)                                     */
 static int sh1_cut_cicmp(const char *a, const char *b) {
