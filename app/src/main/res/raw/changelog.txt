@@ -1,456 +1,338 @@
-# The 1.x entries are generated from the git history (the fix commits between the version bumps).
-# The pre-1.x history (the v9/v10 series) is preserved below.
-
 ## Fog Wallpaper v1.82.0
-- fix (W115): the voiceline carry
+- New: five more cutscene character voices now play — the audio core and the device-side speaker scan refreshed
 
 ## Fog Wallpaper v1.81.0
-- fix (W114): the twin carry
+- Improved: engine sync — the map animation tables, the cutscene light windows and the scene-file-first reads
+- Improved: the scene-data factory feed now reads the public reference releases
 
 ## Fog Wallpaper v1.80.0
-- fix (W112-H twin-carry): the XA volume law's FULL sfx-index switch from the PoC a4fa3f0
+- Fixed: cutscene voiceline volume follows the game's own per-line values (every line used to play at the default level)
 
 ## Fog Wallpaper v1.79.0
-- W111 the chara corpus + playback law carried to the Android twin: the staged actor GLBs refreshed to the W110 form + the XA voiceline sur...
-- W111 the SPU ADSR envelope twin-sync (the PoC HEAD f1e9488 carry
-- W111 the twin re-sync to the PoC HEAD 333c5b2 (the post-agent deltas the parallel wave landed): sh1_audio.c BYTE-IDENTICAL to the PoC (th...
-- W111 merge the chara corpus + XA consumer + the twin re-sync (ADSR + serial + roster)
+- New: the staged character data and the cutscene voiceline playback refreshed to the current engine form (the app's audio player follows it)
+- Fixed: every sampled voice now gets the game's own envelope shaping (the attack/decay/sustain/release curve)
+- Improved: the audio engine re-synced with the reference implementation (the voiceline input law included)
 
 ## Fog Wallpaper v1.78.0
-- W111 release hygiene: prune the releases list to the newest 3 on every release (the owner's 23-page complaint
+- Changed: the release history is kept lean — only the newest releases stay listed
 
 ## Fog Wallpaper v1.77.0
-- W110 the full-HEAD twin carry to PoC 3ffb175: the V54 PR wave + the W110-B ONE-SHOT law + the W110-4 chara XA voicelines. sh1_anm/sh1_aud...
+- Improved: engine sync — the cutscene one-shot audio law and the character voicelines; six engine files re-carried
 
 ## Fog Wallpaper v1.76.0
-- W110 the twin sync of PoC main 384955f (the W108-a/W108-b window + the W110 SPU output stage + the V51 PR wave; the 188-room GLB corpus r...
-- Merge twin-sync/w110: the W108-a/W108-b engine window + the W110 SPU output stage + the V51 PR wave ported to the Android twin (11 byte-c...
+- Improved: engine sync — the sound output stage and the audio window; the scene corpus refreshed to the current audio form
 
 ## Fog Wallpaper v1.75.0
-- W109-V the Settings page's AUDIO VOLUME slider
+- New: an audio volume slider in Settings
 
 ## Fog Wallpaper v1.74.0
-- W109-J the ON-DEVICE BGM LAYER LAW close (the Java AudioTrack scheduler consults the layer factors)
+- Improved: the background music layer law closed on device — the music now follows the game's own layer fade
 
 ## Fog Wallpaper v1.73.0
-- W109 the twin sync of PoC 4f89aa0 (the BGM LAYER LAW
-- Merge twin-sync/w109: the W109 BGM LAYER LAW ported to the Android twin (sh1_bgm.c layer-law graft with the Java bridge preserved
+- Improved: engine sync — the background music layer law (the layer state, the fade and the mix multipliers)
 
 ## Fog Wallpaper v1.72.0
-- W108 the twin sync of PoC 90c9e36 (the W106 cutscene-audio stack + the W107 host volume bus + the W108 lifecycle + the v50 PR wave)
-- Merge twin-sync/w108: the W106 cutscene-audio stack + W107 host volume bus + W108 lifecycle ported to the Android twin (sh1_audio.c/sh1_p...
+- Improved: engine sync — the cutscene audio stack, the host volume bus and the lifecycle
 
 ## Fog Wallpaper v1.71.0
-- fix (V50 E-F1): scheduleBgm leaks its built AudioTrack pool on every non-arm exit (the scene-switch race) (#114)
-- fix (V50 E-F2): a playable==0 bed re-assert never released the old tracks
-- fix (V50 E-F4): the Spanish locale's missing appearance_random_interval_days plural (the 16-locale set's one gap) (#116)
+- Fixed: the music track pool is released on every non-playing scene switch (no more leaked tracks)
+- Fixed: stale rain loops kept sounding after a scene switch — every old voice now stops
+- Fixed: the Spanish translation's plural form for the random-interval setting
 
 ## Fog Wallpaper v1.70.1
-- W106 the cutscene-audio blocks in the 10 authored-room GLBs
+- Improved: the ten authored cutscene scenes now carry their audio blocks (the scene-data refresh)
 
 ## Fog Wallpaper v1.70.0
-- W105 the smoke test's NEIGHBOR class: the mapLink support GLBs are merge-consumed, never picker-visible
+- Improved: the neighboring-room support scenes are merge-consumed — they never appear in the picker
 
 ## Fog Wallpaper v1.69.0
-- W105 fix the android-ci lint failure: the base plurals for the 16-locale appearance_random_interval_* set
+- Fixed: the build-time lint failure (the base plural forms for the 16-locale random-interval set)
 
 ## Fog Wallpaper v1.68.0
-- W104 the twin sync of PoC main 934fd2a (the W103/W104 delta): the Windows-audio + tree-halo wave + the drool render wiring + the W103 cam...
-- w104 D2+D3+D4: the audio parity fixes (all voices, raw gain, the wav_parse loop law)
-- PR #113 merged: the audio parity wave
-- merge w104/twin-sync-wallpaper: PR #112 (the W104 twin sync
-- W104-G the wallpaper asset staging: the 62 room GLBs replaced with the batch3 audio-complete corpus (bed + BGM + vagBytes + rawTex
-- W105 the related-maps wave: the neighbor staging + the rawTex merge fix + the W105 audio hunks
+- Improved: engine sync — the drool render wiring, the camera and palette waves
+- Fixed: the ambient audio parity — every voice plays and the raw gain follows the game
+- Improved: the 62 room scenes re-staged with the audio-complete corpus (ambient beds, music, voices)
 
 ## Fog Wallpaper v1.66.0
-- PR #110 merged: the restartEngine headless-boot guard + the AFD leak
+- Fixed: the engine never boots a headless instance with zero live wallpapers (the restart guard)
+- Fixed: the import's file descriptor is closed (the document-size leak)
 
 ## Fog Wallpaper v1.65.0
-- W102 the twin sync of PoC main 8de18d4 (the W101/W102 delta): the cutscene timer-schedule wave + the skin-write ROTATION TRANSPOSE fix + ...
-
-## Fog Wallpaper v1.64.0
-- V49 A8-F1 (MEDIUM): restartEngine never boots a HEADLESS engine with zero live wallpaper engines
-- V49 A8-F2 (LOW): close the BYOA import's AssetFileDescriptor (the documentSize leak)
-- Merge branch 'pr109'
-- Merge branch 'pr108'
-- Merge branch 'pr107'
-- Merge branch 'pr106'
-- ...and 8 more change(s) in this release (see the git history)
+- Improved: engine sync — the cutscene timer schedule and the skin-write rotation transpose fix
 
 ## Fog Wallpaper v1.63.0
-- W98 the cutscene loader fixed + the ended letterbox retract (the twin sync of PoC 7d77b2e): the W98 wave (5c4d23e
-- V47 W10B-F2: the smoke guard learns the cutscene (non-scene) GLB class
-- W100 the twin sync of PoC main 3228925 (the W99 delta) + FONT16 staged (1.61.0 -> 1.62.0, code 70 -> 71)
-- W100-b: THE ANDROID BGM CONSUMER
+- Fixed: the cutscene loader (a line-by-line audit, 30+ defects) and the end-of-cutscene letterbox retract
+- New: the game's own background music plays on the wallpaper
+- Improved: the scene font data staged; the smoke test learned the cutscene class
 
 ## Fog Wallpaper v1.60.0
-- W93-K twin sync: the engine TUs to PoC main 37f232c (v33.169) + the 60-GLB corpus (W92-m APU00FF regen + W93-E2 weather extras + W93-G2 p...
-- W94-G twin sync: the engine TUs to PoC main 558a487 (v33.176) + the 61-GLB corpus (the W94-D 7 THR re-emits + the W94-H ERFFFE glass room...
-- W94-G (the W93 queue item 6 close): the EGL/GLES3/JNI host-compile stubs committed into bench/
-- W94-G2 twin sync: the W94-F2 ANM chara playback delta to PoC main 2664918 (v33.178) + the chara corpus + the version bump 1.55.0 -> 1.56....
-- W95-P3 engine sync: the W95-A audio stack to PoC main dc8a892 (v33.179)
-- W95-P3 the audio JNI surface: the 9 nativeAudio* bridges in sh1_jni.c (the wallpaper AudioTrack path over the unity TU's own sh1_audio_* ...
-- ...and 20 more change(s) in this release (see the git history)
+- New: ambient scene audio — the game's ambient sound beds play in the wallpaper
+- New: an 'Opening (cutscene)' row at the top of the scene picker (the special cutscene mode)
+- Fixed: the cutscene frame bars, the character arms and the scene-graph reading (the glTF form)
+- Fixed: the asset copy and the per-minute file re-parse moved off the main thread
+- Improved: engine sync — the audio stack, the character playback and the scene corpus refresh
 
 ## Fog Wallpaper v1.53.0
-- W89 item 1 (seam port): water-FX into the PostEnt OT walk
-- Merge audit-v45/hw-w89-seam (PR #96): the W89 RENDEROT seam port
-- W92-n: restore the Android graft (verbatim from d37cb7e, 3-way onto the W90c2 twin) + the seam sync (nGlassTvCap + the zone-collect cap)
-- W92-n: the repair report (bench/w92n/README.md
-- Merge audit/w92n-android-graft: W92-o
+- Fixed: the water effects ride the ordering-table walk (the hardware renderer build break)
+- Improved: the Android surface backend and its integration bridges restored and re-verified (the host-compile gate)
 
 ## Fog Wallpaper v1.52.0
-- W90c2 twin sync: the W54/W59 back-aim removal + the verbatim Harry-forward beam (the caustic-ring water pool restored) + the water diagno...
+- Fixed: the flashlight beam follows the character (the authentic forward beam — the caustic-ring water pool restored)
 
 ## Fog Wallpaper v1.51.0
-- W90 twin sync: the 9 W90 engine TUs (raster 11-bit wrap + cutscene UI/dynamics/6DOF light + brightness knob + maplink dirs + dms) + the 6...
+- Improved: engine sync — the raster, the cutscene UI, the six-degree light and the brightness knob; the scene corpus refreshed
 
 ## Fog Wallpaper v1.50.1
-- W89b (twin): the corpus sync
+- Improved: the scene corpus re-ripped (the camera data of all rooms refreshed)
 
 ## Fog Wallpaper v1.50.0
-- W89 (twin): the engine + corpus sync to PoC main
+- Improved: engine sync — the whole wave ported (the ordering-table walk, the cull masks, the lens flare clamps)
 
 ## Fog Wallpaper v1.49.0
-- W86: the W81-85 engine sync
-- W86-d (twin): the fixCam consumer parity
-- W86: the wallpaper corpus resync
-- Merge PR #91: W86 twins engine sync (W81-85 TUs byte-identical + CLI modes; 3 twin seams only)
-- Merge origin/main into audit/w86-consumer (resolve the --fixcam help block; camdat normalized byte-identical to the PoC twin)
-- Merge PR #92: W86-d twin fixCam consumer parity (isfinite rule + preview prints; camdat byte-identical to PoC)
-- ...and 29 more change(s) in this release (see the git history)
+- Improved: engine sync — the acid, smoke and glass render passes, the fog veil and the weather particles
+- Improved: the 60-room scene corpus re-ripped; the dead thumbnails dropped (smaller app)
+- Fixed: half the fire particles' texels were dead; the hardware shader's recovery math and the fog veil brightness
+- Fixed: the camera and palette wave; the per-track lens flare
 
 ## Fog Wallpaper v1.48.0
-- W80: the fixcam per-zone lens flare (the declared-open G4 twin cell)
+- New: per-camera lens flare — the booted room's own camera carries its flare
 
 ## Fog Wallpaper v1.47.0
-- W80 twin: the W79 engine sync
+- Improved: engine sync — the fixed-angles schema split, the particle-blitter gates and the transform unit
 
 ## Fog Wallpaper v1.46.0
-- Merge PR #90 (W76 audit twin): the none-parse gate + fire accuracy (flameC tpage 0x6D + spin0-first) + the 8-room corpus sync (twin files...
+- Improved: engine sync — the weather none-parse gate, the fire accuracy and the 8-room corpus refresh
 
 ## Fog Wallpaper v1.45.0
-- W76-a3 D-1: parse 'none' into the compile-0 weather gate (twin)
-- W76-a5 D-1 (twin): flameC tier-2 rides tpage 0x6D u 64..127
-- W76-a5 D-2 (twin): fire spawn RNG draw order spin0-first (fire.c:136-137)
-- W76 corpus sync (twin): the 8 surgical --anims refreshes
-- Merge PR #88 (W74 audit twin): the per-track weatherTarget joins the camdatEnvOn family + the sh1_hud android guard
-- Merge PR #89 (W75 audit twin): the waterAdd re-expression (the PoC/lively compound form, zero behavioral delta) + the CI bump guard
+- Fixed: the fire family accuracy (the second-tier flame cells and the spawn order) and the 'none' weather parse
+- Improved: the eight surgical scene animation refreshes
 
 ## Fog Wallpaper v1.44.0
-- W78 twin: the W77 renderer + fire family engine sync (the no-near-clip stretch, the billboard anchor bucket + screen-aligned sprites, the...
-- W78: the 60-GLB mapData sync (the map events/spawns/points/triggers)
+- Improved: engine sync — the renderer and fire family (the near-clip stretch, the billboard anchors, the sprite alignment)
+- Improved: the map data sync (the events, spawns, points and triggers of all rooms)
 
 ## Fog Wallpaper v1.43.3
-- W77 twin: the corrected room-camera corpus (the collision-extent filter + the inverted-rect fix + the point-rd facing)
+- Improved: the room-camera corpus corrected (the collision-extent filter and the facing fixes)
 
 ## Fog Wallpaper v1.43.2
-- wallpaper twin: re-express the waterAdd parse to the PoC/lively compound form (cosmetic twin-parity; zero behavioral delta)
-- W75 audit twin CI: the bump guard
-- W76 twin: the ER03FD propAnims refresh (NU_HIDE/BABY_HID)
+- Improved: the water-add parse re-expressed to the reference form (no behavior change); the scene's prop animations refreshed
 
 ## Fog Wallpaper v1.43.1
-- W76 twin: the SH1X.mapData block (60 GLBs)
+- Improved: the scene map-data blocks staged
 
 ## Fog Wallpaper v1.43.0
-- W76 twin: the weather compile gate (envParticleCompile parse + the boot-recipe gate) + the 60-GLB env refresh
+- Improved: the weather compile gate (which rooms get which particle family) and the room environment refresh
 
 ## Fog Wallpaper v1.42.3
-- W74 audit twin: the per-track weatherTarget joins the camdatEnvOn family (the --no-camdat-env gate; the PoC patch's body byte-identical, ...
-- W74 audit twin: the sh1_hud live_apply_env_transition android guard (the bench warning's cause gated
-- W75 twin: the corrected chase-camera corpus (the aim bias + the exclusion push + the degenerate-record filter + the GLB-frame spot)
+- Improved: the per-track weather joins the environment gate; the chase-camera corpus corrected
 
 ## Fog Wallpaper v1.42.2
-- W74: ER0201 (a Nowhere scene) day/night 2/7 -> 7/4 per the nightmare-only rule
+- Fixed: one Nowhere scene's day/night pair (the nightmare-only rule)
 
 ## Fog Wallpaper v1.42.1
-- W73 third audit wave twin: the Q4/fixed-point camera refresh (60 GLBs)
+- Improved: the room-camera refresh (the fixed-point grid)
 
 ## Fog Wallpaper v1.42.0
-- W73 second audit wave twin: the Q4-grid camera refresh (60 GLBs) + the auto-camdat legacy-flag gate
+- Improved: the room-camera refresh and the auto camera-data legacy gates
 
 ## Fog Wallpaper v1.41.0
-- W73 audit wave twin: the mv_y_type dispatch + the Q8 quantization + the chunk-bounded scan (60-GLB camera refresh) + the legacy nighton/f...
+- Improved: engine sync — the camera dispatch, the quantization and the legacy environment gates; the room-camera refresh
 
 ## Fog Wallpaper v1.40.0
-- W72 twin sync: the fixcam AIM + the cameras-parse hardening (PoC audit/w72-fixcam-aim)
-- W72 twin sync: the fixcam AIM + the cameras-parse hardening (PoC audit/w72-fixcam-aim)
-- chore (w72-a4/a5): remove the 3 patch-artifact .orig backups + cover *.orig
-- W72 twin sync (v1r-F1): the degenerate eye==watch euler
-- Merge PR #86: W72 audit twin
-- Merge PR #87: W72 audit chore
-- ...and 1 more change(s) in this release (see the git history)
+- Fixed: the fixed-camera aim (the degenerate eye-equals-watch case) and the camera parse hardening
+- Fixed: an explicit camera data file no longer folds its environment over the room's own
 
 ## Fog Wallpaper v1.39.0
-- port the seam family F-2..F-8 from the fixed software twin (sh1_hw_render.c)
-- W71: the waterAdd (field_B_4==2) twin port
-- Merge PR #85: W70 audit
+- Improved: the hardware renderer's gates re-ported from the fixed software engine (the mask, subcell and mesh forms)
+- Improved: the additive water surfaces (the water-add render arm)
 
 ## Fog Wallpaper v1.38.0
-- W70: the fixed angles
+- New: the fixed room cameras — the game's own camera tables now drive the boot (the scene corpus refreshed)
 
 ## Fog Wallpaper v1.36.0
-- W68-a2 fix: bench/extract_and_blit.sh post-split regenerator + stale monolith provenance.
-- W68-v2 (from a4's fix, hardened): extract_and_blit.sh
-- W68-a4: battery_callgrind.sh
-- W68-a4: crop_pan_invariance.c
-- W68-a7: sh1_hw_render.c gate-pointer comment (re-applied verbatim from a7's 78c5a47; comment-only)
-- W68-a4: CamtrackDocTest
-- ...and 4 more change(s) in this release (see the git history)
+- Improved: the engine source split fallout repaired (the build scripts and the stale references)
 
 ## Fog Wallpaper v1.35.0
-- W67 core separation re-base: the W66 split regenerated VERBATIM on current main (v1.34.0 engine: a858eeb UB family landed AFTER the W66 b...
-- Merge pull request #83 from sh-clock/cleanup/fog-poc-split
+- Changed: the engine source split into its component files (the build regenerated; no behavior change)
 
 ## Fog Wallpaper v1.34.0
-- W64: hostile far-vertex UB
+- Fixed: hostile scene data with extreme vertices no longer overflows the depth math (the saturation family)
 
 ## Fog Wallpaper v1.33.0
-- Merge pull request #81 from sh-clock/audit/w64-seam-splash-cdepth-sp64
+- Improved: the hardware renderer's splash depth snapshot (the gate family port continued)
 
 ## Fog Wallpaper v1.32.0
-- W64-f2: the 15 MAP7 ER scenes' boot Weather masked at the load layer
-- W66 amendment (V82 F1): re-baseline the anim-gate for the masked MAP7 boot rain
-- Merge pull request #80 from sh-clock/audit/w64-s1-seam-critical
-- Merge pull request #82 from sh-clock/audit/w64-hp-particles
+- Fixed: no rain in Nowhere — the nightmare scenes' boot weather is masked at the load layer
 
 ## Fog Wallpaper v1.31.0
-- W65 hostile-battery fix: glb_walk_node per-path ANCESTOR cycle cut (twin port
+- Fixed: hostile scene data with cyclic scene graphs no longer hangs the loader (the cycle cut)
 
 ## Fog Wallpaper v1.30.0
-- W63 fix f2 twin port (ex-W62-B engine minors): the PoC's 6ac16fe ported
-- W63-f3 asset sync: the 6 stale MAP7 rain+ env labels refreshed (PoC audit/w63-f3-glb-truth)
-- docs+hygiene (W63 s8 findings): CUSTOM.md vk byte-identical claim made accurate + dead bench/build_bench_v10.sh removed
-- W63-v4a asset sync (s4 F-s4-1/F-s4-2): all 60 GLBs refreshed to the current emission contract
-- W63 twin port (v6 UB triage): the 4 fixes from PoC 42a28d8, verbatim
-- W63-v4a (s6 MINOR-1): the 8 stale HP nighton flags aligned to the decomp-truth
-- ...and 16 more change(s) in this release (see the git history)
+- Improved: engine sync — the depth saturation, the fixed-point and the snow color paths
+- Improved: the room corpus refreshed to the current emission contract (the environment flags re-derived)
+- Fixed: the snow's colored path and the particle quantization
 
 ## Fog Wallpaper v1.29.0
-- W62 twin port (w62-B): the 3 UB/hardening fixes from PoC 4212163, verbatim
-- W62 fix (w62-E audit): the release-integrity watchdog + CI hardening
+- Fixed: the hardening family (the signed shifts and the file-read bounds)
+- Improved: the release integrity watchdog (a failed build no longer leaves a tag)
 
 ## Fog Wallpaper v1.28.0
-- W61 engine sync + assets: the full 51-hunk twin port (12 engine-bug families: V43 E-03 merge sentinels, E-02 jsonIdx/'#N', E-12 B-F4, V44...
+- Improved: engine sync — twelve engine-bug families ported; the scene corpus refreshed
 
 ## Fog Wallpaper v1.27.0
-- W59/W60 twin port: the water shore anchor + shore beam gate + --no-camdat-env + the per-tick flare exec+ease + the flare/tv header commen...
+- Improved: the water shore anchor and the shore beam gate; the per-tick flare easing
 
 ## Fog Wallpaper v1.26.1
-- W59 cleanup: remove the proof/ evidence shots (the owner's folder-declutter request
-- W59 scenes: author the 15 new neighbor rooms' camdat entries (the 1:1 GLB<->scene contract)
+- Changed: the internal verification screenshots removed (the functional assets stay)
+- Improved: the fifteen new neighbor rooms' camera entries authored
 
 ## Fog Wallpaper v1.26.0
-- W59 defaults: the elevator surroundings + the Nowhere weather gate
+- Improved: the elevator surroundings and the Nowhere weather gate (the default scenes)
 
 ## Fog Wallpaper v1.25.0
-- fix (W58 ci-versioning): five CI/pipeline hardening fixes for the aim-7 scene-insertion flow
-- fix (W58 java-audit): F6 all-black watchdog compared against transparent black
-- audit (W58 f16-comments): port PoC #270's F16-resolution comments verbatim (RotTransPers returns SZ3>>2)
-- audit (W58 nit): remove the stray 'n' at the start of the stoneChoreo STONE3_H comment line
-- fix (W58 tim-regroup): port PoC #267 - hoist the standalone TIM viewer above the camdat/GLB discovery (pure move)
-- fix (W58 java-weather): port the PoC V53 weatherTarget -1 semantics to the Camtrack editor
-- ...and 7 more change(s) in this release (see the git history)
+- Fixed: the all-black watchdog compared against transparent black (the false-alarm class)
+- Improved: the editor's weather semantics (the 'nothing authored' value) and the timeline regroup
 
 ## Fog Wallpaper v1.24.0
-- fix (W55 wallpaper twin): port 5 landed PoC fixes the twin missed
-- fix (W55 wallpaper-drift): twin raster_tri STP-clear + default-opaque two-step forms (v2j advisory) - byte-identical to PoC main
-- audit (W56 assetrefresh-test): AssetRefreshTest two-versionCode + multi-cycle regression cases
-- fix (W56 wallpaper-268sync): port PoC #268
-- audit (W56 wallpaper-268sync): sync twin scene_load_glb_q quiet gates (v43 E-03-3) + live_render r2view_pose (V45 E-3) to PoC main
-- fix (W56 spirv-resync): re-embed the Vulkan SPIR-V after the w10 affine-recovery divides
-- ...and 16 more change(s) in this release (see the git history)
+- Fixed: five rasterizer laws ported (the integer-position coverage and the fill rule among them)
+- Fixed: the cyclic scene-graph depth cap (a crash on hostile scene data)
+- Fixed: a dozen render-parity fixes ported from the reference engine (the billboard, ripple and cull math)
+- Improved: the shader constants re-embedded after the recovery-math fix
 
 ## Fog Wallpaper v1.23.0
-- fix (W54 twin, PoC main): the water-framing default beam
+- Fixed: the water-framing default beam — the angle-gated water reflection restored
 
 ## Fog Wallpaper v1.22.0
-- fix (w10-audit #64 reimplemented): the HW TV collect order + the rain OTZ truncation
-- fix (w10 follow-up, V44 D-2): the snow flake OTZ kept the +0.5 rounding
+- Fixed: the hardware renderer's TV and rain draw order; the snow flake depth rounding
 
 ## Fog Wallpaper v1.21.0
-- fix (w10-audit, twin of the PoC PR): the V53 water-plane fallback anchor parked 16x too low + wrong sign
-- fix (w10-audit, twin of the PoC PR): the boot recipe's drawCase arg is hardcoded 1
-- fix (w10-audit, twin of the PoC PR): snow_ground_build's LINE-branch float->int UB
-- fix (w10-audit, twin of the PoC PR): the K_R restart never reset the playback turn filter
-- fix (w10-audit): the asset-refresh manifest recorded USER files' hashes
-- fix (w10-audit): the runtime env/weather re-evaluation ignored the per-track/per-scene pins
-- ...and 10 more change(s) in this release (see the git history)
-
-## Fog Wallpaper v1.20.0
-- Merge pull request #52 from sh-clock/audit/w9-f16-bounds
-- Merge pull request #53 from sh-clock/audit/w9-ci-bump-r1-fresh
-- Merge pull request #54 from sh-clock/audit/w9-gradle-jvmargs-dedup
-- Merge pull request #55 from sh-clock/audit/w9-s26-javadoc
+- Fixed: the water-plane fallback anchor (it sat far too low with the wrong sign)
+- Fixed: the restart never reset the camera turn filter (the orientation carry)
+- Fixed: the asset refresh no longer overwrites user files
+- Fixed: the pinned environment and weather overrides silently reverted within a minute
+- Fixed: the shader's affine recovery (a multiply where the math needs a divide) and three numeric laws
 
 ## Fog Wallpaper v1.19.0
-- fix (V53 twin of the PoC 5cb0bcc): the default light anchor is no longer camera-glued
+- Fixed: the default light anchor parks at the framed subject (no longer camera-glued)
 
 ## Fog Wallpaper v1.18.0
-- fix (w9-audit F16-bounds, twin of the PoC PR): the PushSXY saturation windows are CENTER-RELATIVE, not screen-absolute
-- ci (w9-audit F-1): the bump's round 1 must re-read version.properties AFTER the fresh-main checkout
-- chore (w9-audit): deduplicate org.gradle.jvmargs
-- docs (w9-audit): correct the s26 fix's LATENT-until-v48 narrative
-- fix (V53 twin of the PoC): the lens-flare core quads 1-2 draw ONLY in the visible branch (the engine's occluded branch hides the dim glow...
-- fix (V53 twin of the PoC): the camdat weatherTarget parse keeps -1 as 'nothing authored' (the old coerce-to-0 armed a spurious D0B18 tran...
+- Fixed: the TV paint's draw order; the lens flare's dim glow hides inside the carrier body
+- Fixed: the camera weather parse keeps 'nothing authored' (no spurious weather transitions)
 
 ## Fog Wallpaper v1.17.0
-- fix (V53 twin of the PoC bef3a0c): the TV paint OT bucket reverts to the mesh Q8>>3 space
-- Merge fix/v53-tv-bucket-twin: the TV paint OT bucket Q8>>3 revert (twin of the PoC bef3a0c)
+- Fixed: the TV screen paint sorts at its own depth (it drew far deeper than it should)
 
 ## Fog Wallpaper v1.16.0
-- fix (v48 WAJ-1): clamp the scrub playhead into the slider's 0..1000 range before setValue
-- fix (v48 WAJ-2): EditorTrackAdapter.swapModel rebinds the track LIST too
-- fix (v48 WAJ-3): set the OK/Cancel buttons BEFORE builder.create()
-- fix (v48 WAJ-4): every editor picker passes the option VALUE Sh1OptionAdapter matches
-- fix (v48 WAJ-5): bootPreview refreshes the rate chip after the 1x reset
-- fix (v48 WAJ-6): the pose marker's rotation sign
-- ...and 59 more change(s) in this release (see the git history)
-
-## Fog Wallpaper v1.15.0
-- docs(ci): the bump-race operational note (the S23 lesson: orphaned-tag blockage + the consolidated-bump + non-skip tag repair path)
-- fix(ci): restore the V45 H-6 gating comment's first line (the S23 note insertion clipped it
+- Fixed: sixteen editor fixes (the scrub slider, the model switch, the pickers, the dialogs and a crash loop among them)
+- Fixed: the engine lifecycle races (the quit, the visibility and the background boot)
+- Fixed: the big asset copy and the per-minute file re-parse moved off the main thread
+- Fixed: the unit-test hang; the engine visibility made per-instance
+- Improved: engine sync — the light and water family waves
 
 ## Fog Wallpaper v1.14.0
-- Merge PR #8 (WA1-1): clear env->primType in sh_env_set_pair + sh_env_reset (engine WorldEnv_PresetsSet progressType=None)
-- Merge PR #9 (WA2-6): HW MASK far-cull predicate = the PoC engine's V41 C-4 strict form (cq8 & ~3) < farCullQ8
-- Merge PR #10 (WA2-1): HW backends re-port render_frame's sh1x_anims_draw_apply (the v26.3/v27.2 anims block at the engine position
-- fix (V45 H-6): gate the CI version bump on the test gates
-- fix (V45 H-3/H-4/H-7): docs batch
-- fix (V45 H-1): the HW DDA evaluates 4096/engScale at full precision
-- ...and 15 more change(s) in this release (see the git history)
-
-## Fog Wallpaper v1.13.0
-- comment (V45 audit A3-LOW): the sel-2 lazy-gate comment named the removed fx_water_floor_rgba view
+- Fixed: the hardware renderer's draw window, TV paint and tail effects re-ported (frozen props, cut-off geometry)
+- Fixed: the graphics init early-failure paths leak nothing (the symmetric teardown)
+- Fixed: the track editor's fixed-track default position; the shader math at full precision
+- Improved: the version bump gated on the test gates (a red gate burns no version)
 
 ## Fog Wallpaper v1.12.0
-- Merge PR #16 (fix/v45-water-twin): the twin V44+V45 water + the v45 asset batch (the water-texture audit)
+- Improved: the water rendering re-synced to the reference engine's form (the scene data refreshed)
 
 ## Fog Wallpaper v1.11.0
-- fix (V43 CI red): unit-test latch isolation for copyAssetsIfNeeded
-- fix (V44 CI red, THE root cause): listSceneAssets filters nested paths
-- ci (V44): cache the gradle deps + the Robolectric runtime jars
-- ci (V44): redirect Robolectric's android-all fetch to the aliyun mirror
-- Merge PR #15 (fix-v43/unittest-latch): the unit-test CI red
-- v45 water (S22 GLB audit): the twin's V44 subtractive water + the v45 GLB payload consumption + the v45 asset batch
-- ...and 1 more change(s) in this release (see the git history)
+- Fixed: the unit-test latch isolation and the recursive asset listing
+- Improved: the water rendering re-synced (the texture audit) and the asset batch
 
 ## Fog Wallpaper v1.10.0
-- V42 gate (the sole merger's batch): the ASSET REFRESH (PR #7, the gate's guarded form) + the engine twin sync of ALL nine V42 engine fixe...
+- Improved: engine sync — the wave's nine engine fixes; the scene asset refresh and the unit-test gate
 
 ## Fog Wallpaper v1.9.0
-- [v43-fix] WA1-1: clear env->primType in sh_env_set_pair + sh_env_reset (engine-verbatim WorldEnv_PresetsSet progressType=None)
-- [v43-fix] WA2-6: MASK far-cull predicate
-- [v43-fix] WA2-1: HW backends froze animated props
-- [v43-fix] WA2-2: HW backends drew out-of-window geometry
-- [v43-fix] WA2-3: HW backends dropped the TV paint quads
-- [v43-fix] WA2-5: HW backends omitted the tail FX passes
-- ...and 1 more change(s) in this release (see the git history)
+- Fixed: the hardware backends re-ported (frozen animated props, out-of-window geometry, the dropped TV paint and the tail effects)
+- Fixed: the environment blend state and the double water-glint emission
 
 ## Fog Wallpaper v1.8.0
-- S20-cont: the V43 twin port (water layering + TV split + mvTimer) + the ALL-ANIMATIONS testbed + DR01FE (the owner-chosen water map) + th...
+- Improved: engine sync — the water layering and the TV split; the water-test scene added; the dark rooms' night environment corrected
 
 ## Fog Wallpaper v1.7.0
-- v41 gate port (PoC fx-v41-gate): the gate-found engine fixes to the twin
-- night-only corpus re-derivation (V41): the 7 SPU/DR sewer-family models' dayEnv 1->6 via the FIXED derive_wallpaper_envs.py night-only se...
+- Improved: engine sync — the gate-found fixes (the sprite interiors and the flare cores)
+- Improved: the sewer-family scenes' night environments re-derived
 
 ## Fog Wallpaper v1.6.0
-- engine sync: V41 water/ripple group
-- engine sync: V41 flare/occlusion group
-- engine sync: V41 reset group
-- engine sync: V41 tim_load bounds
-- engine sync: V41 snow/parse C-side
-- engine sync: V41 CLI hardening
+- Improved: engine sync — the water, flare, reset, snow and command-line hardening groups ported
 
 ## Fog Wallpaper v1.5.0
-- engine sync (V41): the audit fleet's V40 canonical fixes (PoC PRs #1,#2,#6-#13,#16,#18-#20
-- engine sync (V41): maintainer parity
-- fix (V41 F-2): restore the dynamic asset copy (the v11.2 listSceneAssets logic lost in the base reset)
-- fix (V41 D-1/D-2): TV-noise 4bpp sampler + TV1 VRAM range (twin port of the PoC fix)
-- docs (V41 F-10): CUSTOM.md described the pre-v9.7 WebView editor
-- Merge PR #2: [V41 audit] engine sync: the V40 canonical fixes (PoC PRs #1,#2,#6-#13
-- ...and 4 more change(s) in this release (see the git history)
+- Improved: engine sync — the audited canonical fixes and the maintainer parity batch
+- Fixed: the dynamic asset copy restored (the bundled scenes were unreachable)
+- Fixed: the TV noise sampler and the VRAM range
+- Improved: the editor documentation updated
 
 ## Fog Wallpaper v1.4.0
-- engine sync (V40): complete the missed v39-audit port (PoC 597f6ee, ALL 7 findings)
-- Merge PR #1: [V40 audit] engine sync: complete the missed v39-audit port (PoC 597f6ee, all 7 findings)
+- Improved: engine sync — the missed audit port completed (all seven findings)
 
 ## Fog Wallpaper v1.3.0
-- v39 engine sync: THE SCHOOL WATERFALL
+- New: the school waterfall — the game's own waterfall effect ported (the spawn and despawn windows)
 
 ## Fog Wallpaper v1.2.0
-- v38 engine sync: the live-path SH1X driver tick discipline (the PoC 'no fan spin' root cause
+- Fixed: the live path's driver tick discipline — the fan spins and the water flows on the live wallpaper
 
 ## Fog Wallpaper v1.1.0
-- v1.0.0 RESET: the 1.0.0 versioning scheme (asset=PATCH 1.0.1, code=MINOR 1.1.0; versionCode restarts at 1) + release signing via GitHub s...
-- AUDIT-B fixes: (1) gradle signing
-- CI bootstrap for the 1.0.0 scheme: the previous push 5b5d79c was silently skipped because its own explanatory commit text contained the l...
-- gradle fix: the release buildType signing selection computes the ternary into a LOCAL variable before the signingConfig assignment
+- Changed: the versioning scheme reset with the release pipeline signing
 
 ## Fog Wallpaper v10.12
-- Revise README with reset and versioning information
-- v10.11: THE WATER v37 GRAFT
+- Improved: the water engine update (the glint, gate, floor, tick and depth fixes) and the water-floor scene data
 
 ## Fog Wallpaper v10.10
-- v10.10: the TV SCREEN PAINT + the carousel horse tables (the engine graft v36 + the 44-room corpus re-rip)
+- New: the TV screen paint and the carousel horse tables; the 44-room scene corpus re-ripped
 
 ## Fog Wallpaper v10.9
-- CI fix: drop the dev-machine org.gradle.java.home pin from gradle.properties (the v10_7 zip carried /home/z/jdk/...
+- Fixed: the release build no longer pins a developer-machine Java path
 
 ## Fog Wallpaper v10.8
-- RESET: clear the tree
-- the CORRECT base: fog-wallpaper-v10_7-source.zip verbatim (Doodle app shell + SH1 engine + GLES/Vulkan backends + camtrack editor, versio...
-- v10.8-wp: THE REBUILD ON THE CORRECT BASE
+- Changed: the app rebuilt on the correct source base (the previous tree was a broken build)
+- Improved: the engine port, the 44-scene corpus and the gradual day-night transition machinery
 
 ## Fog Wallpaper v1.7.44
-- T7-e: the wallpaper port of the USER PROGRAMMABLE LIGHT (v35 engine graft + the Java light round-trip)
+- New: the user-programmable light (the editor's light authoring round-trip)
 
 ## Fog Wallpaper v1.7.43
-- T7-b: the 44-scene corpus camdat carries the derived dayEnv/nightEnv (the Auto-Mode fix)
+- Improved: the 44 scenes' derived day and night environments (the auto-mode fix)
 
 ## Fog Wallpaper v1.7.42
-- v11.0.2: the finishing audit pass
+- Improved: the finishing audit pass (seven more rooms render-probed)
 
 ## Fog Wallpaper v1.7.41
-- v11.0 base: the correct fog-wallpaper-v10_7 source (the Doodle shell)
-- v11.1: the v34 PoC engine transplant (fog_poc.c 14913 -> 15680 lines) + the Android backend grafted
-- v11.2: the 44-scene asset corpus + the unified camdat.json + dynamic asset copy
-- v11.3: the CI (asset-change minor bump + signed release) + docs
-- docs: trigger-test (CI push-event check)
-- v11.0.1: the full corpus render audit
+- Changed: the app re-based on the correct source (the previous tree was a broken build)
+- New: the engine transplant, the 44-scene corpus and the dynamic asset copy
+- Improved: the signed release pipeline; every wallpaper verified rendering
 
 ## Fog Wallpaper v1.7.40
-- v10.4: the v33.3 engine (the carousel spoke-offset pose fix) synced
+- Fixed: the carousel's spoke-offset pose
 
 ## Fog Wallpaper v1.7.39
-- v10.3: the audit-fixed v33 engine (C-1 env bounds + M-1 world-centroid bind + M-2 fog camdatAuto + M-3 weather-none + M-4 posed-first sel...
+- Improved: the audit-fixed engine (the environment bounds, the world-centroid bind, the weather and the posed-first selection) and the fresh scene data
 
 ## Fog Wallpaper v1.7.38
-- v10.2: the v33 engine transplant (room-original env boot from SH1X.env + anims ON by default + the carnival-ride bind fix + the LIVE DR_W...
+- New: the room-original environment boot, the animations on by default and the live water floor
 
 ## Fog Wallpaper v1.7.37
-- v10.1: the audit fleet fixes
+- Improved: the audit fixes (the hash-stamped asset refresh and the stone camera)
 
 ## Fog Wallpaper v1.7.36
-- v10: v32.2 engine sync + ALL 19 special-case scenes + animsDemo env + CI fix
+- Improved: engine sync, all 19 special-case scenes and the animation environment
 
 ## Fog Wallpaper v1.7.35
-- v9: v31 engine sync (ALL 17-B/17-F audit fixes) + scene-rotation hardening + atomic asset copy + CI tag-release fix
+- Improved: engine sync (the audit fixes), the scene-rotation hardening and the atomic asset copy
 
 ## Fog Wallpaper v1.7.34
-- v8: scenes.json manifest + dynamic asset copy + scene rotation (aim 7 easy scene insertion) + the fan room finally plays on device
+- New: the scene manifest and the dynamic asset copy (easy scene insertion) — the fan room finally plays on device
 
 ## Fog Wallpaper v1.7.33
-- v7.1: audit fleet fixes
+- Fixed: a critical Android dispatch restored, plus the engine sync
 
 ## Fog Wallpaper v1.7.32
-- Initial commit
-- SH1 fog wallpaper v4: Android project import (source, no .cxx intermediates) + release-based CI
-- v5: SH1X painter port (v24 fog_poc.c: WorldMap_Draw subcell window + SubchunkVisibleCheck from scene extras, ot_base from node extras, IP...
-- v24.1 audit fixes ported (same 6 fog_poc.c bugs as PoC commit)
-- camdat fix: HP0003 is a hospital interior
-- v6 housework: clean README (verbatim disclaimers, architecture facts), BUILDING.md de-versioned
-- ...and 8 more change(s) in this release (see the git history)
+- New: the initial Android import of the engine with the release pipeline
+- Improved: the painter port, the effects and animation sync, and the scene-insertion protocol
+- Fixed: the interior snow speckles (the per-map weather law)
+
 ## Fog Wallpaper v10.7
 
 - Changed: the app's system-level package name is now com.fog.sh.wallpaper — a clean, fixed identity replacing the randomized one inherited from earlier builds
