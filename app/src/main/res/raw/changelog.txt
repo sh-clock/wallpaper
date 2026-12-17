@@ -1,3 +1,338 @@
+## Fog Wallpaper v1.82.0
+- New: five more cutscene character voices now play — the audio core and the device-side speaker scan refreshed
+
+## Fog Wallpaper v1.81.0
+- Improved: engine sync — the map animation tables, the cutscene light windows and the scene-file-first reads
+- Improved: the scene-data factory feed now reads the public reference releases
+
+## Fog Wallpaper v1.80.0
+- Fixed: cutscene voiceline volume follows the game's own per-line values (every line used to play at the default level)
+
+## Fog Wallpaper v1.79.0
+- New: the staged character data and the cutscene voiceline playback refreshed to the current engine form (the app's audio player follows it)
+- Fixed: every sampled voice now gets the game's own envelope shaping (the attack/decay/sustain/release curve)
+- Improved: the audio engine re-synced with the reference implementation (the voiceline input law included)
+
+## Fog Wallpaper v1.78.0
+- Changed: the release history is kept lean — only the newest releases stay listed
+
+## Fog Wallpaper v1.77.0
+- Improved: engine sync — the cutscene one-shot audio law and the character voicelines; six engine files re-carried
+
+## Fog Wallpaper v1.76.0
+- Improved: engine sync — the sound output stage and the audio window; the scene corpus refreshed to the current audio form
+
+## Fog Wallpaper v1.75.0
+- New: an audio volume slider in Settings
+
+## Fog Wallpaper v1.74.0
+- Improved: the background music layer law closed on device — the music now follows the game's own layer fade
+
+## Fog Wallpaper v1.73.0
+- Improved: engine sync — the background music layer law (the layer state, the fade and the mix multipliers)
+
+## Fog Wallpaper v1.72.0
+- Improved: engine sync — the cutscene audio stack, the host volume bus and the lifecycle
+
+## Fog Wallpaper v1.71.0
+- Fixed: the music track pool is released on every non-playing scene switch (no more leaked tracks)
+- Fixed: stale rain loops kept sounding after a scene switch — every old voice now stops
+- Fixed: the Spanish translation's plural form for the random-interval setting
+
+## Fog Wallpaper v1.70.1
+- Improved: the ten authored cutscene scenes now carry their audio blocks (the scene-data refresh)
+
+## Fog Wallpaper v1.70.0
+- Improved: the neighboring-room support scenes are merge-consumed — they never appear in the picker
+
+## Fog Wallpaper v1.69.0
+- Fixed: the build-time lint failure (the base plural forms for the 16-locale random-interval set)
+
+## Fog Wallpaper v1.68.0
+- Improved: engine sync — the drool render wiring, the camera and palette waves
+- Fixed: the ambient audio parity — every voice plays and the raw gain follows the game
+- Improved: the 62 room scenes re-staged with the audio-complete corpus (ambient beds, music, voices)
+
+## Fog Wallpaper v1.66.0
+- Fixed: the engine never boots a headless instance with zero live wallpapers (the restart guard)
+- Fixed: the import's file descriptor is closed (the document-size leak)
+
+## Fog Wallpaper v1.65.0
+- Improved: engine sync — the cutscene timer schedule and the skin-write rotation transpose fix
+
+## Fog Wallpaper v1.63.0
+- Fixed: the cutscene loader (a line-by-line audit, 30+ defects) and the end-of-cutscene letterbox retract
+- New: the game's own background music plays on the wallpaper
+- Improved: the scene font data staged; the smoke test learned the cutscene class
+
+## Fog Wallpaper v1.60.0
+- New: ambient scene audio — the game's ambient sound beds play in the wallpaper
+- New: an 'Opening (cutscene)' row at the top of the scene picker (the special cutscene mode)
+- Fixed: the cutscene frame bars, the character arms and the scene-graph reading (the glTF form)
+- Fixed: the asset copy and the per-minute file re-parse moved off the main thread
+- Improved: engine sync — the audio stack, the character playback and the scene corpus refresh
+
+## Fog Wallpaper v1.53.0
+- Fixed: the water effects ride the ordering-table walk (the hardware renderer build break)
+- Improved: the Android surface backend and its integration bridges restored and re-verified (the host-compile gate)
+
+## Fog Wallpaper v1.52.0
+- Fixed: the flashlight beam follows the character (the authentic forward beam — the caustic-ring water pool restored)
+
+## Fog Wallpaper v1.51.0
+- Improved: engine sync — the raster, the cutscene UI, the six-degree light and the brightness knob; the scene corpus refreshed
+
+## Fog Wallpaper v1.50.1
+- Improved: the scene corpus re-ripped (the camera data of all rooms refreshed)
+
+## Fog Wallpaper v1.50.0
+- Improved: engine sync — the whole wave ported (the ordering-table walk, the cull masks, the lens flare clamps)
+
+## Fog Wallpaper v1.49.0
+- Improved: engine sync — the acid, smoke and glass render passes, the fog veil and the weather particles
+- Improved: the 60-room scene corpus re-ripped; the dead thumbnails dropped (smaller app)
+- Fixed: half the fire particles' texels were dead; the hardware shader's recovery math and the fog veil brightness
+- Fixed: the camera and palette wave; the per-track lens flare
+
+## Fog Wallpaper v1.48.0
+- New: per-camera lens flare — the booted room's own camera carries its flare
+
+## Fog Wallpaper v1.47.0
+- Improved: engine sync — the fixed-angles schema split, the particle-blitter gates and the transform unit
+
+## Fog Wallpaper v1.46.0
+- Improved: engine sync — the weather none-parse gate, the fire accuracy and the 8-room corpus refresh
+
+## Fog Wallpaper v1.45.0
+- Fixed: the fire family accuracy (the second-tier flame cells and the spawn order) and the 'none' weather parse
+- Improved: the eight surgical scene animation refreshes
+
+## Fog Wallpaper v1.44.0
+- Improved: engine sync — the renderer and fire family (the near-clip stretch, the billboard anchors, the sprite alignment)
+- Improved: the map data sync (the events, spawns, points and triggers of all rooms)
+
+## Fog Wallpaper v1.43.3
+- Improved: the room-camera corpus corrected (the collision-extent filter and the facing fixes)
+
+## Fog Wallpaper v1.43.2
+- Improved: the water-add parse re-expressed to the reference form (no behavior change); the scene's prop animations refreshed
+
+## Fog Wallpaper v1.43.1
+- Improved: the scene map-data blocks staged
+
+## Fog Wallpaper v1.43.0
+- Improved: the weather compile gate (which rooms get which particle family) and the room environment refresh
+
+## Fog Wallpaper v1.42.3
+- Improved: the per-track weather joins the environment gate; the chase-camera corpus corrected
+
+## Fog Wallpaper v1.42.2
+- Fixed: one Nowhere scene's day/night pair (the nightmare-only rule)
+
+## Fog Wallpaper v1.42.1
+- Improved: the room-camera refresh (the fixed-point grid)
+
+## Fog Wallpaper v1.42.0
+- Improved: the room-camera refresh and the auto camera-data legacy gates
+
+## Fog Wallpaper v1.41.0
+- Improved: engine sync — the camera dispatch, the quantization and the legacy environment gates; the room-camera refresh
+
+## Fog Wallpaper v1.40.0
+- Fixed: the fixed-camera aim (the degenerate eye-equals-watch case) and the camera parse hardening
+- Fixed: an explicit camera data file no longer folds its environment over the room's own
+
+## Fog Wallpaper v1.39.0
+- Improved: the hardware renderer's gates re-ported from the fixed software engine (the mask, subcell and mesh forms)
+- Improved: the additive water surfaces (the water-add render arm)
+
+## Fog Wallpaper v1.38.0
+- New: the fixed room cameras — the game's own camera tables now drive the boot (the scene corpus refreshed)
+
+## Fog Wallpaper v1.36.0
+- Improved: the engine source split fallout repaired (the build scripts and the stale references)
+
+## Fog Wallpaper v1.35.0
+- Changed: the engine source split into its component files (the build regenerated; no behavior change)
+
+## Fog Wallpaper v1.34.0
+- Fixed: hostile scene data with extreme vertices no longer overflows the depth math (the saturation family)
+
+## Fog Wallpaper v1.33.0
+- Improved: the hardware renderer's splash depth snapshot (the gate family port continued)
+
+## Fog Wallpaper v1.32.0
+- Fixed: no rain in Nowhere — the nightmare scenes' boot weather is masked at the load layer
+
+## Fog Wallpaper v1.31.0
+- Fixed: hostile scene data with cyclic scene graphs no longer hangs the loader (the cycle cut)
+
+## Fog Wallpaper v1.30.0
+- Improved: engine sync — the depth saturation, the fixed-point and the snow color paths
+- Improved: the room corpus refreshed to the current emission contract (the environment flags re-derived)
+- Fixed: the snow's colored path and the particle quantization
+
+## Fog Wallpaper v1.29.0
+- Fixed: the hardening family (the signed shifts and the file-read bounds)
+- Improved: the release integrity watchdog (a failed build no longer leaves a tag)
+
+## Fog Wallpaper v1.28.0
+- Improved: engine sync — twelve engine-bug families ported; the scene corpus refreshed
+
+## Fog Wallpaper v1.27.0
+- Improved: the water shore anchor and the shore beam gate; the per-tick flare easing
+
+## Fog Wallpaper v1.26.1
+- Changed: the internal verification screenshots removed (the functional assets stay)
+- Improved: the fifteen new neighbor rooms' camera entries authored
+
+## Fog Wallpaper v1.26.0
+- Improved: the elevator surroundings and the Nowhere weather gate (the default scenes)
+
+## Fog Wallpaper v1.25.0
+- Fixed: the all-black watchdog compared against transparent black (the false-alarm class)
+- Improved: the editor's weather semantics (the 'nothing authored' value) and the timeline regroup
+
+## Fog Wallpaper v1.24.0
+- Fixed: five rasterizer laws ported (the integer-position coverage and the fill rule among them)
+- Fixed: the cyclic scene-graph depth cap (a crash on hostile scene data)
+- Fixed: a dozen render-parity fixes ported from the reference engine (the billboard, ripple and cull math)
+- Improved: the shader constants re-embedded after the recovery-math fix
+
+## Fog Wallpaper v1.23.0
+- Fixed: the water-framing default beam — the angle-gated water reflection restored
+
+## Fog Wallpaper v1.22.0
+- Fixed: the hardware renderer's TV and rain draw order; the snow flake depth rounding
+
+## Fog Wallpaper v1.21.0
+- Fixed: the water-plane fallback anchor (it sat far too low with the wrong sign)
+- Fixed: the restart never reset the camera turn filter (the orientation carry)
+- Fixed: the asset refresh no longer overwrites user files
+- Fixed: the pinned environment and weather overrides silently reverted within a minute
+- Fixed: the shader's affine recovery (a multiply where the math needs a divide) and three numeric laws
+
+## Fog Wallpaper v1.19.0
+- Fixed: the default light anchor parks at the framed subject (no longer camera-glued)
+
+## Fog Wallpaper v1.18.0
+- Fixed: the TV paint's draw order; the lens flare's dim glow hides inside the carrier body
+- Fixed: the camera weather parse keeps 'nothing authored' (no spurious weather transitions)
+
+## Fog Wallpaper v1.17.0
+- Fixed: the TV screen paint sorts at its own depth (it drew far deeper than it should)
+
+## Fog Wallpaper v1.16.0
+- Fixed: sixteen editor fixes (the scrub slider, the model switch, the pickers, the dialogs and a crash loop among them)
+- Fixed: the engine lifecycle races (the quit, the visibility and the background boot)
+- Fixed: the big asset copy and the per-minute file re-parse moved off the main thread
+- Fixed: the unit-test hang; the engine visibility made per-instance
+- Improved: engine sync — the light and water family waves
+
+## Fog Wallpaper v1.14.0
+- Fixed: the hardware renderer's draw window, TV paint and tail effects re-ported (frozen props, cut-off geometry)
+- Fixed: the graphics init early-failure paths leak nothing (the symmetric teardown)
+- Fixed: the track editor's fixed-track default position; the shader math at full precision
+- Improved: the version bump gated on the test gates (a red gate burns no version)
+
+## Fog Wallpaper v1.12.0
+- Improved: the water rendering re-synced to the reference engine's form (the scene data refreshed)
+
+## Fog Wallpaper v1.11.0
+- Fixed: the unit-test latch isolation and the recursive asset listing
+- Improved: the water rendering re-synced (the texture audit) and the asset batch
+
+## Fog Wallpaper v1.10.0
+- Improved: engine sync — the wave's nine engine fixes; the scene asset refresh and the unit-test gate
+
+## Fog Wallpaper v1.9.0
+- Fixed: the hardware backends re-ported (frozen animated props, out-of-window geometry, the dropped TV paint and the tail effects)
+- Fixed: the environment blend state and the double water-glint emission
+
+## Fog Wallpaper v1.8.0
+- Improved: engine sync — the water layering and the TV split; the water-test scene added; the dark rooms' night environment corrected
+
+## Fog Wallpaper v1.7.0
+- Improved: engine sync — the gate-found fixes (the sprite interiors and the flare cores)
+- Improved: the sewer-family scenes' night environments re-derived
+
+## Fog Wallpaper v1.6.0
+- Improved: engine sync — the water, flare, reset, snow and command-line hardening groups ported
+
+## Fog Wallpaper v1.5.0
+- Improved: engine sync — the audited canonical fixes and the maintainer parity batch
+- Fixed: the dynamic asset copy restored (the bundled scenes were unreachable)
+- Fixed: the TV noise sampler and the VRAM range
+- Improved: the editor documentation updated
+
+## Fog Wallpaper v1.4.0
+- Improved: engine sync — the missed audit port completed (all seven findings)
+
+## Fog Wallpaper v1.3.0
+- New: the school waterfall — the game's own waterfall effect ported (the spawn and despawn windows)
+
+## Fog Wallpaper v1.2.0
+- Fixed: the live path's driver tick discipline — the fan spins and the water flows on the live wallpaper
+
+## Fog Wallpaper v1.1.0
+- Changed: the versioning scheme reset with the release pipeline signing
+
+## Fog Wallpaper v10.12
+- Improved: the water engine update (the glint, gate, floor, tick and depth fixes) and the water-floor scene data
+
+## Fog Wallpaper v10.10
+- New: the TV screen paint and the carousel horse tables; the 44-room scene corpus re-ripped
+
+## Fog Wallpaper v10.9
+- Fixed: the release build no longer pins a developer-machine Java path
+
+## Fog Wallpaper v10.8
+- Changed: the app rebuilt on the correct source base (the previous tree was a broken build)
+- Improved: the engine port, the 44-scene corpus and the gradual day-night transition machinery
+
+## Fog Wallpaper v1.7.44
+- New: the user-programmable light (the editor's light authoring round-trip)
+
+## Fog Wallpaper v1.7.43
+- Improved: the 44 scenes' derived day and night environments (the auto-mode fix)
+
+## Fog Wallpaper v1.7.42
+- Improved: the finishing audit pass (seven more rooms render-probed)
+
+## Fog Wallpaper v1.7.41
+- Changed: the app re-based on the correct source (the previous tree was a broken build)
+- New: the engine transplant, the 44-scene corpus and the dynamic asset copy
+- Improved: the signed release pipeline; every wallpaper verified rendering
+
+## Fog Wallpaper v1.7.40
+- Fixed: the carousel's spoke-offset pose
+
+## Fog Wallpaper v1.7.39
+- Improved: the audit-fixed engine (the environment bounds, the world-centroid bind, the weather and the posed-first selection) and the fresh scene data
+
+## Fog Wallpaper v1.7.38
+- New: the room-original environment boot, the animations on by default and the live water floor
+
+## Fog Wallpaper v1.7.37
+- Improved: the audit fixes (the hash-stamped asset refresh and the stone camera)
+
+## Fog Wallpaper v1.7.36
+- Improved: engine sync, all 19 special-case scenes and the animation environment
+
+## Fog Wallpaper v1.7.35
+- Improved: engine sync (the audit fixes), the scene-rotation hardening and the atomic asset copy
+
+## Fog Wallpaper v1.7.34
+- New: the scene manifest and the dynamic asset copy (easy scene insertion) — the fan room finally plays on device
+
+## Fog Wallpaper v1.7.33
+- Fixed: a critical Android dispatch restored, plus the engine sync
+
+## Fog Wallpaper v1.7.32
+- New: the initial Android import of the engine with the release pipeline
+- Improved: the painter port, the effects and animation sync, and the scene-insertion protocol
+- Fixed: the interior snow speckles (the per-map weather law)
+
 ## Fog Wallpaper v10.7
 
 - Changed: the app's system-level package name is now com.fog.sh.wallpaper — a clean, fixed identity replacing the randomized one inherited from earlier builds
