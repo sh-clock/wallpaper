@@ -85,22 +85,31 @@ if [ -n "$POC_GLBS_TAG" ]; then
         exit 0
     fi
 else
-    REL_JSON="$(api "repos/$POC_REPO/releases?per_page=20" 2>/dev/null || true)"
+    REL_JSON="$(api "repos/$POC_REPO/releases?per_page=100" 2>/dev/null || true)"
     if [ -z "$REL_JSON" ]; then
         warn "no releases readable in $POC_REPO with this PAT - feed skipped (committed assets); if the PAT is valid this is a transient API failure - re-run the job"
         exit 0
     fi
-    # the newest release CARRYING a sh1-glbs-full asset (the plain /latest
-    # release may predate the factory packaging)
+    # W116: the PoC corpus now lives on the glbc-<fp> TOOLCHAIN-CACHE
+    # release (regenerated only when the converters change; the per-version
+    # releases no longer attach the 957MB corpus zip). Prefer the NEWEST
+    # glbc- release carrying sh1-glbs-full-*.zip; fall back to any release
+    # carrying it (the pre-W116 per-version attachments).
     REL_JSON="$(printf '%s' "$REL_JSON" | python3 -c '
 import json, sys
 rels = json.load(sys.stdin)
-for r in rels:
-    if any(a.get("name", "").startswith("sh1-glbs-full-") for a in r.get("assets", [])):
-        sys.stdout.write(json.dumps(r)); break
+cache = [r for r in rels if r.get("tag_name", "").startswith("glbc-")]
+other = [r for r in rels if not r.get("tag_name", "").startswith("glbc-")]
+for group in (cache, other):
+    for r in group:
+        if any(a.get("name", "").startswith("sh1-glbs-full-") for a in r.get("assets", [])):
+            sys.stdout.write(json.dumps(r)); break
+    else:
+        continue
+    break
 ')"
     if [ -z "$REL_JSON" ]; then
-        warn "no release in the last 20 of $POC_REPO carries a sh1-glbs-full-*.zip asset yet - feed skipped (committed assets); the factory packaging lands with the PoC's next release"
+        warn "no release in the last 100 of $POC_REPO carries a sh1-glbs-full-*.zip asset yet - feed skipped (committed assets); the factory cache lands with the PoC's next toolchain build"
         exit 0
     fi
 fi
