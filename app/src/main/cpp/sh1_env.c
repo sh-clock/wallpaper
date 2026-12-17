@@ -1037,7 +1037,9 @@ static int sh_light_query_pos(const ShEnv *env, int posX, int posY, int posZ) {
  *   UNR  = UNRDivide(H=16, SZ3)
  *   sxC  = clamp((Sx >> 16), -1024, 1023) + 1024   (s16 DVECTOR store)
  *   syC  = clamp((Sy >> 16), -1024, 1023) + 1024
- *   dp   = clamp((UNR*DQA + 0) >> 12, 0, 0x7FFF)   (stdp = IR0)
+ *   dp   = clamp((UNR*DQA + 0) >> 12, 0, 0x1000)   (stdp = IR0 — see the
+ *         v8 CORRECTION note at the code: DuckStation TruncateAndSetIR<0>
+ *         saturates IR0 to [0, 0x1000], not 0x7FFF)
  * value = ((sxC*syC) + syC*(dp>>4)) >> 5;  -= 16; clamp >= 0;
  *         += field_20 >> 5 (worldLightIntensity ambient);
  *         += min((sxC>>1) + (dp>>2), 48);

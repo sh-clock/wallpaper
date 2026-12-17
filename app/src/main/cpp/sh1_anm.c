@@ -875,6 +875,26 @@ static const struct { const char *dms; const char *chara; } ANM_DMS_NAMES[] = {
     { "DOC1", "GhostDoctor" },  /* HIDDEN1 (map7_s02_2.c:2071, Chara_GhostDoctor :1825) */
     { "DOC2", "GhostDoctor" },  /* HIDDEN1 (map7_s02_2.c:2072, Chara_GhostDoctor :1825) */
     { "BFLA", "Flauros" },      /* AMUSE2 (map6_s04_2.c:3244 "BFLAU"'s first-4) */
+    /* W112-B (the lighting agent's Cause B — the deterministic
+     * black-speck/missing-actor class): eight MORE live roster names
+     * the drivers query. An unbound instance keeps its memset-zero
+     * posQ12 (the origin, ~100 m off-room) — the actor renders as an
+     * invisible black speck (GARAGE1's KAU measured at D=(-26139,
+     * -456,4921) Q8 = 102 m from the light, L=0). Every row grounded
+     * in its own Dms_CharacterTransformGet call + CHARA_FILE_INFOS:
+     * Kaufmann :46, MonsterCybil :32, Parasite :51, AirScreamer :10.
+     * ADOOR is deliberately NOT mapped — it drives g_WorldObject_Door
+     * (map7_s01_2.c:559), not a chara model. */
+    { "KAU",  "Kaufmann" },    /* GARAGE1/HIDDEN1/LAST3 et al (map5_s02_2.c:835,
+                                 * map5_s03_2.c:593, map7_s02_2.c:2070,
+                                 * map7_s03_3.c:5209, map3_s00_2.c:458) */
+    { "MSB",  "MonsterCybil" },/* AMUSE1 (map6_s04_2.c:2125/:2408/:2703-2704) */
+    { "ICU",  "Parasite" },    /* AMUSE1 (map6_s04_2.c:2704) */
+    { "ARSIA","Alessa" },      /* AMUSE2 (map6_s04_2.c:3221 "ARSIA") */
+    { "SFLAU","Flauros" },     /* AMUSE2 (map6_s04_2.c:3230/:3234, the
+                                 * g_WorldObject_SFlauros) */
+    { "BIRD", "AirScreamer" }, /* the town flybys (map0_s01_events.c:751) */
+    { "CAT",  "Cat" },          /* map1_s01.c:1013 */
     { NULL, NULL }
 };
 /* e_CharaId (chara.h:69-125) — the full roster (W110: the corpus is now
@@ -1921,10 +1941,20 @@ static int sh1_chara_add(const char *glbPath, const char *anmPath,
     }
     /* bind the render target AFTER the last merge (per instance: every
      * instance owns its own slice base — a shared per-chara base would
-     * collapse all instances onto the last slice) */
-    for (int i = 0; i < instances; i++) {
-        AnmCharaInst *inst = &g_anmInsts[firstInst + i];
-        inst->sceneVerts = dst->verts;
+     * collapse all instances onto the last slice).
+     * W112 (the AMUSE1 heap-use-after-free): EVERY scene_merge call in
+     * this add realloc()s dst->verts (src/sh1_sh1x_ot.c:610) — so a
+     * SECOND chara add (the DMS roster's multi-actor auto-bind: the first
+     * add's HERO, then the roster chara) moves the buffer under the
+     * FIRST add's already-bound instances: their cached sceneVerts
+     * points into the freed block and the very next anm_inst_skin_write
+     * writes to freed memory (ASan: heap-use-after-free at :1395 via
+     * sh1_chara_tick -> playback_step). Rebind EVERY live instance here,
+     * not just this add's own: the per-instance slice base
+     * (sceneVertBase, recorded pre-merge) is an INDEX into the array —
+     * realloc preserves the contents — only the raw pointer goes stale. */
+    for (int i = 0; i < g_anmInstCount; i++) {
+        g_anmInsts[i].sceneVerts = dst->verts;
     }
     if (getenv("FOGPOC_CHARA_TRACE")) {
         /* V46-F1 (A1-F3): a merged scene with fewer than 8 items made
