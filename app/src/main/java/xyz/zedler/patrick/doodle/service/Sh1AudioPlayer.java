@@ -1050,7 +1050,14 @@ final class Sh1AudioPlayer {
    *  check), start the clock at now, post the first scheduler pass */
   private static void armBgmSong(BgmSong song, String kdt) {
     synchronized (sBgmLock) {
+      /* W117 (W2-D): a new song flushes any in-flight stop fade — the
+       * engine's song change waits for the fade, then Sd_BgmSet; the C
+       * twin's start silences the old voices immediately (the same end
+       * state on its own clock domain, sh1_bgm.c's W2-D comment). The
+       * stopBgmLocked here may itself arm a fade for the old ARMED song
+       * — flush it too: the new start silences the old outright. */
       stopBgmLocked();
+      finishBgmFadeLocked();
       long now = SystemClock.uptimeMillis();
       song.wallBase = now;
       song.songBase = 0.0;
@@ -1069,6 +1076,22 @@ final class Sh1AudioPlayer {
             ? ", layer law armed (fade " + song.layerFade + "/s)"
             : ""));
   }
+
+  /** W117 (W2-D): the BGM stop-fade state — the fading song (the pool
+   *  sounds on under the ramping master), the fade's start master and
+   *  clock, and the pass runnable (30 ms = 2 engine updates per step;
+   *  the looper is process-lifetime, the runnable cannot orphan) */
+  private static final double BGM_STOP_RATE_PER_S = 1.875; // Q7(1/32) * 60 Hz
+  private static final long BGM_STOP_FADE_MS = 30L;
+  private static BgmSong sBgmFading = null;
+  private static double sBgmFadeMaster0 = 0.0;
+  private static long sBgmFadeStartMs = 0L;
+  private static final Runnable sBgmFadePass = new Runnable() {
+    @Override
+    public void run() {
+      bgmFadePassStep();
+    }
+  };
 
   /** the scheduler looper — lazy, process-lifetime (the bed's own
    *  executor pattern: created on the first armed song, never quit) */
@@ -1522,6 +1545,70 @@ final class Sh1AudioPlayer {
     }
     sBgm = null;
     song.live.clear();
+    song.events.clear();
+    /* W117 (the W2-D engine law, sd_call.c:739-754): the BGM stop is a
+     * FADE — the engine decrements the ABSOLUTE master volumeBgmToSet by
+     * Q7(1/32) per 60 Hz task update (4/128 -> 1.875/s in the 0..1
+     * domain) and only hard-stops at <= 0 (Sd_BgmStopStep). The old
+     * instant pause+release cut every stop dead (the scene switch, the
+     * audio-off) where the engine ramps the song out (~0.17 s from the
+     * 40/128 default master; ~0.53 s at full). The schedule dies NOW
+     * (the events/live clears above); the POOL keeps sounding under the
+     * ramping master and releases at 0. */
+    sBgmFading = song;
+    sBgmFadeMaster0 = Math.max(sMasterVol, 0.0);
+    sBgmFadeStartMs = SystemClock.elapsedRealtime();
+    if (sBgmFadeMaster0 <= 0.0 || sBgmHandler == null) {
+      finishBgmFadeLocked();   /* a silent master (or no looper yet): the hard form */
+      return;
+    }
+    sBgmHandler.removeCallbacks(sBgmFadePass);
+    sBgmHandler.postDelayed(sBgmFadePass, BGM_STOP_FADE_MS);
+  }
+
+  /** the W2-D fade's per-step master: max(0, master0 - 1.875*t) — the
+   *  engine's absolute-volume ramp (volumeBgmToSet -= Q7(1/32) per 60 Hz
+   *  update), sampled on the fade pass's own clock */
+  private static void bgmFadePassStep() {
+    synchronized (sBgmLock) {
+      BgmSong song = sBgmFading;
+      if (song == null) {
+        return;
+      }
+      double t = (SystemClock.elapsedRealtime() - sBgmFadeStartMs) / 1000.0;
+      double master = sBgmFadeMaster0 - BGM_STOP_RATE_PER_S * t;
+      if (master <= 0.0) {
+        finishBgmFadeLocked();
+        return;
+      }
+      for (int p = 0; p < song.pool.size(); p++) {
+        BgmTrack tone = song.pool.get(p);
+        try {
+          tone.track.setVolume((float) (tone.lastGain * master
+              * bgmVoiceLayerGainLocked(song, tone.lastChannel)));
+        } catch (IllegalStateException ignored) {
+          /* already stopped — the release below will take it */
+        }
+      }
+      if (sBgmHandler != null) {
+        sBgmHandler.postDelayed(sBgmFadePass, BGM_STOP_FADE_MS);
+      } else {
+        finishBgmFadeLocked();
+      }
+    }
+  }
+
+  /** the fade's hard end (master <= 0) — the engine's Sd_BgmStopStep
+   *  (vol 0 + SdSeqStop): pause + release the pool. Also the flush a
+   *  NEW arm runs (the C twin's song-change law: the new start silences
+   *  the old voices immediately — the same end state on this clock
+   *  domain, sh1_bgm.c's W2-D comment) */
+  private static void finishBgmFadeLocked() { /* under sBgmLock */
+    BgmSong song = sBgmFading;
+    sBgmFading = null;
+    if (song == null) {
+      return;
+    }
     for (BgmTrack tone : song.pool) {
       try {
         tone.track.pause();
@@ -1530,7 +1617,6 @@ final class Sh1AudioPlayer {
       tone.track.release();
     }
     song.pool.clear();
-    song.events.clear();
   }
 
   /* ---- W111: the CHARA XA VOICELINE scheduler (the engine-observed
