@@ -741,11 +741,10 @@ static int   g_userLightRotGlbDefault = 0; /* W54: 1 = the rot is ONLY the GLB's
                                       * engine lightRotation copy) — NOT a
                                       * creative authoring; the water-framing
                                       * default beam may override it */
-/* W114 (the PoC's W113 R7 fix A): the DMS L_IN aim is an AUTHORED rotation
- * (the driver writes lightRotation, effects.c:211-219) — the takeover
- * clears the GLB-default flag so the beam follows the authored aim instead
- * of the fixed SH_LIGHT_DIR_CAM_Q12 constant (the pitch-black NURSE2
- * class). */
+/* W113 (R7 fix A): the DMS L_IN aim is an AUTHORED rotation (the driver
+ * writes lightRotation, effects.c:211-219) — the takeover clears the
+ * GLB-default flag so the beam follows the authored aim instead of the
+ * fixed SH_LIGHT_DIR_CAM_Q12 constant (the pitch-black NURSE2 class). */
 void sh1_user_light_rot_glb_default_set(int v) { g_userLightRotGlbDefault = v; }
 
 static float g_userLightRot[3] = { -15.0f, 0.0f, 0.0f };  /* pitch,yaw,roll */

@@ -88,6 +88,46 @@ static struct {
     int   line;                /* the boot g_userLightLine                 */
 } s_cutLightBoot = { 0, 0, { 0, 0, 0 }, { -15.0f, 0.0f, 0.0f }, 0, 0 };
 
+/* B4-F4: the boot-light restore, exported for the disarm/re-arm/restart
+ * sites in sh1_main.c — restores the snapshotted boot resolution and
+ * clears the armed flag (the DMS light only lives while the cutscene
+ * runs; the old restore keyed on `p->ended` alone, which never fired for
+ * the driver files before the B3-F1 end fix and never fired at all
+ * after a disarm) */
+void sh1_cutscene_light_restore(void) {
+    if (!s_cutLightBoot.armed) return;
+    s_cutLightBoot.armed = 0;
+    g_userLightMode   = s_cutLightBoot.mode;
+    g_userLightHasRot = s_cutLightBoot.hasRot;
+    g_userLightLine   = s_cutLightBoot.line;
+    for (int i = 0; i < 3; i++) {
+        g_userLightWorld[i] = s_cutLightBoot.world[i];
+        g_userLightRot[i]   = s_cutLightBoot.rot[i];
+    }
+}
+
+/** One cutscene frame's light: sample the DMS LIGH/L_IN pair and drive the
+ *  6-DOF user light exactly like the map drivers (map7_s01_2.c:450-454):
+ *  position <- the LIGH entry (the NULL-bone world-light mode, the engine
+ *  mode 1); aim <- the VERBATIM -ratan2/ratan2 pair in the same Q3.12
+ *  domain func_8003F4DC consumes (the "Q12-angle Custom-branch aim" —
+ *  the angle-distinction beam, sh_light_dir_from_rot). The engine frame is
+ *  Y-down Q12 meters; the userLight carrier is glTF (x, -y, -z) meters
+ *  and degrees.
+ *
+ * W114 (TASK-2): the per-driver LIGH WINDOW table — the decomp sweep of
+ * EVERY map-overlay driver that takes over the cutscene light (every
+ * Dms_CharacterTransformGet(&g_SysWork.lightPosition, ..., "LIGHT") site
+ * across the src/maps tree — 17 sites, NURSE2's twin overlays counted
+ * once): each driver writes the light ONLY inside its own case block's
+ * timer window, and the LIGH-carrying DMS files whose drivers NEVER
+ * sample the light must NOT arm at all (the old whole-window default
+ * armed them for the whole playback). 26 rip DMS files carry a LIGH
+ * entry; 18 of them have a driver that writes the light — the windows
+ * below, verbatim rows; the other 8 (NURSE1, KITCHEN1, LOOKAR, ENDAA,
+ * ENDBA, ENDBB, ENDAB, ENDC) never arm (their drivers set only
+ * lightIntensity constants, never lightPosition from the DMS — e.g.
+ * LOOKAR's func_800E558C, map6_s04_2.c:3254+, only lightIntensity). */
 typedef struct {
     int lo, hi;             /* ONE verbatim window (timer rows) */
 } Sh1CutLightRange;
@@ -172,7 +212,6 @@ static const Sh1CutLightWin s_cutLightWins[] = {
     { "LAST5",   { { 0, SH1_CUTLIGH_HI_INF } }, 1 },
 };
 
-
 /* the window table lookup: the DMS's upper-cased base name.  NULL = the
  * file's driver NEVER writes the DMS light (NURSE1, KITCHEN1, LOOKAR,
  * ENDAA, ENDBA, ENDBB, ENDAB, ENDC — the decomp sweep found no LIGHT
@@ -206,24 +245,6 @@ static const Sh1CutLightWin *cutlight_win_for(const char *dmsPath)
     return NULL;
 }
 
-/* B4-F4: the boot-light restore, exported for the disarm/re-arm/restart
- * sites in sh1_main.c — restores the snapshotted boot resolution and
- * clears the armed flag (the DMS light only lives while the cutscene
- * runs; the old restore keyed on `p->ended` alone, which never fired for
- * the driver files before the B3-F1 end fix and never fired at all
- * after a disarm) */
-void sh1_cutscene_light_restore(void) {
-    if (!s_cutLightBoot.armed) return;
-    s_cutLightBoot.armed = 0;
-    g_userLightMode   = s_cutLightBoot.mode;
-    g_userLightHasRot = s_cutLightBoot.hasRot;
-    g_userLightLine   = s_cutLightBoot.line;
-    for (int i = 0; i < 3; i++) {
-        g_userLightWorld[i] = s_cutLightBoot.world[i];
-        g_userLightRot[i]   = s_cutLightBoot.rot[i];
-    }
-}
-
 /* W114: the light trace — the FOGPOC_LIGHTTRACE harness (the FOGPOC_
  * CUTTRACE precedent): the arm / window-exit / restore transitions and
  * the never-armed verdicts, one line each (the per-tick spam would be
@@ -233,24 +254,10 @@ static int cutlight_trace_on(void) {
     return e && e[0] && e[0] != '0';
 }
 
-/** One cutscene frame's light: sample the DMS LIGH/L_IN pair and drive the
- *  6-DOF user light exactly like the map drivers (map7_s01_2.c:450-454):
- *  position <- the LIGH entry (the NULL-bone world-light mode, the engine
- *  mode 1); aim <- the VERBATIM -ratan2/ratan2 pair in the same Q3.12
- *  domain func_8003F4DC consumes (the "Q12-angle Custom-branch aim" —
- *  the angle-distinction beam, sh_light_dir_from_rot). The engine frame is
- *  Y-down Q12 meters; the userLight carrier is glTF (x, -y, -z) meters
- *  and degrees. */
 static void sh1_cutscene_light_tick(Sh1DmsPlayer *p)
 {
     int32_t lp[3], lr[3], li[3], aim[3];
     int have = sh1_dms_light_sample(p, lp, lr, li);
-    /* W114-P1 (the full LIGH window table, the PoC's W113 R7 follow-up):
-     * every LIGH-carrying DMS arms the DMS light ONLY inside its own
-     * driver's window rows (the verbatim Event_CutsceneTimerAdvance
-     * phases); the 8 never-arm files (their drivers never sample the
-     * DMS light) arm nowhere. The old NURSE2-only hardcode armed every
-     * other LIGH file for its whole timeline. */
     const Sh1CutLightWin *w = cutlight_win_for(p->dms.path);
     int tmu = (int)(p->timerQ12 >> 12);
     int inWin = 0;
@@ -278,6 +285,10 @@ static void sh1_cutscene_light_tick(Sh1DmsPlayer *p)
                 s_cutLightBoot.world[i] = g_userLightWorld[i];
                 s_cutLightBoot.rot[i]   = g_userLightRot[i];
             }
+            if (cutlight_trace_on())
+                printf("[light] %s row %d: armed — the LIGH/L_IN pair "
+                       "drives the light (the driver's own window)\n",
+                       p->dms.path, tmu);
         }
         /* the engine's NULL-bone-coord path (Gfx_FlashlightPositionUpdate
          * coord1==NULL, bodyprog_80055028.c:244-275): the raw world pose  */
@@ -289,23 +300,30 @@ static void sh1_cutscene_light_tick(Sh1DmsPlayer *p)
         if (have & 2) {
             sh1_dms_light_aim(lp, li, aim);
             g_userLightHasRot  = 1;
-            /* W114 (the PoC's W113 R7 fix A): the driver WRITES
-             * lightRotation here (the effects.c:211-219 class) — an
-             * AUTHORED aim, not the GLB default; without clearing the
-             * flag the beam fell back to the fixed SH_LIGHT_DIR_CAM_Q12
-             * -15 deg constant and every per-vertex light computed
-             * below the engine's <8 cliff = the pitch-black NURSE2
-             * frame class. */
+            /* W113 (R7 fix A): the driver WRITES lightRotation here (the
+             * effects.c:211-219 class) — an AUTHORED aim, not the GLB
+             * default; without clearing the flag the beam fell back to
+             * the fixed SH_LIGHT_DIR_CAM_Q12 -15 deg constant and every
+             * per-vertex light computed below the engine's <8 cliff =
+             * the pitch-black NURSE2 frame class. */
             sh1_user_light_rot_glb_default_set(0);
             g_userLightRot[0] = (float)aim[0] * 360.0f / 4096.0f;
             g_userLightRot[1] = (float)aim[1] * 360.0f / 4096.0f;
             g_userLightRot[2] = 0.0f;   /* lightRotation.vz = 0 (the driver form) */
         }
     } else if (s_cutLightBoot.armed && (p->ended || (w && !inWin))) {
-        /* the cutscene is over OR outside NURSE2's own light window (the
-         * row-77 Game_FlashlightAttribsSet law): restore the boot
-         * resolution (the same restore the disarm/re-arm sites call via
-         * the exported sh1_cutscene_light_restore) */
+        /* the cutscene is over OR the driver's own window exited (the
+         * row-77 Game_FlashlightAttribsSet class, map7_s01_2.c:461):
+         * restore the boot resolution (the same restore the disarm/
+         * re-arm sites call via the exported sh1_cutscene_light_restore).
+         * W114: a driver that never writes the light (w == NULL) never
+         * arms, so it never takes this branch either — the boot light
+         * simply stands for the whole cutscene, exactly the engine's
+         * own law (WorldEnv_Update keeps the room light). */
+        if (cutlight_trace_on())
+            printf("[light] %s row %d: window exit — the boot light "
+                   "restored (%s)\n", p->dms.path, tmu,
+                   p->ended ? "ended" : "the driver's own restore row");
         sh1_cutscene_light_restore();
     }
 }
@@ -403,23 +421,21 @@ static CamPose playback_step(Playback *P, const CamTrack *tr, double dt,
                         const char *mn = sh1_dms_driver_map_anm(ovr->cut, &baseKf);
                         if (mn) {
                             char cand[600];
-                            /* W114 (the PoC's W113 GLB-ONLY law): the GLB
-                             * source FIRST — the player's map ANM bytes
-                             * from the CHARA GLB's own
-                             * extras.chara.mapAnims[] embed (the owner's
-                             * law: the room GLBs and the character GLBs
-                             * are the only files that need to be
-                             * produced). The 3-dir file probe is the
-                             * legacy fallback, deduped (dirs[0]==dirs[1]
-                             * whenever the DMS sits under input/anim —
-                             * the old double "not usable" spam class). */
+                            /* W113: the GLB-ONLY source FIRST — the player's
+                             * map ANM bytes from the CHARA GLB's own
+                             * extras.chara.mapAnims[] embed (the owner's law:
+                             * the room GLBs and the character GLBs are the
+                             * only files that need to be produced). The
+                             * 3-dir file probe is the legacy fallback,
+                             * deduped (dirs[0]==dirs[1] whenever the DMS
+                             * sits under input/anim — the old double
+                             * "not usable" spam class). */
                             int ok = sh1_anm_player_map_load_glb(mn, baseKf);
                             if (!ok) {
                                 const char *dp = ovr->cut->dms.path;
                                 char dir[512];
                                 snprintf(dir, sizeof(dir), "%s", dp && dp[0] ? dp : ".");
                                 char *slash = strrchr(dir, '/');
-                                /* V51 B-F4: the W108 both-separator companion */
 #ifdef _WIN32
                                 { char *bs = strrchr(dir, '\\'); if (bs && (!slash || bs > slash)) slash = bs; }
 #endif
