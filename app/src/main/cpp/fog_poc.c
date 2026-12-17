@@ -6,11 +6,10 @@
  * original top-level section-banner boundaries (the sh1_hud.c->sh1_main.c
  * cut is a plain function boundary — the pre-split file had no banner
  * there). This file stays the SINGLE translation unit every build system
- * compiles (the Android CMake build and the bench host build — the
- * wallpaper has no Makefile; the PoC and lively twins compile their own
- * copies of this same TU), so the compiled engine is unchanged by
- * construction:
- *   cat sh1_*.c (in include order) == the pre-split fog_poc.c
+ * compiles (the Makefile / Makefile.mingw / the CI's zig cc — PoC has no
+ * CMakeLists; the wallpaper and lively twins compile their own copies of
+ * this same TU), so the compiled engine is unchanged by construction:
+ *   cat src/sh1_*.c (in include order) == the pre-split fog_poc.c
  * (byte-identical, md5-proven at split time; gcc -E -P and the object file
  * are unchanged — comments and #include lines aside, the TU text is the
  * same text).
