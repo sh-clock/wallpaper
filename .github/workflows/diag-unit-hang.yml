@@ -15,6 +15,13 @@ jobs:
           distribution: temurin
           java-version: 17
           cache: gradle
+      # W120: the asset-refresh tests copy the real bundled corpus — stage
+      # it from the factory feed first (REQUIRED; no committed GLBs).
+      - name: PoC factory GLB feed (W120; REQUIRED - no committed GLBs)
+        env:
+          POC_PAT: ${{ secrets.POC_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash tools/fetch_poc_glbs.sh
       - name: Run ONLY the hanging test with a thread-dump watchdog
         run: |
           chmod +x gradlew

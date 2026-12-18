@@ -21,10 +21,13 @@ concurrency:
 jobs:
   # ---- version bump (aim 7, THE 1.0.0 SCHEME) --------------------------------
   # Every push to main that adds/modifies app/src/main/assets/** (a new
-  # scene GLB + its camdat.json models[] entry) bumps the version ONE PATCH
-  # level (1.0.0 -> 1.0.1 -> 1.0.2 ...). A push that ALSO touches the
-  # engine/native code, the Java shell, the resources, the manifest or the
-  # gradle wiring bumps ONE MINOR level instead (1.0.0 -> 1.1.0).
+  # camdat.json models[] entry + its manifest name) or whose FACTORY-CORPUS
+  # FINGERPRINT moved (W120: the glbc-<fp> probe below — the asset bytes
+  # themselves live in the PoC's glbc- release, never in this git) bumps
+  # the version ONE PATCH level (1.0.0 -> 1.0.1 -> 1.0.2 ...). A push that
+  # ALSO touches the engine/native code, the Java shell, the resources,
+  # the manifest or the gradle wiring bumps ONE MINOR level instead
+  # (1.0.0 -> 1.1.0).
   # versionCode +1 every bump. The bump commits (w58 audit: no [skip ci]
   # marker — the GITHUB_TOKEN push is already workflow-silent, and the
   # marker blocked the tags:['v*'] re-push recovery for that tag) and
@@ -54,6 +57,11 @@ jobs:
     # an orphaned tag can block the next bump (the S23 repair: delete the
     # orphaned tag + a consolidated manual bump + a NON-[skip ci] tag
     # commit to re-trigger the release via the tags: ['v*'] path).
+    # W120 note: the ASSET signal no longer comes from committed GLB bytes
+    # (none are committed anymore — the corpus is staged from the factory
+    # feed at build time); the glbc-<fp> fingerprint probe below IS the
+    # asset-change signal now (a moved factory corpus bumps like an asset
+    # change and lands the new fingerprint in the bump commit).
     # GATED on the two test gates (V45 H-6): the same result-condition
     # shape the build job below uses — the bump + tag push happens ONLY
     # after both gates pass. (The 'skipped' allowances mirror build's;
@@ -80,6 +88,9 @@ jobs:
 
       - name: Detect changes and bump the version (asset=PATCH, code=MINOR)
         id: bump
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          POC_PAT: ${{ secrets.POC_PAT }}
         run: |
           set -e
           BEFORE='${{ github.event.before }}'
@@ -109,6 +120,24 @@ jobs:
           # (W6-4): also the build SHA this job reports when it does NOT
           # bump, so the build checks out this event's tree either way.
           EVENT_SHA=$(git rev-parse HEAD)
+          # W120 (the dynamic-builds law): the asset-change signal for the
+          # GLB corpus now comes from the FACTORY FEED, not the git diff —
+          # no GLB bytes are committed anymore. The probe resolves the
+          # newest glbc- release tag (glbc-<fp>) WITHOUT downloading and
+          # compares it against the committed glbc-fingerprint.txt; a
+          # moved fingerprint is an ASSET-class change (a new corpus ships
+          # in the APK -> PATCH bump) and the bump commit lands the new
+          # fingerprint so one corpus bump lands exactly once.
+          FP_FILE=glbc-fingerprint.txt
+          FEED_TAG="$(bash tools/fetch_poc_glbs.sh --tag-only)"
+          FP_OLD="$(tr -d '[:space:]' < "$FP_FILE" 2>/dev/null || true)"
+          FP_NEW=""
+          if [ "$FEED_TAG" != "$FP_OLD" ]; then
+            FP_NEW="$FEED_TAG"
+            echo "factory corpus moved: $FP_OLD -> $FEED_TAG (asset-class change)"
+          else
+            echo "factory corpus unchanged: $FEED_TAG"
+          fi
           # the releasable set — split by bump class:
           #   ASSET set  = the scene corpus (GLBs + camdat.json)  -> PATCH
           #   CODE set   = engine/native/shell/res/gradle wiring -> MINOR
@@ -120,7 +149,7 @@ jobs:
             app/build.gradle build.gradle settings.gradle \
             app/proguard-rules.pro gradle.properties gradle/ \
             .github/workflows/ || true)
-          if [ -z "$ASSET" ] && [ -z "$CODE" ]; then
+          if [ -z "$ASSET" ] && [ -z "$CODE" ] && [ -z "$FP_NEW" ]; then
             echo "no asset changes - no bump"
             echo "did=0" >> "$GITHUB_OUTPUT"
             echo "sha=$EVENT_SHA" >> "$GITHUB_OUTPUT"
@@ -206,6 +235,11 @@ jobs:
             git config user.name  "sh1-release-bot"
             git config user.email "sh1-release-bot@users.noreply.github.com"
             git add version.properties
+            if [ -n "$FP_NEW" ]; then
+              printf '%s\n' "$FP_NEW" > "$FP_FILE"
+              git add "$FP_FILE"
+              KIND="$KIND + glbc feed $FP_NEW"
+            fi
             git commit -m "bump version to $NEWNAME ($KIND change)"
             git tag "v$NEWNAME"
             if git push --atomic origin bumpwork:main "v$NEWNAME"; then
@@ -233,13 +267,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (v4.4.0)
 
-      # W114 (the PoC factory feed): refresh the corpus the gate is ABOUT
-      # TO VERIFY from the PoC's CI-built sh1-glbs-full-<tag>.zip release
-      # asset BEFORE the suite runs (the V45 contract: gate what ships).
-      # env-gated on POC_PAT — the script itself skips gracefully (a loud
-      # note + the committed assets) when the secret is unset, and
-      # hard-fails only on an explicitly REJECTED PAT.
-      - name: PoC factory GLB feed (W114; skips without POC_PAT)
+      # W120 (the dynamic-builds law): stage the corpus the gate is ABOUT TO
+      # VERIFY from the PoC factory feed — the NEWEST glbc- release's
+      # sh1-glbs-full-<fp>.zip — BEFORE the suite runs (the V45 contract:
+      # gate what ships). The repo carries NO committed GLBs (the owner's
+      # verdict: models are dynamically built + cached by the factory, not
+      # stored in git), so the feed is REQUIRED: the script hard-fails
+      # LOUDLY on a missing feed (a manifest-exact stage into
+      # app/src/main/assets/sh1). POC_PAT is an optional accelerator — the
+      # public PoC releases read fine with the workflow's GITHUB_TOKEN.
+      - name: PoC factory GLB feed (W120; REQUIRED - no committed GLBs)
         env:
           POC_PAT: ${{ secrets.POC_PAT }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -286,6 +323,16 @@ jobs:
           restore-keys: |
             robolectric-m2-v1-
 
+      # W120: the Robolectric asset-refresh tests copy the REAL bundled
+      # corpus (EditorPreviewAssetsTest asserts SUFFFE.glb lands in the
+      # device-protected dir) — the GLBs must be staged from the factory
+      # feed (REQUIRED; no committed GLBs exist anymore).
+      - name: PoC factory GLB feed (W120; REQUIRED - no committed GLBs)
+        env:
+          POC_PAT: ${{ secrets.POC_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash tools/fetch_poc_glbs.sh
+
       - name: The Robolectric unit-test suite
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
@@ -311,17 +358,20 @@ jobs:
           # output) keep their existing refs.
           ref: ${{ github.event.pull_request.head.sha || needs.bump.outputs.sha || github.ref }}
 
-      # W114 (the PoC factory feed): pull the sh1 GLB corpus the APK ships
-      # from the PoC's CI-built sh1-glbs-full-<tag>.zip release asset
-      # (auth: secrets.POC_PAT; the primary sets the secret). Workspace-
-      # only refresh, overwrite-only, never committed — the committed GLBs
-      # stay the no-secret fallback (the script's loud note). The version-
-      # bump mechanism above (asset=PATCH / code=MINOR off the git diff) is
-      # UNTOUCHED: this feed never lands a commit, and an APK that shipped
-      # factory GLBs under a code-bump version still converges on device
-      # via the versionCode-keyed asset refresh (Sh1Storage.copyAssetsIf-
-      # Needed re-copies the APK's own bundled assets on every update).
-      - name: PoC factory GLB feed (W114; skips without POC_PAT)
+      # W120 (the dynamic-builds law): pull the sh1 GLB corpus the APK
+      # ships from the PoC factory feed — the NEWEST glbc- release's
+      # sh1-glbs-full-<fp>.zip — into the WORKSPACE ONLY (the APK still
+      # ships the GLBs INSIDE it as the release artifact; nothing prebuilt
+      # is stored in git). The feed is REQUIRED (hard fail, loud) — there
+      # are no committed GLBs to fall back to. The feed never lands a
+      # commit; the corpus bump signal rides the glbc-fingerprint.txt
+      # probe in the bump job above (a moved glbc- fingerprint = an
+      # asset-class PATCH bump, landed with the fingerprint file in the
+      # bump commit), and an APK that shipped a new corpus still converges
+      # on device via the versionCode-keyed asset refresh
+      # (Sh1Storage.copyAssetsIfNeeded re-copies the APK's own bundled
+      # assets on every update).
+      - name: PoC factory GLB feed (W120; REQUIRED - no committed GLBs)
         env:
           POC_PAT: ${{ secrets.POC_PAT }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

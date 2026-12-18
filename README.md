@@ -53,8 +53,15 @@ wallpaper.
 
 ## Adding a scene (the drop-in flow)
 
-1. Drop the room's `.glb` (from the PoC repo's `tools/ipd2gltf.py` ripper)
-   into `app/src/main/assets/sh1/`.
+No `.glb` bytes are ever committed (the W120 dynamic-builds law: every
+model — rooms and chara — is built and cached by the PoC's GLB factory,
+and this repo pulls the corpus from the factory feed at build time). A
+new scene is two text edits:
+
+1. Append the room's GLB **name** (the factory corpus basename, e.g.
+   `THRF9FD.glb`) to `tools/sh1_glb_manifest.txt` — the curated corpus
+   shape. `bash tools/fetch_poc_glbs.sh` stages that exact list from the
+   newest `glbc-<fp>` release of the factory.
 2. Add a `models[]` entry to `app/src/main/assets/sh1/camdat.json` — the
    `file` field + at least one camera track. The World & Weather fields
    can be authored in the camtrack editor (or derived: the editor reads
@@ -80,9 +87,10 @@ wallpaper.
    mid-list silently switches every existing user's active wallpaper to a
    different scene after the update. (Favorites and per-scene/per-track
    overrides are file-name/track-id keyed and are not affected.)
-3. Commit and push to `main`. CI detects the asset change, runs the
-   all-animations gate (`bench/anim_suite.py` — 25 driver families on
-   the corpus), builds both APKs and publishes the release — no other
+3. Commit and push to `main`. CI detects the asset change (the manifest
+   + camdat edits, or a moved `glbc-<fp>` factory fingerprint), runs the
+   all-animations gate (`bench/anim_suite.py` — 25 driver families on the
+   corpus), builds both APKs and publishes the release — no other
    step is needed.
 
 ## Versioning (the 1.0.0 scheme)
@@ -90,8 +98,14 @@ wallpaper.
 The version lives in `version.properties` and the CI bump job is its only
 writer. Starting from **1.0.0**:
 
-* an **asset-only** change (scenes under `app/src/main/assets/`) bumps the
-  PATCH level — 1.0.0 → 1.0.1 → 1.0.2 …
+* an **asset-only** change (scenes under `app/src/main/assets/`, or the
+  manifest) bumps the PATCH level — 1.0.0 → 1.0.1 → 1.0.2 …
+* a **moved factory corpus** (a new `glbc-<fp>` release on the PoC — new
+  GLB bytes for the same shape) is an asset-class change too: the bump
+  job probes the feed's newest `glbc-<fp>` tag against the committed
+  `glbc-fingerprint.txt` and bumps the PATCH level with the new
+  fingerprint when it moved — W120's answer to "the GLBs are no longer in
+  git, so a corpus change must still bump"
 * a change that also touches the **engine/native/shell/gradle** code bumps
   the MINOR level — 1.0.0 → 1.1.0 …
 * `versionCode` increments by 1 on every bump; the tag is `v<name>`.
@@ -144,12 +158,19 @@ rebuild — the scene picker is dynamic (the camdat's `models[]` drives it).
 ## Building
 
 Requires JDK 17 and an Android SDK with `platforms;android-35`,
-`build-tools;35.0.0`, `ndk;27.2.12479018`, `cmake;3.22.1`.
+`build-tools;35.0.0`, `ndk;27.2.12479018`, `cmake;3.22.1`, and the GLB
+corpus staged from the factory feed (nothing prebuilt is committed — the
+W120 law). One command fetches it (public repo, no token needed):
 
 ```
+bash tools/fetch_poc_glbs.sh     # stages the 199-GLB corpus from the
+                                  # newest glbc- release of sh-clock/PoC
 ./gradlew assembleRelease
 ./gradlew testReleaseUnitTest
 ```
+
+CI does the same fetch in every gate/build job before anything runs; a
+missing feed is a hard error (never a silent empty corpus).
 
 See `BUILDING.md` and `CUSTOM.md` for the fork's engineering history.
 
