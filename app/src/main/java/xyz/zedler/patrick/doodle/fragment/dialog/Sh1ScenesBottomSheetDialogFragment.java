@@ -167,9 +167,19 @@ public class Sh1ScenesBottomSheetDialogFragment extends BaseBottomSheetDialogFra
                   : R.string.sh1_scene_track_count,
               model.tracks.size());
         } else {
+          // W122: the engine's camdat fold resolves env.weatherTarget
+          // INDEPENDENTLY of the pair (sh1_camdat.c reads it outside the
+          // pair gate; sh1_main.c folds it on cd.hasEnv alone) — a
+          // hand-edited env {weatherTarget:5} with no pair boots RAIN,
+          // so this row shows the SAME weather segment as the pair
+          // branch (the v9.4 chain: absent -> the map0 default, snow
+          // wind 1, what the engine boots for such a camdat).
+          int weather = model.weatherTarget >= 0
+              ? model.weatherTarget : Sh1WallpaperService.MAP0_DEFAULT_WEATHER;
           summary = getString(
               R.string.sh1_scene_env_none
-          ) + " · " + getString(R.string.sh1_scene_track_count, model.tracks.size());
+          ) + " · " + SH1.getWeatherName(weather)
+              + " · " + getString(R.string.sh1_scene_track_count, model.tracks.size());
         }
         Sh1Option option = new Sh1Option(i, model.file, summary);
         option.setShowStar(true);
