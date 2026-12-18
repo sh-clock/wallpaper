@@ -49,6 +49,16 @@ artifact); only the REPO STORAGE of prebuilt bytes went.
   tools/fetch_poc_glbs.sh` — stages the corpus from the public feed before
   `./gradlew assembleRelease`.
 
+* Follow-up (the run 50220916639 lesson): the fresh corpus is BIGGER than
+  the committed vintage it replaces (804 MB vs 723 MB — the factory HERO
+  embeds the mapAnims/voices payloads: HERO alone 40 MB -> 129 MB, the
+  GH001 law), and the Robolectric AssetRefresh tests copy the whole
+  corpus per test — gradle's default 512m test heap OOMs on the fresh
+  HERO. `app/build.gradle` bumps the unit-test JVM heap to 4g (the
+  copy/hash paths already stream with 64 KB buffers; the peak is the
+  Robolectric asset materialization of one full GLB + its test-side
+  byte[] comparisons).
+
 Accepted risk: a transient GitHub API outage now fails the build loudly
 (no silent stale corpus can ship — that is the point of the law). The feed
 download is a release-asset read of a public repo (free, unauthenticated);

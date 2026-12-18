@@ -93,6 +93,14 @@ android {
                 it.testLogging {
                     events "started", "passed", "failed"
                 }
+                // W120: the corpus the tests copy is the FRESH factory
+                // feed (804 MB vs the 723 MB committed vintage the tests
+                // passed on before) — the AssetRefresh suite re-copies
+                // it 2-3x per test and gradle's default 512m test heap
+                // OOMs at the fresh size (the w120/factory-feed CI run
+                // 50220916639 lesson). 4g headroom for the copy + hash
+                // manifests + Robolectric's own runtime.
+                it.maxHeapSize = "4g"
             }
         }
     }
