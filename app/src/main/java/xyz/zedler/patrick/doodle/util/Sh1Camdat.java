@@ -323,16 +323,29 @@ public final class Sh1Camdat {
               }
             }
             model.tracks.add(new Track(
-                tr.optString("id", ""),
-                tr.optString("name", "Track"),
+                // W120 (the C's jstr law, sh1_json.c:325-328): a
+                // non-String id/name reads as the DEFAULT — org.json's
+                // optString COERCES ("id": 5 -> "5"), re-keying the
+                // per-wallpaper override away from the editor's strict
+                // twin (CamtrackDoc re-keys a non-string id).
+                strictString(tr, "id", ""),
+                strictString(tr, "name", "Track"),
                 strictBool(tr, "enabled", true),
                 // v9.5 (Camtrack v12): the per-track weather data — strict
-                // number clamped to the engine's 0..8 D0B18 range, -1 absent
-                strictClamp(tr, "weatherTarget", -1, -1, 8),
+                // number clamped to the engine's 0..8 D0B18 range, -1 absent.
+                // W120: the TRACK-level reads gate isfinite like the C
+                // (sh1_camdat.c:317-319 — a non-finite number leaves the
+                // field at the -1 inherit default; the editor twin's
+                // isFinite, camtrack.html:7886-7887). jsToInt32 alone
+                // maps Infinity to 0 = weather preset 0, a WRONG
+                // transition-to-none instead of the model-env inherit.
+                strictClampFinite(tr, "weatherTarget", -1, -1, 8),
                 // v9.6 (Camtrack v13): the per-track day/night env
                 // overrides — strict numbers clamped to 0..20, -1 absent
-                strictClamp(tr, "envDay", -1, 0, 20),
-                strictClamp(tr, "envNight", -1, 0, 20)
+                // (the same W120 isfinite gate: the editor twin
+                // camtrack.html:7901-7904; a non-finite inherits, not 0)
+                strictClampFinite(tr, "envDay", -1, 0, 20),
+                strictClampFinite(tr, "envNight", -1, 0, 20)
             ));
           }
         }
@@ -405,6 +418,41 @@ public final class Sh1Camdat {
   private static int strictClamp(JSONObject o, String key, int def, int lo, int hi) {
     Object v = o.opt(key);
     return v instanceof Number ? clamp(jsToInt32((Number) v), lo, hi) : def;
+  }
+
+  /**
+   * W120 (the isfinite-as-absent law): the TRACK-level reads gate
+   * non-finite numbers to the absent default, exactly like the C's
+   * `isfinite` read (sh1_camdat.c:317-319) and the editor twin's
+   * `isFinite` (camtrack.html:7886-7887/:7901-7904). jsToInt32 alone
+   * maps Infinity/NaN to 0 — a hostile `"weatherTarget": 1e999` would
+   * resolve preset 0 (transition-to-none) instead of inheriting the
+   * model env. The ENV-level reads (sh1_camdat.c:629-653) carry NO
+   * isfinite gate in the C — there non-finite->0 parity HOLDS, which
+   * is why this variant exists for the track level only.
+   */
+  private static int strictClampFinite(JSONObject o, String key, int def,
+      int lo, int hi) {
+    Object v = o.opt(key);
+    if (v instanceof Number) {
+      double d = ((Number) v).doubleValue();
+      // Double.isFinite is API 24+ — inline the minSdk-23-safe check
+      if (!Double.isNaN(d) && !Double.isInfinite(d)) {
+        return clamp(jsToInt32((Number) v), lo, hi);
+      }
+    }
+    return def;
+  }
+
+  /**
+   * W120 (the C's jstr law, sh1_json.c:325-328): a String-typed read —
+   * non-String values take the default (org.json's optString would
+   * COERCE: "id": 5 -> "5"), matching the editor twin's strict id
+   * (CamtrackDoc re-keys a non-string id).
+   */
+  private static String strictString(JSONObject o, String key, String def) {
+    Object v = o.opt(key);
+    return v instanceof String ? (String) v : def;
   }
 
   /** BYOA check: which models have their GLB in the device-protected sh1 dir */
