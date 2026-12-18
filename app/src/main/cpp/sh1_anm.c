@@ -2302,7 +2302,21 @@ static void sh1_chara_bind_dms(const Sh1Dms *dms) {
  * base file's bone tables apply). Returns 1 = loaded (or already was),
  * 0 = no player chara / unreadable file. */
 /* the shared per-chara assignment (the file form and the GLB form both
- * land here — a private copy per player chara, each frees its own) */
+ * land here — a private copy per player chara, each frees its own).
+ * W119: the ENGINE's partial-overwrite law. The old code treated a
+ * loaded map block as final ("if (a->mapBuf) continue") — the cutscene
+ * map-ANM swap (Fs_QueueStartRead(FILE_ANIM_HBM7_SLS_ANM, FS_BUFFER_4),
+ * map7_s01_2.c:235 — NURSE1's Harry set) could never take over: the
+ * DEFAULT map ANM kept playing, the owner's reported bug class. The
+ * engine reads the new file into the SAME FS_BUFFER_4: only the bytes
+ * actually read are overwritten, the TAIL of the previous block
+ * REMAINS (the hardware truth — and NURSE1 depends on it
+ * deliberately: HBM7_SLS.ANM is 32,768 B = 210 kf (676-885), while
+ * states 51/72 resolve to kfs 954-978, which the engine serves from
+ * the RETAINED HB_M7S01.ANM bytes still in the buffer past kf 885
+ * — only anim 17's 678-732 range is re-authored). The composite
+ * below reproduces the buffer byte-for-byte: keep the previous
+ * block, overlay the new file's bytes. */
 static int sh1_anm_player_map_assign(const uint8_t *src, size_t len,
                                      const char *label, int baseKf) {
     int serviced = 0;
@@ -2310,8 +2324,34 @@ static int sh1_anm_player_map_assign(const uint8_t *src, size_t len,
         AnmChara *c = &g_anmCharas[i];
         if (!c->name[0] || !c->isPlayer || !c->hasAnm) continue;
         Sh1Anm *a = &c->anm;
-        if (a->mapBuf) { serviced = 1; continue; }
         if ((size_t)len < (size_t)a->keyframeDataSize) return 0;
+        if (a->mapBuf) {
+            /* the re-read: the FS_BUFFER_4 overlay law (see the block
+             * comment). prevLen is the previously ASSIGNED length — the
+             * retained tail is the old file's own bytes; the composite
+             * length is the max of the two, exactly the buffer's live
+             * extent. */
+            size_t prevLen = (size_t)a->mapKfCount *
+                             (size_t)a->keyframeDataSize;
+            size_t big = prevLen > len ? prevLen : len;
+            uint8_t *own = (uint8_t *)malloc(big);
+            if (!own) return 0;
+            memcpy(own, a->mapBuf, prevLen);
+            memcpy(own, src, len);
+            free(a->mapBuf);
+            a->mapBuf     = own;
+            a->mapSize    = big;
+            a->mapKfBase  = baseKf;
+            a->mapKfCount = (int32_t)(big / (size_t)a->keyframeDataSize);
+            snprintf(a->mapPath, sizeof(a->mapPath), "%s", label);
+            serviced = 1;
+            printf("[anm-chara] map ANM %s overlays the block: %d new kf "
+                   "+ %d retained (global %d, chara '%s')\n",
+                   label, (int)(len / (size_t)a->keyframeDataSize),
+                   (int)(prevLen / (size_t)a->keyframeDataSize),
+                   a->mapKfBase, c->name);
+            continue;
+        }
         uint8_t *own = (uint8_t *)malloc(len);
         if (!own) return 0;
         memcpy(own, src, len);
