@@ -321,8 +321,17 @@ static int wobj_collide_obb_facing(const Sh1xMapPoint *pt, int32_t posX,
     int tp1 = (int)((pt->packed4 >> 24) & 0xFF);
     /* Q12_ANGLE_FROM_Q8(tp0) = tp0 << 4 (fixed_point.h)                  */
     int halfSinRotY = fx_div_fast(sh_sin_q12(rotYQ12), 2);
-    int scaledCosRotY = -(int)(((int64_t)
-        sh_cos_q12(tp0 << 4) * tp1) >> 12);
+    /* W119 (the P1 extent audit): the engine's product is RAW 32-bit
+     * (events_main.c:283: scaledCosRotY = -Math_Cos(...) * tp1 — NO
+     * Q12_MULT/shift; compare :222 where the decomp writes Q12_MULT
+     * explicitly when it means it). The Q16 product is reduced ONCE by
+     * DIV_FAST(x,16) = >>4 at the temp_a0 site (:285/:307) -> Q12
+     * meters. The OLD port pre-shifted >>12 here as well: the extents
+     * came out ~4096x too small (temp_a0 ~ 2 instead of ~2048 for
+     * tp1=8/cos=4096) and the whole TouchObbFacing walk rejected
+     * everything outside a ~0.5mm window — the trigger class was
+     * dead. |cos*tp1| <= 4096*255 = 1,044,480 — fits int32 raw. */
+    int scaledCosRotY = -(int)(sh_cos_q12(tp0 << 4) * tp1);
     int clamped = halfSinRotY > 0 ? halfSinRotY : 0;   /* MAX(h, 0) */
     int32_t deltaX = pt->x - posX;
     int temp_a0 = fx_div_fast(scaledCosRotY, 16);
@@ -338,8 +347,10 @@ static int wobj_collide_obb_facing(const Sh1xMapPoint *pt, int32_t posX,
     int mx = temp_s2 > temp_s4 ? temp_s2 : temp_s4;   /* MAX(s2,s4) */
     if (!(mn <= mx)) return 0;
     int halfCosRotY = fx_div_fast(sh_cos_q12(rotYQ12), 2);
-    int scaledSinRotY = (int)(((int64_t)
-        sh_sin_q12(tp0 << 4) * tp1) >> 12);
+    /* W119: the same raw-product law (events_main.c:308-309:
+     * scaledSinPlayerRotY = Math_Sin(...) * tp1 — raw; DIV_FAST(x,16)
+     * at :313). */
+    int scaledSinRotY = (int)(sh_sin_q12(tp0 << 4) * tp1);
     int clamped2 = halfCosRotY > 0 ? halfCosRotY : 0;  /* MAX(c, 0)  */
     int temp_a0z = fx_div_fast(scaledSinRotY, 16);
     int32_t deltaZ = pt->z - posZ;
