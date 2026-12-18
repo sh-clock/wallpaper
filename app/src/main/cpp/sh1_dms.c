@@ -1276,9 +1276,34 @@ static const Sh1DmsTabLaw s_nurse2Laws[] = {
                        * — the terminal hold (the fade + the trailing waits
                        * own the exit; the latch at the last row) */
 };
+/* NURSE1's 4 generated rows (map7_s01_2.c:275/:285/:289 (cases 4/6/7 —
+ * the collapsed (0,20) class), :314/:321 (cases 12/14 — (22,97)), :330
+ * (case 16 — (22,132)), :339 (case 18 — (133,157)); the twin
+ * map7_s02_2.c:411/:421/:425/:448/:455/:464/:473 identical). The
+ * class collapse: cases 4/6/7 all sit in the (0,20) window — case
+ * 7's autoAdvance=T is the segment's exit (row 0 = {1,1}); cases
+ * 12/14 sit in (22,97) — case 14's autoAdvance=T is the exit, and
+ * clampToEnd=FALSE (the engine runs the timer PAST 97 unclamped,
+ * the NURSE2 row-5 class; row 1 = {0,1}); case 8's DIRECT write
+ * g_Cutscene_Timer = Q12(21.0f) (:296) is a case body, not a
+ * TimerAdvance row — the engine's 20 -> 21 -> 22 walk lands on the
+ * same 22 floor the row-1 clamp gives. Case 4's Event_WaitTimer
+ * (Q12(0.8f)) :276 is a STATE exit (msg 17's gate) — encoding it as
+ * row 0's waitSeconds would advance the cursor at t=0.8 and
+ * floor-jump the timer 8 -> 22 (the engine's timer never jumps
+ * inside the segment); it stays 0. */
+static const Sh1DmsTabLaw s_nurse1Laws[] = {
+    { 1, 1, 0.0f },  /* row 0 (0,20):  cases 4 (T,F,wait 0.8 STATE-only) /
+                       * 6 (T,F) / 7 (T,T) — case 7's autoAdvance exits  */
+    { 0, 1, 0.0f },  /* row 1 (22,97): cases 12 (F,F) / 14 (F,T) — case
+                       * 14's autoAdvance exits; clampToEnd FALSE     */
+    { 1, 1, 0.0f },  /* row 2 (22,132): case 16 (T,T) — the 97->132 walk  */
+    { 1, 1, 0.0f },  /* row 3 (133,157): case 18 (T,T) — the terminal hold */
+};
 static const struct { const char *name; const Sh1DmsTabLaw *laws; int count; }
 k_dmsTabLawFiles[] = {
     { "NURSE2", s_nurse2Laws, 7 },
+    { "NURSE1", s_nurse1Laws, 4 },
     { NULL, NULL, 0 }
 };
 
@@ -1368,10 +1393,23 @@ typedef struct {
 static const Sh1DmsNpcSetState s_nurse2NpcRows[] = {
     { 0, "BloodyLisa", 2 },
 };
+/* NURSE1: Lisa's NPC SetStates — map7_s01_2.c:293 (case 8, the timer
+ * still 20 before the case's own g_Cutscene_Timer = Q12(21.0f) write
+ * at :296), :309 (case 11, the timer 21 through the message cases
+ * 9/10 — no advance), :334 (case 17, case 16's cap 132). LisaControl
+ * 5/17/18 -> Model_AnimStatusKeyframeSet(LisaAnim_1/14/15, true,
+ * ...) (lisa.c:140/:209/:214) = packed 3/29/31 (LISA_ANIM_INFOS rows
+ * [3]/[29]/[31], lisa.h:63-100 — sh1_anm.c's NPC_LISA_ANIM_INFOS). */
+static const Sh1DmsNpcSetState s_nurse1NpcRows[] = {
+    { 81920,  "Lisa", 3 },   /* case 8  @ t=20 : LisaAnim_1/true  = 3  */
+    { 86016,  "Lisa", 29 },  /* case 11 @ t=21 : LisaAnim_14/true = 29 */
+    { 540672, "Lisa", 31 },  /* case 17 @ t=132: LisaAnim_15/true = 31 */
+};
 static const struct {
     const char *file; const Sh1DmsNpcSetState *rows; int count;
 } k_dmsNpcSetStateFiles[] = {
     { "NURSE2", s_nurse2NpcRows, 1 },
+    { "NURSE1", s_nurse1NpcRows, 3 },
     { NULL, NULL, 0 },
 };
 
