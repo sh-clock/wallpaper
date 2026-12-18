@@ -704,6 +704,13 @@ typedef struct {
     int envIsDark;                  /* idx1 Spot && idx0 != idx1: the game's
                                      * dark-room flashlight-ON signature    */
     char envSrc[80];
+    /* W119: the RAW overlay name (env.overlay, e.g. "MAP7_S01") — the
+     * boot-time PLAYER map-ANM load derives the map's default ANM
+     * from it (GameFs_PlayerMapAnimLoad, player_control.c:8290-8304:
+     * the map ANM is read into FS_BUFFER_4 at EVERY map boot BEFORE
+     * any cutscene — the cutscene's HBM7_SLS-style partial overwrite
+     * lands on it; empty = no overlay field). */
+    char envOverlay[40];
     TvPaint tvp;                     /* v36: the tvPaint EXTRAs (map4_s03)  */
     /* v37: SH1X.waterFloor — the ROOM's first fullPage texture slot's CLUT
      * row 0 (16 entries, raw 15-bit). V44 (the VIN water-CLUT research):
@@ -1170,6 +1177,7 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
              * their verbatim s_MapOverlayHdr_5C init (sh1_fire.c). */
             {
                 const char *ov = jstr(envarr, "overlay", "");
+                snprintf(sx->envOverlay, sizeof(sx->envOverlay), "%s", ov);
                 sx->fireOverlay = !strcmp(ov, "MAP1_S05") ? 0 :
                                   !strcmp(ov, "MAP3_S05") ? 1 :
                                   !strcmp(ov, "MAP4_S01") ? 2 : -1;
