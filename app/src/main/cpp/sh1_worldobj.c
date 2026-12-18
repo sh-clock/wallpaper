@@ -291,12 +291,24 @@ static int wobj_collide_obb(const Sh1xMapPoint *pt, int32_t posX,
     /* the engine's own odd conversion: angle = -(tp0 << 20) >> 16       */
     int32_t angle = -(tp0 << 20) >> 16;
     int sinAngle = sh_sin_q12(angle);
-    int temp = (int)((((int64_t)(-deltaX) * sinAngle) >> 12) +
-                     (((int64_t)deltaZ * sh_cos_q12(angle)) >> 12));
-    if (temp > sh1x_q12f(4.0f)) return 0;
+    /* W119 (the shift-law audit): the engine SUMS the two raw 32-bit
+     * products and shifts the SUM once (events_main.c:377-384:
+     * temp    = FP_FROM((-deltaX * sinAngle) + (deltaZ * Math_Cos(angle)), Q12_SHIFT);
+     * temp_v0 = FP_FROM((deltaX * cosAngle) + (deltaZ * Math_Sin(angle)), Q12_SHIFT)
+     * — FP_FROM(x,12) = x >> 12, fixed_point.h:39-40). The old port
+     * shifted EACH product >>12 then summed — a different lattice
+     * (floor-of-parts vs floor-of-sum) that flips verdicts exactly on
+     * the Q12(4)/shift8 boundaries. temp is u32 in the engine (:356
+     * 'u32 temp') — the >>12 of a NEGATIVE sum wraps huge and the
+     * compare rejects (the 'behind the plane' class); the signed int
+     * let negatives pass. |dx|,|dz| <= tp1<<9 <= 130560 and the trig
+     * terms <= 4096: each product <= 534,773,760, the sum <= ~1.07B —
+     * the raw int32 multiply is the MIPS mult exact (no int64 needed). */
+    int sumT = (-deltaX) * sinAngle + deltaZ * sh_cos_q12(angle);
+    unsigned temp = (unsigned)(sumT >> 12);
+    if (temp > 0x4000u) return 0;          /* Q12(4.0f) = 16384, u32 compare */
     int cosAngle = sh_cos_q12(angle);
-    int temp_v0 = (int)((((int64_t)deltaX * cosAngle) >> 12) +
-                        (((int64_t)deltaZ * sinAngle) >> 12));
+    int temp_v0 = (deltaX * cosAngle + deltaZ * sinAngle) >> 12;
     if (shift8Field_7 < WOBJ_ABS(temp_v0)) return 0;
     return 1;
 }
