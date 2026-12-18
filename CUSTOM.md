@@ -728,3 +728,95 @@ the staged shot == the PoC main binary's); the anim suite 0 FAILURES /
 25 families; the audio JNI gate SKIP (no riptest set on this host, as
 at W100-c/W102 — the getter surface is proven by the graft gate's nm +
 the dump md5 instead).
+
+## W120-E1a addendum — the factory feed is the ONLY GLB source (no prebuilt bytes in git)
+
+**The law executed:** the owner's directive — "(HERO.glb and all other
+models) should ALREADY be DYNAMICALLY built and CACHED through the glb
+factory system, not prebuilt by you!" — carried to completion in this
+twin. The 199 committed prebuilt GLBs under `app/src/main/assets/sh1/`
+(758,555,164 bytes = 723.4 MB of git-tracked binary payload, the
+188-room + 10-chara + HERO staged corpus) are **removed from the tree**
+(`git rm`); the APK still bundles the full corpus because CI **stages**
+it at build time from the PoC factory's corpus zip. The staged subset
+is curated by `tools/glbc_manifest.txt` (one basename per line — the
+manifest IS the corpus shape; generated from the removed committed set,
+so the staged corpus is byte-identical to what the W114-era feed
+refreshed anyway).
+
+**The feed (tools/fetch_poc_glbs.sh, rewritten W114→W120):** selects the
+NEWEST `glbc-<fp>` release in sh-clock/PoC carrying `sh1-glbs-full-<fp>.zip`
+(max created_at, tie-broken by release id — never list order; the W116
+toolchain-cache law: the corpus lives ONLY on glbc- releases), downloads
+it (two-step curl: the API hop carries the auth, the signed blob URL
+carries none), verifies it (exact size vs the release-asset metadata +
+per-member CRC on extraction), and stages exactly the manifest subset
+into `app/src/main/assets/sh1` (zipfile.read() validates CRCs; the
+staged bytes are what the gradle asset merge bundles). The manifest is
+coverage-checked against `camdat.json models[]` (a picker scene the APK
+would ship GLB-less is a FATAL) and the staged count must equal the
+manifest. **Every failure is a loud hard error — exit 1 — including the
+no-token/no-network path** (the W114 graceful skip and the
+overwrite-only refresh are retired with the committed bytes: there is
+no fallback, an APK must never build silently without its scene
+corpus). `scripts/fetch_poc_glbs.sh <dir>` is the documented one-command
+local entry (public repo → anonymous works; `POC_PAT` lifts the rate
+limit; `POC_GLBS_ZIP` stages from a local zip). `.gitignore` now ignores
+`app/src/main/assets/sh1/*.glb` so the staged output can never drift
+back into a commit without a deliberate `git add -f`.
+
+**The CI wiring (android.yml):** the feed step now runs in **THREE** jobs
+(the all-animations gate — as before — plus the **unit tests**, whose
+Robolectric asset tests read the real corpus via
+`context.getAssets().open("sh1/THRF9FD.glb")` etc. and would fail on an
+asset-less tree, plus the APK **build**, before `assembleDebug/
+assembleRelease` so the asset merge bundles the staged corpus; the
+diag-unit-hang diagnostic workflow gets it too). Timeouts were widened
+(anim-gate 20→25, unit-tests 30→40) for the ~1.1 GB corpus fetch.
+
+**The version-bump law (the fingerprint wiring):** the bump job now
+resolves the newest glbc- fingerprint (`tools/fetch_poc_glbs.sh
+--resolve`; transient = exit 2 → warned + deferred to the next run,
+never red; a rejected token = exit 1 → FATAL) and compares it to the
+`glbcFingerprint=<fp>` line recorded in `version.properties` (the
+version manifest — gradle reads versionName/versionCode via
+Properties(), the third key rides free). A MOVED fingerprint is an
+asset change at MINOR level (the task's law; the W119 precedent — the
+glbc-3e560bf09152 corpus refresh shipped as v1.83.0): the bump job
+bumps MINOR **and records the new fingerprint in the bump commit**, so a
+new factory corpus bumps the wallpaper version AUTOMATICALLY with no
+repo commit at all. The re-read is per-retry-round (the w9-audit F-1
+discipline); a concurrent run recording the same fingerprint makes
+this event's bump a no-op (no version burned). The in-repo diff laws
+stay the fallback: asset set = `app/src/main/assets/` +
+`tools/glbc_manifest.txt` (a new scene = camdat entry + manifest line →
+PATCH), code set = engine/shell/res/gradle + the feed wiring
+(`tools/fetch_poc_glbs.sh`, `scripts/`) → MINOR; the W75-a5
+manual-version guard and the manual tag path stay untouched.
+
+**CI stays green by construction:** the staged corpus is exactly the
+199 names CI already consumed at HEAD (the W114-era feed had been
+overwriting the committed set with the same factory bytes since W119 —
+identical bytes, different storage), so the all-animations gate, the
+Robolectric suite, the `-ge 60` APK GLB count and the orphan-GLB
+1:1/models[] check all run against the same corpus they passed with at
+v1.83.0. Free-tier posture unchanged: public ubuntu-latest runners,
+zero workflow artifacts (APKs ride as release assets), no LFS (the
+rejected 5×135 MB checkout law — the zip is downloaded to $TMP and
+deleted per-job), no blob >100 MB enters git (the largest ever-committed
+GLB was the 41 MB seed HERO, now also gone).
+
+**Verified locally:** `bash -n` + the full flow against the live
+factory (selection resolves glbc-e1b775a62766 — the current newest —
+with the PAT; the 1.19 GB zip downloads with the exact expected byte
+size, parses as a zip, all 199 manifest names present, and stages into a
+scratch assets dir with the camdat-superset + count + fatal-path checks
+exercised). YAML parses (both workflows). No CI run exists in this
+sandbox — every step (fetch → verify → stage → build → smoke) is
+reasoned-through above instead.
+
+**Remains:** the pack history still carries the removed blobs (the
+tree-level deletion matches the PoC's own W115 precedent — no history
+rewrite); a history purge would need a coordinated filter-repo + force
+push (never unilateral). The GH001 class is fully retired here (no
+>100 MB seed blobs anywhere in the tree).

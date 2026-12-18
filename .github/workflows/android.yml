@@ -21,10 +21,17 @@ concurrency:
 jobs:
   # ---- version bump (aim 7, THE 1.0.0 SCHEME) --------------------------------
   # Every push to main that adds/modifies app/src/main/assets/** (a new
-  # scene GLB + its camdat.json models[] entry) bumps the version ONE PATCH
+  # scene's camdat.json models[] entry + its tools/glbc_manifest.txt line;
+  # W120-E1a removed the committed GLB bytes) bumps the version ONE PATCH
   # level (1.0.0 -> 1.0.1 -> 1.0.2 ...). A push that ALSO touches the
   # engine/native code, the Java shell, the resources, the manifest or the
   # gradle wiring bumps ONE MINOR level instead (1.0.0 -> 1.1.0).
+  # W120-E1a (the factory law): a MOVED glbc- corpus fingerprint (the PoC
+  # factory rebuilt the whole staged payload; recorded in version.properties
+  # as glbcFingerprint=<fp>) is an asset change at MINOR level — the bump
+  # job resolves the newest glbc- release and bumps+records it with NO repo
+  # commit at all (the in-repo diff laws above stay the fallback for
+  # ordinary edits; the W75-a5 manual-version guard stays too).
   # versionCode +1 every bump. The bump commits (w58 audit: no [skip ci]
   # marker — the GITHUB_TOKEN push is already workflow-silent, and the
   # marker blocked the tags:['v*'] re-push recovery for that tag) and
@@ -78,8 +85,14 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Detect changes and bump the version (asset=PATCH, code=MINOR)
+      - name: Detect changes and bump the version (asset=PATCH, code=MINOR;
+               a moved factory corpus=MINOR)
         id: bump
+        env:
+          # W120-E1a: the corpus fingerprint resolver reads the PoC's public
+          # releases (POC_PAT when set, else the workflow token)
+          POC_PAT: ${{ secrets.POC_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
           BEFORE='${{ github.event.before }}'
@@ -109,19 +122,60 @@ jobs:
           # (W6-4): also the build SHA this job reports when it does NOT
           # bump, so the build checks out this event's tree either way.
           EVENT_SHA=$(git rev-parse HEAD)
+          # W120-E1a (the factory law): the glbc- corpus fingerprint check.
+          # The PoC factory's newest toolchain-cache release (the same
+          # selection tools/fetch_poc_glbs.sh stages from) is recorded in
+          # version.properties as glbcFingerprint=<fp>. A MOVED fingerprint
+          # = the whole APK scene payload changed => ONE MINOR bump (the
+          # asset-change law; the W119 precedent - the glbc-3e560bf09152
+          # corpus refresh shipped as 1.83.0) and the new fingerprint rides
+          # the bump commit, so a new corpus bumps the wallpaper version
+          # AUTOMATICALLY with no repo commit at all. A transient resolve
+          # (exit 2) defers to the next run (warned, never red); a REJECTED
+          # token (exit 1) is a hard failure - a misconfigured feed must be
+          # fixed, never silently ignored.
+          CORPUS_FP_NEW=""
+          if CORPUS_FP_RAW="$(bash tools/fetch_poc_glbs.sh --resolve \
+              2>/tmp/glbc_resolve.err)"; then
+            CORPUS_FP_NEW="$(printf '%s\n' "$CORPUS_FP_RAW" | tail -1)"
+            cat /tmp/glbc_resolve.err >&2 || true
+            echo "factory corpus fingerprint: $CORPUS_FP_NEW"
+          else
+            RC=$?
+            cat /tmp/glbc_resolve.err >&2 || true
+            if [ "$RC" -eq 1 ]; then
+              echo "FATAL: the corpus fingerprint resolver hard-failed (rc=1) -" 
+              echo "a misconfigured factory feed must be fixed, never skipped"
+              exit 1
+            fi
+            echo "::warning::the corpus fingerprint could not be resolved this" 
+            echo "run (rc=$RC) - deferring the corpus check to the next run"
+            CORPUS_FP_NEW=""
+          fi
           # the releasable set — split by bump class:
-          #   ASSET set  = the scene corpus (GLBs + camdat.json)  -> PATCH
-          #   CODE set   = engine/native/shell/res/gradle wiring -> MINOR
+          #   ASSET set  = the scene corpus (camdat.json + the W120-E1a
+          #               staging manifest tools/glbc_manifest.txt) -> PATCH
+          #   CODE set   = engine/native/shell/res/gradle/factory-feed
+          #               wiring -> MINOR
+          #   CORPUS     = a moved glbc- fingerprint (the whole staged
+          #               payload swapped) -> MINOR (the W120-E1a law)
           ASSET=$(git diff --name-only "$BEFORE" HEAD -- \
-            app/src/main/assets/ || true)
+            app/src/main/assets/ tools/glbc_manifest.txt || true)
           CODE=$(git diff --name-only "$BEFORE" HEAD -- \
             app/src/main/cpp/ app/src/main/java/ \
             app/src/main/res/ app/src/main/AndroidManifest.xml \
             app/build.gradle build.gradle settings.gradle \
             app/proguard-rules.pro gradle.properties gradle/ \
-            .github/workflows/ || true)
-          if [ -z "$ASSET" ] && [ -z "$CODE" ]; then
-            echo "no asset changes - no bump"
+            .github/workflows/ tools/fetch_poc_glbs.sh scripts/ || true)
+          CORPUS_FP_OLD=$(grep '^glbcFingerprint=' version.properties \
+            | cut -d= -f2 || true)
+          CORPUS=0
+          if [ -n "$CORPUS_FP_NEW" ] && [ "$CORPUS_FP_NEW" != "$CORPUS_FP_OLD" ]; then
+            CORPUS=1
+            echo "factory corpus MOVED: $CORPUS_FP_OLD -> $CORPUS_FP_NEW"
+          fi
+          if [ -z "$ASSET" ] && [ -z "$CODE" ] && [ "$CORPUS" = 0 ]; then
+            echo "no asset changes and the factory corpus is unchanged - no bump"
             echo "did=0" >> "$GITHUB_OUTPUT"
             echo "sha=$EVENT_SHA" >> "$GITHUB_OUTPUT"
             exit 0
@@ -183,8 +237,32 @@ jobs:
             MIN=$(echo "$NAME" | cut -d. -f2)
             PAT=$(echo "$NAME" | cut -d. -f3)
             PAT=${PAT:-0}
-            if [ -n "$CODE" ]; then
-              # code/engine change -> ONE MINOR level (1.0.0 -> 1.1.0)
+            # W120-E1a: re-read the recorded glbc- fingerprint on FRESH main
+            # every round (the same w9-audit F-1 discipline as the version
+            # re-read): a concurrent bump may already carry the corpus
+            # recording, and this round's CORPUS decision must be made
+            # against the current state, never the event's stale checkout.
+            CORPUS_FP_OLD=$(grep '^glbcFingerprint=' version.properties \
+              | cut -d= -f2 || true)
+            CORPUS=0
+            if [ -n "$CORPUS_FP_NEW" ] && [ "$CORPUS_FP_NEW" != "$CORPUS_FP_OLD" ]; then
+              CORPUS=1
+            fi
+            if [ -z "$ASSET" ] && [ -z "$CODE" ] && [ "$CORPUS" = 0 ]; then
+              # a corpus-only trigger that a concurrent run already recorded
+              # (the same fingerprint rides its bump commit) - this event
+              # has nothing releasable left; its release would only burn a
+              # version number.
+              echo "no releasable changes on fresh main (the corpus fingerprint"
+              echo "was already recorded by a concurrent run) - no bump"
+              echo "did=0" >> "$GITHUB_OUTPUT"
+              echo "sha=$EVENT_SHA" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ -n "$CODE" ] || [ "$CORPUS" = 1 ]; then
+              # code/engine change OR a moved factory corpus -> ONE MINOR
+              # level (1.0.0 -> 1.1.0); the whole staged payload swapping is
+              # the W120-E1a law's MINOR-class asset change
               NEWMIN=$((MIN + 1))
               NEWNAME="$MAJ.$NEWMIN.0"
               KIND="minor"
@@ -195,18 +273,29 @@ jobs:
               KIND="patch"
             fi
             while git rev-parse -q --verify "refs/tags/v$NEWNAME" >/dev/null 2>&1; do
-              if [ -n "$CODE" ]; then
+              if [ -n "$CODE" ] || [ "$CORPUS" = 1 ]; then
                 NEWMIN=$((NEWMIN + 1)); NEWNAME="$MAJ.$NEWMIN.0"
               else
                 NEWPAT=$((NEWPAT + 1)); NEWNAME="$MAJ.$MIN.$NEWPAT"
               fi
             done
             NEWCODE=$(( $(grep '^versionCode=' version.properties | cut -d= -f2) + 1 ))
+            # W120-E1a: the corpus fingerprint rides the bump commit (a new
+            # glbc- corpus is the asset change being released; the manual
+            # versioning path above stays the fallback for in-repo edits).
+            # An unresolved-this-run fingerprint keeps the recorded one.
+            FP_WRITE="$CORPUS_FP_OLD"
+            if [ -n "$CORPUS_FP_NEW" ]; then FP_WRITE="$CORPUS_FP_NEW"; fi
+            CORPUS_NOTE=""
+            if [ "$CORPUS" = 1 ]; then CORPUS_NOTE=", corpus glbc-$CORPUS_FP_NEW"; fi
             printf 'versionName=%s\nversionCode=%s\n' "$NEWNAME" "$NEWCODE" > version.properties
+            if [ -n "$FP_WRITE" ]; then
+              printf 'glbcFingerprint=%s\n' "$FP_WRITE" >> version.properties
+            fi
             git config user.name  "sh1-release-bot"
             git config user.email "sh1-release-bot@users.noreply.github.com"
             git add version.properties
-            git commit -m "bump version to $NEWNAME ($KIND change)"
+            git commit -m "bump version to $NEWNAME ($KIND change$CORPUS_NOTE)"
             git tag "v$NEWNAME"
             if git push --atomic origin bumpwork:main "v$NEWNAME"; then
               echo "did=1" >> "$GITHUB_OUTPUT"
@@ -228,18 +317,21 @@ jobs:
   # prior to shipping" contract for the wallpaper engine.
   anim-gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 20   # w58 audit: bound a hang (it blocks the main queue)
+    timeout-minutes: 25   # w58 audit: bound a hang (it blocks the main queue);
+                          # W120-E1a: +5 min for the ~1.1 GB corpus fetch
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (v4.4.0)
 
-      # W114 (the PoC factory feed): refresh the corpus the gate is ABOUT
-      # TO VERIFY from the PoC's CI-built sh1-glbs-full-<tag>.zip release
-      # asset BEFORE the suite runs (the V45 contract: gate what ships).
-      # env-gated on POC_PAT — the script itself skips gracefully (a loud
-      # note + the committed assets) when the secret is unset, and
-      # hard-fails only on an explicitly REJECTED PAT.
-      - name: PoC factory GLB feed (W114; skips without POC_PAT)
+      # W120-E1a (the factory law): THE corpus fetch. The repo carries NO
+      # committed GLBs (the 199-file staged corpus left git in W120-E1a) -
+      # tools/fetch_poc_glbs.sh stages the curated subset (tools/
+      # glbc_manifest.txt) from the PoC factory's newest glbc-<fp> cache
+      # release into app/src/main/assets/sh1 BEFORE any build/test runs, so
+      # the gate verifies exactly what ships. EVERY failure is a LOUD hard
+      # error - an APK/verdict must never be produced silently without the
+      # scene corpus (the no-feed fallback is retired with the bytes).
+      - name: PoC factory GLB feed (W120 - the ONLY corpus source, hard-fail)
         env:
           POC_PAT: ${{ secrets.POC_PAT }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -266,10 +358,25 @@ jobs:
   # after a version bump downloads, everything later is cache-served.
   unit-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 30   # w58 audit: the s26/V52 hang ran 6h at 360 default
+    timeout-minutes: 40   # w58 audit: the s26/V52 hang ran 6h at 360
+                          # default; W120-E1a: +10 min for the corpus fetch
+                          # (the Robolectric suite copies the whole staged
+                          # corpus through the asset-refresh tests)
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (v4.4.0)
+
+      # W120-E1a (the factory law): the Robolectric asset tests read the
+      # REAL bundled corpus (AssetRefreshTest: THRF9FD/SU0203/SUFFFE via
+      # context.getAssets(); EditorPreviewAssetsTest: the dynamic corpus
+      # walk). With the GLBs gone from git the feed MUST stage the corpus
+      # before the suite - the same tools/fetch_poc_glbs.sh hard-fail feed
+      # the other jobs run (never test an asset-less tree).
+      - name: PoC factory GLB feed (W120 - the ONLY corpus source, hard-fail)
+        env:
+          POC_PAT: ${{ secrets.POC_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash tools/fetch_poc_glbs.sh
 
       - name: Set up JDK 17 (with the gradle dependency cache)
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4 (v4.9.1)
@@ -311,17 +418,13 @@ jobs:
           # output) keep their existing refs.
           ref: ${{ github.event.pull_request.head.sha || needs.bump.outputs.sha || github.ref }}
 
-      # W114 (the PoC factory feed): pull the sh1 GLB corpus the APK ships
-      # from the PoC's CI-built sh1-glbs-full-<tag>.zip release asset
-      # (auth: secrets.POC_PAT; the primary sets the secret). Workspace-
-      # only refresh, overwrite-only, never committed — the committed GLBs
-      # stay the no-secret fallback (the script's loud note). The version-
-      # bump mechanism above (asset=PATCH / code=MINOR off the git diff) is
-      # UNTOUCHED: this feed never lands a commit, and an APK that shipped
-      # factory GLBs under a code-bump version still converges on device
-      # via the versionCode-keyed asset refresh (Sh1Storage.copyAssetsIf-
-      # Needed re-copies the APK's own bundled assets on every update).
-      - name: PoC factory GLB feed (W114; skips without POC_PAT)
+      # W120-E1a (the factory law): stage the corpus into the APK build
+      # workspace BEFORE the gradle/NDK build — the repo tree carries NO
+      # .glb bytes, the gradle asset merge bundles exactly what the feed
+      # stages from the PoC factory's newest glbc-<fp> cache release (the
+      # curated tools/glbc_manifest.txt subset). Hard-fail on every feed
+      # failure — an APK must never build silently without its corpus.
+      - name: PoC factory GLB feed (W120 - the ONLY corpus source, hard-fail)
         env:
           POC_PAT: ${{ secrets.POC_PAT }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -10,6 +10,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (v4.4.0)
+      # W120-E1a: the corpus feed — the repo tree carries NO committed GLBs;
+      # the Robolectric suite reads the staged corpus, so stage it first
+      # (hard-fail: never diagnose a hang on an asset-less tree — the tests
+      # would fail long before the hang under diagnosis).
+      - name: PoC factory GLB feed (W120 - the ONLY corpus source, hard-fail)
+        env:
+          POC_PAT: ${{ secrets.POC_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash tools/fetch_poc_glbs.sh
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4 (v4.9.1)
         with:
           distribution: temurin
