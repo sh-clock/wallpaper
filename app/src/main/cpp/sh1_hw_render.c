@@ -1038,6 +1038,13 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
         nAcidSmokeCap += ACID_COUNT_MAX * 36;
     if (R->smoke && R->smoke->enabled)
         nAcidSmokeCap += SMOKE_COUNT_MAX;
+    /* W102 A1-F2 (the drool headroom): each live slot emits at most ONE
+     * quad (the droplet / the splat / the one-shot strand; the passive
+     * Drool1 partner never draws), so the buffer count IS the bound
+     * (500 = MAP1_S05's MAP_PARTICLE_COUNT_MAX, the larger of the two). */
+    int nDroolCap = 0;
+    if (R->drool && R->drool->enabled)
+        nDroolCap += DROOL_COUNT_MAX_S05;
     /* V45 B2-F1 (AUDIT_V45_B2.md F1; VERIFY_V45_V1.md finding 1): the
      * glass + TV headroom the W77/W89 accounting missed. Glass emits
      * ONE entry per live shard (the kind-7 collect below, loop bound
@@ -1064,9 +1071,9 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
      * quads + 72 kind-9 sheet quads = the g_fxWater/g_fxSheet caps). */
     PostEnt *post = (PostEnt *)malloc(sizeof(PostEnt) *
                                       (size_t)(nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX +
-                                               nAcidSmokeCap + nGlassTvCap + 65 + 112));
+                                               nAcidSmokeCap + nDroolCap + nGlassTvCap + 65 + 112));
     int nPostCap = nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX +
-                   nAcidSmokeCap + nGlassTvCap + 65 + 112;   /* W77: + the fire family; W87: + acid/smoke; W89: + the water fx; W92-n: + glass/TV (PoC #345) */
+                   nAcidSmokeCap + nDroolCap + nGlassTvCap + 65 + 112;   /* W77: + the fire family; W87: + acid/smoke; W89: + the water fx; W92-n: + glass/TV (PoC #345); W123: + drool (PoC W102 A1-F2) */
     /* v43 (the branch-update, twin fog_poc.c:13203-13204 verbatim): the +65
      * headroom (64 FxPrim slots + 1) is the alloc's own worst-case guard —
      * the zone collect's pushes must stay under SNOW_COUNT_MAX + 65 like
@@ -1954,6 +1961,19 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
         if (R->snowDump)
             fprintf(R->snowDump, "smoke frame: live=%d puffs=%d candidates=%d culled=%d quads=%d\n",
                     Sm->liveCount, Sm->puffCount, nSmokeCand, nSmokeCull, nSmokeDraw);
+    }
+
+    /* ---- W102 A1-F2: collect the DROOL family (drool.c's three draw
+     * halves — the SW twin's render emit, sh1_water.c:3580-3583). The
+     * engine dispatches the family in func_8005E89C's slot loop (the same
+     * phase as the fire/glass/acid/smoke collects above, env_effects.c:559-
+     * 654 — case 7 -> func_70 the droplet/splat, case 5 -> func_78 the
+     * strand). The HW seam already carries the kind-7 walk arm and the
+     * fire_blit_quad replay for drool sheets 4/5; only the collect call and
+     * its headroom were missing. */
+    if (R->drool && R->drool->enabled && R->dbgItem < 0) {
+        nPost = sh1x_drool_fx_collect(R, cam, &viewProj, &view, gteViewP,
+                                      fb, post, nPost, nPostCap, &seq);
     }
 
     /* ==================================================================
