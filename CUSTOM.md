@@ -820,3 +820,16 @@ tree-level deletion matches the PoC's own W115 precedent — no history
 rewrite); a history purge would need a coordinated filter-repo + force
 push (never unilateral). The GH001 class is fully retired here (no
 >100 MB seed blobs anywhere in the tree).
+
+**The follow-up (landed in the same wave):** the sibling W120 branch
+(w120/factory-feed, PR #123 — the parallel agent FactoryFeed_Agent_w120e1
+doing the same law) hit a REAL CI OOM first: the fresh factory corpus is
+BIGGER than the committed vintage it replaces (804 MB vs 723 MB — the
+factory HERO embeds the mapAnims/voices payloads, 40 MB -> 135 MB) and the
+Robolectric AssetRefresh suite re-copies the whole corpus 2-3x per test,
+OOMing gradle's default 512m test heap (run 50220916639; their run
+50221654759 went GREEN with the heap fix). This branch carries the same
+fix (`app/build.gradle`: unit-test JVM `maxHeapSize = "4g"`, credited to
+that run) plus the manifest-exact PRUNE (a stale staged .glb that left the
+manifest is removed at staging, so every workspace converges to exactly
+what CI stages and the orphan-GLB check keeps its meaning).

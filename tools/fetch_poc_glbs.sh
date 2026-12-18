@@ -19,7 +19,9 @@
 # zip carries glbs_all/ (493 rooms) + glbs_chara/ (38 charas); this twin
 # stages the curated subset listed in tools/glbc_manifest.txt (one basename
 # per line — the staged corpus shape). A new scene is a deliberate drop:
-# add the name to the manifest + the models[] entry to camdat.json.
+# add the name to the manifest + the models[] entry to camdat.json. The
+# staging is MANIFEST-EXACT: a stale staged .glb that left the manifest is
+# pruned (a local workspace converges to exactly what CI stages).
 #
 # The failure law (W120-E1a): every staging failure is a LOUD HARD ERROR
 # (exit 1) — an APK must NEVER build silently without its scene corpus.
@@ -358,6 +360,19 @@ for n in names:
     total += len(data)
 if staged != len(names):
     fatal('staged %d of %d manifest GLBs - the corpus must stage exactly the manifest' % (staged, len(names)))
+
+# the prune: a .glb in the assets dir that is NOT in the manifest is stale
+# (an old feed run / a removed scene) - the staged corpus must be manifest-
+# EXACT so the APK's orphan-GLB check keeps its meaning on every workspace
+pruned = sorted(f for f in os.listdir(assets_dir)
+                if f.lower().endswith('.glb') and f not in set(names))
+for f in pruned:
+    os.remove(os.path.join(assets_dir, f))
+if pruned:
+    print('::notice::pruned %d stale staged GLB(s) not in the manifest: %s' % (
+        len(pruned), ', '.join(pruned[:12])))
+    print('FETCH_POC_GLBS: pruned %d stale staged GLB(s): %s' % (
+        len(pruned), ', '.join(pruned)))
 
 print('::notice::factory feed %s: staged %d GLBs (%.1f MB) into %s (per-member CRC verified)' % (
     tag, staged, total / 1048576.0, assets_dir))
