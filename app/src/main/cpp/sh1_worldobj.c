@@ -91,11 +91,17 @@
 /* r2_ratan2 (sh1_playback_selfview.c),                                  */
 /* sh1x_rot_matrix_zxy_neg (sh1_render.c)) ---------------------------- */
 
-/* Q12_MULT_PRECISE (fixed_point.h:190-196) — the 64-bit precise form    */
-#define WOBJ_Q12_MULT(a, b) \
-    ((int)(((int64_t)(a) * (int64_t)(b)) >> 12))
-/* SQUARE (arithmetic.h:9-11) */
-#define WOBJ_SQUARE(x) WOBJ_Q12_MULT((x), (x))
+/* SQUARE (arithmetic.h:9-11) — the RAW square, no shift: the engine's
+ * TouchFacing compare is raw Q24 on both sides (events_main.c:246:
+ * (SQUARE(deltaX) + SQUARE(deltaZ)) > SQUARE(Q12(0.8f)), SQUARE(x)=x*x).
+ * The old Q12_MULT form floored each square >>12 — a different
+ * lattice that flips the verdict at the 0.8 m boundary (e.g. dx=3276,
+ * dz=1: the engine rejects 10732177 > 10732176, the floored form passed
+ * 2620 > 2620 false). |operands| <= 3276 (the 0.8 m abs gates above):
+ * 3276^2 = 10,732,176, the sum <= 21.5M — the int32 raw multiply is
+ * the MIPS mult exact. (The old WOBJ_Q12_MULT helper is gone: SQUARE
+ * was its only user.) */
+#define WOBJ_SQUARE(x) ((int32_t)(x) * (int32_t)(x))
 /* ABS (abs.h:12) */
 #define WOBJ_ABS(x) (((x) >= 0) ? (x) : (-(x)))
 
