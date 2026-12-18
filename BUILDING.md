@@ -49,17 +49,29 @@ identity follow it below.)
 
 ```bash
 echo "sdk.dir=/path/to/android-sdk" > local.properties   # once
+bash scripts/fetch_poc_glbs.sh   # W120-E1a: stage the scene corpus (no .glb bytes in git)
 ./gradlew assembleDebug      # -> app/build/outputs/apk/debug/app-debug.apk
 ./gradlew assembleRelease    # -> app/build/outputs/apk/release/app-release.apk
 ```
 
+The repo carries **no prebuilt `.glb` bytes** (the W120-E1a factory law):
+`scripts/fetch_poc_glbs.sh` stages the curated corpus (~723 MB, 199 GLBs)
+from the sh-clock/PoC factory's newest `glbc-<fp>` release into
+`app/src/main/assets/sh1/` before any build or test — the same feed CI
+runs, hard-failing loudly when the corpus cannot be fetched. See README
+"The scene corpus (the GLB factory feed)" for the details and the env
+knobs (`POC_PAT`, `POC_GLBS_ZIP`).
+
 ## CI
 
 `.github/workflows/android.yml` runs on ubuntu-latest (SDK/NDK preinstalled).
-On every push it builds both APKs and smoke-tests them; when a releasable
-change lands (assets -> PATCH bump, engine/shell code -> MINOR bump) it
-bumps `version.properties`, tags and publishes BOTH APKs as RELEASE
-ASSETS on the release (never workflow artifacts — those stay at zero).
+On every push it fetches the scene corpus (the factory feed above), builds
+both APKs and smoke-tests them; when a releasable change lands (assets ->
+PATCH bump, engine/shell code -> MINOR bump, a moved `glbc-<fp>` corpus
+fingerprint -> MINOR bump, recorded in `version.properties` as
+`glbcFingerprint=<fp>`) it bumps `version.properties`, tags and publishes
+BOTH APKs as RELEASE ASSETS on the release (never workflow artifacts —
+those stay at zero).
 See README 'Versioning (the 1.0.0 scheme)' and 'Release signing'.
 
 ## Install

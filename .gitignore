@@ -19,3 +19,10 @@ shots/
 *.orig
 bench/fog_poc_asan*
 bench/parity_w86/
+
+# W120-E1a (the factory law): NO prebuilt GLB bytes in git — the scene
+# corpus is staged at build time by tools/fetch_poc_glbs.sh (the PoC
+# glbc-<fp> factory feed; scripts/fetch_poc_glbs.sh is the local entry).
+# This keeps the feed's staged output out of every git status; re-adding
+# a GLB to git would need a deliberate `git add -f` (never do it).
+app/src/main/assets/sh1/*.glb
