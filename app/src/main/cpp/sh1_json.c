@@ -129,6 +129,33 @@ static char *jparse_string_raw(JParser *p) {
     return out;
 }
 
+/* W120: the ECMA-262 JSONNumber production, validated over the scanned
+ * token — -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?  (every other
+ * form is a SyntaxError under JSON.parse; see the number scanner's own
+ * comment). Returns 1 when the token is a legal JSONNumber. */
+static int json_number_valid(const char *s, size_t n) {
+    size_t i = 0;
+    if (i < n && s[i] == '-') i++;
+    if (i >= n || s[i] < '0' || s[i] > '9') return 0;
+    if (s[i] == '0') {
+        i++;
+    } else {
+        while (i < n && s[i] >= '0' && s[i] <= '9') i++;
+    }
+    if (i < n && s[i] == '.') {
+        i++;
+        if (i >= n || s[i] < '0' || s[i] > '9') return 0;
+        while (i < n && s[i] >= '0' && s[i] <= '9') i++;
+    }
+    if (i < n && (s[i] == 'e' || s[i] == 'E')) {
+        i++;
+        if (i < n && (s[i] == '+' || s[i] == '-')) i++;
+        if (i >= n || s[i] < '0' || s[i] > '9') return 0;
+        while (i < n && s[i] >= '0' && s[i] <= '9') i++;
+    }
+    return i == n;
+}
+
 static JValue *jparse_value(JParser *p) {
     if (p->failed || p->depth > 64) { p->failed = 1; return NULL; }
     jskip_ws(p);
@@ -201,6 +228,16 @@ static JValue *jparse_value(JParser *p) {
         }
         if (n == 0) { p->failed = 1; return NULL; }
         buf[n] = 0;
+        /* W120 (the strict-parse law): the ECMA-262 JSONNumber production
+         *   -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
+         * The old charset+strtod-prefix scan accepted '+1', '-', '--1',
+         * '.5', '01', '1.', '1e', '1e+', 'e1' with FABRICATED values
+         * (strtod's prefix: [-] -> 0, [.5] -> 0.5, [1e] -> 1, [e1] -> 0)
+         * where JSON.parse throws SyntaxError and the Java twin validates
+         * the grammar digit-by-digit (CamtrackJson.java:288-346) — a
+         * corrupt payload field silently booted with a garbage value
+         * instead of rejecting the file (the hostile-GLB law). */
+        if (!json_number_valid(buf, n)) { p->failed = 1; return NULL; }
         JValue *v = jnew(JV_NUM);
         v->num = strtod(buf, NULL);
         return v;
