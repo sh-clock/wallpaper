@@ -113,6 +113,14 @@ static char *jparse_string_raw(JParser *p) {
                     else if (h >= 'A' && h <= 'F') cp |= (unsigned)(h - 'A' + 10);
                     else { p->failed = 1; free(out); return NULL; }
                 }
+                /* W120: \u0000 is rejected — the char* data model cannot
+                 * represent it (the NUL truncates every strcmp/jstr/jget
+                 * read): a hostile 'f\u0000x' key shadowed the genuine
+                 * 'f' key at jget (a first-wins violation between
+                 * DISTINCT ECMA keys — JSON.parse keeps them distinct).
+                 * The Java twin RETAINS the NUL (Java strings can); the
+                 * C model cannot, so the reject is the accurate law. */
+                if (cp == 0) { p->failed = 1; free(out); return NULL; }
                 /* encode UTF-8 (surrogates: keep raw — glTF/camdat are ASCII) */
                 if (n + 4 >= cap) { cap = cap * 2 + 4; out = (char *)realloc(out, cap); }
                 if (cp < 0x80) out[n++] = (char)cp;
