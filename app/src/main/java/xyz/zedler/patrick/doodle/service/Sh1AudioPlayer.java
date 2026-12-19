@@ -1556,7 +1556,14 @@ final class Sh1AudioPlayer {
      * (the events/live clears above); the POOL keeps sounding under the
      * ramping master and releases at 0. */
     sBgmFading = song;
-    sBgmFadeMaster0 = Math.max(sMasterVol, 0.0);
+    /* the ramp arms from the ENGINE's current layer-0 master (sh1_bgm.c:653
+     * `g_bgmStopVol = bgm_master_factor()` — the volumeBgm domain, 1.0
+     * for the legacy no-law form), NOT the host volume: the host bus
+     * (sMasterVol) stays a per-voice MULTIPLIER through the whole ramp
+     * (the C mixer applies g_masterVol after the sum, sh1_audio.c:2769),
+     * and the ramped master REPLACES the layer master while stopping
+     * (sh1_bgm.c:689) — the slot factor still rides (bgm_layer_factor) */
+    sBgmFadeMaster0 = Math.max(bgmMasterLayerLocked(song), 0.0);
     sBgmFadeStartMs = SystemClock.elapsedRealtime();
     if (sBgmFadeMaster0 <= 0.0 || sBgmHandler == null) {
       finishBgmFadeLocked();   /* a silent master (or no looper yet): the hard form */
@@ -1568,7 +1575,11 @@ final class Sh1AudioPlayer {
 
   /** the W2-D fade's per-step master: max(0, master0 - 1.875*t) — the
    *  engine's absolute-volume ramp (volumeBgmToSet -= Q7(1/32) per 60 Hz
-   *  update), sampled on the fade pass's own clock */
+   *  update), sampled on the fade pass's own clock. The per-voice gain
+   *  is the C mixer's law while stopping (sh1_bgm.c:689-693): lastGain x
+   *  the ramped master (INSTEAD of the layer master) x the channel's slot
+   *  factor (bgm_layer_factor) — the host bus (sMasterVol) multiplies on
+   *  top, read live like the C's post-sum g_masterVol pass */
   private static void bgmFadePassStep() {
     synchronized (sBgmLock) {
       BgmSong song = sBgmFading;
@@ -1584,8 +1595,8 @@ final class Sh1AudioPlayer {
       for (int p = 0; p < song.pool.size(); p++) {
         BgmTrack tone = song.pool.get(p);
         try {
-          tone.track.setVolume((float) (tone.lastGain * master
-              * bgmVoiceLayerGainLocked(song, tone.lastChannel)));
+          tone.track.setVolume((float) (tone.lastGain * sMasterVol * master
+              * bgmSlotLayerLocked(song, tone.lastChannel)));
         } catch (IllegalStateException ignored) {
           /* already stopped — the release below will take it */
         }
