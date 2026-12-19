@@ -32,9 +32,13 @@
  *    channel and C8 = the FULL 8-bit STRING_COLORS channel — the packet
  *    color is 8-bit end to end (see glyph_mod5's own W122 citation).
  *  - CLUT entry 0x0000 = a transparent texel (the glyph cell background —
- *    the FONT16 ramp's entry 0 is 0x0000); nibble 0 is skipped, exactly
- *    like the GPU's CLUT transparency rule, so the glyph boxes do not paint
- *    black.  Entries with STP (bit 15) are irrelevant for an opaque SPRT.
+ *    the FONT16 ramp's entry 0 is 0x0000); a texel whose fetched CLUT
+ *    VALUE is 0x0000 is skipped — the GPU's own CLUT transparency rule
+ *    (swanstation gpu_sw_backend.cpp:124-125: `if (texture_color.bits == 0)
+ *    return;` — the CLUT value, NOT the nibble index; for FONT16 only
+ *    entry 0 is 0x0000 — decoded and verified — so the skipped texels are
+ *    the same either way).  Entries with STP (bit 15) are irrelevant for
+ *    an opaque SPRT.
  *  - Pixels are written opaque into the bound RGB24 raster with the HUD's
  *    own convention (row = rgb + py*w*3; p[0]=r p[1]=g p[2]=b, per-pixel
  *    clip — sh1_hud.c:124-136 hud_glyph).  Dithering is not applicable:
@@ -449,9 +453,11 @@ static void glyph_draw_cell(int idx, int sx, int sy,
     for (int ty = 0; ty < FONT_12X16_SIZE_Y; ty++) {
         for (int tx = 0; tx < FONT_12X16_SIZE_X; tx++) {
             unsigned n = glyph_texel(idx, tx, ty);
-            uint16_t c;
-            if (n == 0u) continue; /* CLUT entry 0x0000 = transparent */
-            c = g_glyphClut[n];
+            uint16_t c = g_glyphClut[n];
+            if (c == 0u) continue; /* the GPU's CLUT transparency rule: the
+                                    * fetched VALUE 0x0000 is the hole
+                                    * (swanstation gpu_sw_backend.cpp:124-125
+                                    * — texture_color.bits, not the index) */
             glyph_put_px(sx + tx, sy + ty,
                          glyph_mod5(c & 31u, colR),
                          glyph_mod5((c >> 5) & 31u, colG),
@@ -475,9 +481,10 @@ static void glyph_draw_half(int idx, int sx, int quadTopY,
         int ty = (r * FONT_12X16_SIZE_Y + 15) / 30;
         for (int tx = 0; tx < FONT_12X16_SIZE_X; tx++) {
             unsigned n = glyph_texel(idx, tx, ty);
-            uint16_t c;
-            if (n == 0u) continue;
-            c = g_glyphClut[n];
+            uint16_t c = g_glyphClut[n];
+            if (c == 0u) continue; /* the CLUT VALUE 0x0000 is the hole —
+                                    * the same gpu_sw_backend.cpp:124-125
+                                    * rule as glyph_draw_cell above */
             glyph_put_px(sx + tx, quadTopY + r,
                          glyph_mod5(c & 31u, colR),
                          glyph_mod5((c >> 5) & 31u, colG),
