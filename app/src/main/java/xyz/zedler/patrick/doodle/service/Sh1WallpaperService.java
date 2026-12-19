@@ -895,7 +895,11 @@ public class Sh1WallpaperService extends WallpaperService {
       if (glbFile != null) {
         for (int i = 0; i < models.length(); i++) {
           JSONObject m = models.optJSONObject(i);
-          if (m != null && glbFile.equals(m.optString("file", ""))) {
+          /* W121 (the #135 jstr law, sh1_json.c:325-328): a String-typed
+           * read — org.json's optString COERCES a numeric file (123 ->
+           * "123") and matched a model the engine never selects by that
+           * key (the C's jstr default keeps "" -> no match). */
+          if (m != null && glbFile.equals(strictString(m, "file", ""))) {
             model = m;
             break;
           }
@@ -913,7 +917,13 @@ public class Sh1WallpaperService extends WallpaperService {
         if (trackId != null) {
           for (int t = 0; t < tracks.length(); t++) {
             JSONObject tr = tracks.optJSONObject(t);
-            if (tr != null && trackId.equals(tr.optString("id", ""))) {
+            /* W121 (the #135 jstr law): the same strict id read Sh1Camdat
+             * got — a non-String id takes the default (never matches);
+             * optString COERCED a numeric id ("id": 5 -> "5") and
+             * re-keyed the per-wallpaper override away from the editor's
+             * strict twin (the editor re-keys non-string ids,
+             * camtrack.html:7889). */
+            if (tr != null && trackId.equals(strictString(tr, "id", ""))) {
               track = tr;
               break;
             }
@@ -926,7 +936,12 @@ public class Sh1WallpaperService extends WallpaperService {
             ti = 0;
             for (int t = 0; t < tracks.length(); t++) {
               JSONObject tr = tracks.optJSONObject(t);
-              if (tr != null && tr.optBoolean("enabled", true)) {
+              /* W121 (the C's jbool law, sh1_json.c:329-331): JV_BOOL
+               * only — the STRING "false" is ABSENT to the engine
+               * (the default TRUE stands; org.json's optBoolean coerced
+               * it to disabled and the fallback picked a different
+               * track than the engine's playTarget). */
+              if (tr != null && strictBool(tr, "enabled", true)) {
                 ti = t;
                 break;
               }
@@ -936,15 +951,25 @@ public class Sh1WallpaperService extends WallpaperService {
         }
       }
       if (track != null) {
-        int v = track.optInt(day ? "envDay" : "envNight", -1);
-        if (v >= 0 && v < SH1.ENV_COUNT) {
+        /* W121 (the track-level isfinite law, the #135 strictClampFinite
+         * carry — sh1_camdat.c:316-327's gate pattern + the editor's
+         * isFinite, camtrack.html:7901-7904): ONLY a finite JSON number
+         * counts, CLAMPED 0..20 — org.json's optInt COERCED "9"->9 and
+         * DROPPED 99 where the engine clamps to 20. */
+        int v = strictClampFinite(track, day ? "envDay" : "envNight", -1, 0, 20);
+        if (v >= 0) {
           return v;   // the track's OWN override (Camtrack v13)
         }
       }
       JSONObject env = model.optJSONObject("env");
       if (env != null) {
-        int v = env.optInt(day ? "dayEnv" : "nightEnv", -1);
-        if (v >= 0 && v < SH1.ENV_COUNT) {
+        /* W121 (the env-level typeof-number law — the editor's
+         * sanitizeEnv, camtrack.html:7787-7788, and the C's env-field
+         * pattern, sh1_camdat.c:629-636): strict number + clamp 0..20;
+         * NO isfinite here (the editor's |0 maps Infinity to 0 —
+         * parity on BOTH sides), a wrong-typed value is absent. */
+        int v = strictClamp(env, day ? "dayEnv" : "nightEnv", -1, 0, 20);
+        if (v >= 0) {
           return v;   // the model's Auto-Mode preset (Camtrack v13)
         }
       }
@@ -983,7 +1008,10 @@ public class Sh1WallpaperService extends WallpaperService {
         trackIndex = 0;
         for (int t = 0; t < tracks.length(); t++) {
           JSONObject tr = tracks.optJSONObject(t);
-          if (tr != null && tr.optBoolean("enabled", true)) {
+          /* W121 (the C's jbool law, sh1_json.c:329-331): JV_BOOL only —
+           * the STRING "false" is ABSENT to the engine, the default TRUE
+           * stands (org.json's optBoolean coerced it to disabled). */
+          if (tr != null && strictBool(tr, "enabled", true)) {
             trackIndex = t;
             break;
           }
@@ -992,8 +1020,15 @@ public class Sh1WallpaperService extends WallpaperService {
       if (tracks != null && trackIndex >= 0 && trackIndex < tracks.length()) {
         JSONObject tr = tracks.optJSONObject(trackIndex);
         if (tr != null) {
-          int w = tr.optInt("weatherTarget", -1);
-          if (w >= 0 && w < SH1.WEATHER_COUNT) {
+          /* W121 (the C's per-track gate, sh1_camdat.c:316-327): present
+           * + number + isFinite -> CLAMP -1..8; anything else inherits
+           * the model env (the editor's sanitizeTrack twin,
+           * camtrack.html:7889-7890). The old optInt COERCED "6"->6
+           * (the engine inherits) and DROPPED 12 where the engine
+           * clamps to 8 — the boot argv then carried 2 while the
+           * engine's own camdat fold booted 8. */
+          int w = strictClampFinite(tr, "weatherTarget", -1, -1, 8);
+          if (w >= 0) {
             return w;   // the track's OWN weather (Camtrack v12)
           }
         }
@@ -1012,9 +1047,15 @@ public class Sh1WallpaperService extends WallpaperService {
           Math.max(0, Math.min(modelIndex, models.length() - 1)));
       JSONObject env = model.optJSONObject("env");
       if (env != null) {
-        // absent weatherTarget -> the engine's map0 default (see above)
-        int w = env.optInt("weatherTarget", MAP0_DEFAULT_WEATHER);
-        if (w >= 0 && w < SH1.WEATHER_COUNT) {
+        /* W121 (the C's env-level weatherTarget, sh1_camdat.c:629-636):
+         * JV_NUM -> clamp -1..8, NO isfinite — a non-finite maps to 0
+         * via jsToInt32 exactly like the editor's Infinity|0
+         * (camtrack.html:7795). Absent/wrong-typed -> the -1 sentinel ->
+         * the MAP0 default below (the V53 absent semantics). The old
+         * optInt DROPPED 12 to the MAP0 default where the engine
+         * clamps to 8. */
+        int w = strictClamp(env, "weatherTarget", -1, -1, 8);
+        if (w >= 0) {
           return w;
         }
       }
@@ -1032,6 +1073,86 @@ public class Sh1WallpaperService extends WallpaperService {
       bos.write(buf, 0, n);
     }
     return new JSONObject(bos.toString("UTF-8"));
+  }
+
+  /* ---- W121: the strict camdat readers (the W120 #135 law family,
+   * Sh1Camdat.java:404-445) — this service's parallel org.json walk
+   * reads the SAME camdat fields the engine parses with the JV_STR/
+   * JV_BOOL/JV_NUM gates (sh1_json.c:325-331) and the editor with
+   * typeof gates (camtrack.html sanitizeTrack/sanitizeEnv), but it
+   * used org.json's COERCING accessors — the display/boot tiers then
+   * disagreed with the engine on every hand-edited camdat (a numeric
+   * id re-keyed a per-wallpaper override, the STRING "false" disabled
+   * a track the engine keeps enabled, "6" armed weather 6 where the
+   * engine inherits, an out-of-range 12 was dropped where the engine
+   * CLAMPS to 8). The reader bodies are the #135 ones verbatim. ---- */
+
+  /** ECMA-262 ToInt32 — the engine's js_toint32 (sh1_json.c:288-297) */
+  private static int jsToInt32(Number v) {
+    double d = v.doubleValue();
+    // Double.isFinite is API 24+ — inline the minSdk-23-safe check
+    if (Double.isNaN(d) || Double.isInfinite(d)) {
+      return 0;
+    }
+    double t = d >= 0 ? Math.floor(d) : Math.ceil(d);   /* trunc */
+    if (t >= -2147483648.0 && t <= 2147483647.0) {
+      return (int) t;
+    }
+    t = t % 4294967296.0;   /* Java % on doubles == C fmod */
+    if (t < 0) {
+      t += 4294967296.0;
+    }
+    if (t >= 2147483648.0) {
+      t -= 4294967296.0;
+    }
+    return (int) t;
+  }
+
+  private static int clampInt(int v, int lo, int hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+  }
+
+  /** the C's jstr law (sh1_json.c:325-328): a String-typed read —
+   * non-String values take the default (org.json's optString COERCES:
+   * "id": 5 -> "5"). */
+  private static String strictString(JSONObject o, String key, String def) {
+    Object v = o.opt(key);
+    return v instanceof String ? (String) v : def;
+  }
+
+  /** the C's jbool law (sh1_json.c:329-331): a Boolean-typed read —
+   * org.json's optBoolean coerces the STRING "false" to false where
+   * the engine treats it as absent (the default stands). */
+  private static boolean strictBool(JSONObject o, String key, boolean def) {
+    Object v = o.opt(key);
+    return v instanceof Boolean ? (Boolean) v : def;
+  }
+
+  /** strict-number read clamped — the engine's env-field gate
+   * (sh1_camdat.c:629-636) and the editor's sanitizeEnv typeof-number
+   * (camtrack.html:7773-7798): a non-number is ABSENT; a number
+   * (finite or not) flows to the clamp exactly like the editor's |0
+   * (Infinity|0 = 0). */
+  private static int strictClamp(JSONObject o, String key, int def, int lo, int hi) {
+    Object v = o.opt(key);
+    return v instanceof Number ? clampInt(jsToInt32((Number) v), lo, hi) : def;
+  }
+
+  /** the TRACK-level isfinite-as-absent law (the C's gate,
+   * sh1_camdat.c:316-327; the editor's isFinite, camtrack.html:
+   * 7886-7904): a NON-FINITE number reads as ABSENT (the inherit
+   * default), never 0 — the #135 strictClampFinite body verbatim. */
+  private static int strictClampFinite(JSONObject o, String key, int def,
+      int lo, int hi) {
+    Object v = o.opt(key);
+    if (v instanceof Number) {
+      double d = ((Number) v).doubleValue();
+      // Double.isFinite is API 24+ — inline the minSdk-23-safe check
+      if (!Double.isNaN(d) && !Double.isInfinite(d)) {
+        return clampInt(jsToInt32((Number) v), lo, hi);
+      }
+    }
+    return def;
   }
 
   /** the persisted active scene index, clamped to the camdat model list */
