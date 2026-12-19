@@ -2214,6 +2214,27 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                 sh1xItemMask[i] = 1;
             }
         }
+        /* W108-a (the chunk-stream gate, sh1_water.c:3910-3934 verbatim):
+         * the engine's own WorldMap_ChunkLoad law (map.c:740-807) evaluated
+         * PER FRAME with the CAMERA's engine Q8 position — the same
+         * curPosX/curPosZ the subcell window above derived from cam->pos.
+         * The gated-out neighbour items (their whole merged range, BILLBOARD
+         * anchors included) get mask 0 and the collect loop below skips them
+         * exactly like the frustum/backface-gated items. Exterior rooms only
+         * (the interior merged set is the boot Fs_QueueChunksLoad stand-in,
+         * map.c:774 — the interior ring never admits neighbours). */
+        if (g_chunkStream && sc->nbChunkCount > 0 && sc->sh1x.mapLink.isExterior) {
+            unsigned char nbVis[8];
+            sh1x_chunkstream_gate(sc, curPosX, curPosZ, nbVis);
+            for (int n = 0; n < sc->nbChunkCount && n < 8; n++) {
+                if (nbVis[n]) continue;
+                int lo = sc->nbChunk[n].firstItem;
+                int hi = lo + sc->nbChunk[n].itemCount;
+                if (lo < 0) lo = 0;
+                if (hi > nItems) hi = nItems;
+                for (int i = lo; i < hi; i++) sh1xItemMask[i] = 0;
+            }
+        }
     }
 
     /* ---- collect the QUADS (ALL materials) as per-quad OT entries ------ */
