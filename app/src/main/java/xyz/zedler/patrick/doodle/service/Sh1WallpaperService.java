@@ -905,26 +905,40 @@ public class Sh1WallpaperService extends WallpaperService {
           }
         }
       } else {
-        int idx = Math.max(0, Math.min(getActiveSceneIndex(prefs), models.length() - 1));
-        model = models.optJSONObject(idx);
+        /* W121 (the W5-2 kept-space law): the kept model at the
+         * SH1_SCENE index (the space every writer uses), out-of-range
+         * resetting to 0 — the old raw-array clamp read a DIFFERENT
+         * model than the boot on every camdat carrying a dropped
+         * model. */
+        model = keptModelAt(models, getActiveSceneIndex(prefs));
       }
       if (model == null) {
         return -1;
       }
       JSONObject track = null;
-      JSONArray tracks = model.optJSONArray("tracks");
-      if (tracks != null && tracks.length() > 0) {
+      /* W121 (the W5-2 kept-space law): the KEPT track list — the
+       * engine compacts camdat_load_track's survivors
+       * (sh1_camdat.c:790-796) and Sh1Camdat's parse enumerates the
+       * same kept list (Sh1Camdat.java:302-324); SH1_TRACK indexes
+       * THAT list, so the raw-array read was one track off on every
+       * camdat carrying a dropped track (unknown type / a
+       * curve/polyline with < 2 points). */
+      java.util.ArrayList<JSONObject> tracks = keptTracksOf(model);
+      if (!tracks.isEmpty()) {
         if (trackId != null) {
-          for (int t = 0; t < tracks.length(); t++) {
-            JSONObject tr = tracks.optJSONObject(t);
+          /* W121: the id walk over the KEPT list too — a dropped
+           * track's id must never shadow a kept one (the engine only
+           * ever selects kept tracks; the persisted id comes from a
+           * kept track). */
+          for (int t = 0; t < tracks.size(); t++) {
             /* W121 (the #135 jstr law): the same strict id read Sh1Camdat
              * got — a non-String id takes the default (never matches);
              * optString COERCED a numeric id ("id": 5 -> "5") and
              * re-keyed the per-wallpaper override away from the editor's
              * strict twin (the editor re-keys non-string ids,
              * camtrack.html:7889). */
-            if (tr != null && trackId.equals(strictString(tr, "id", ""))) {
-              track = tr;
+            if (trackId.equals(strictString(tracks.get(t), "id", ""))) {
+              track = tracks.get(t);
               break;
             }
           }
@@ -932,22 +946,21 @@ public class Sh1WallpaperService extends WallpaperService {
           int ti = prefs.getInt(PREF.SH1_TRACK, DEF.SH1_TRACK);
           // v46 (W5-7): first ENABLED, the engine's active-track rule —
           // the old clamp read track 0 (first, not first-enabled)
-          if (ti < 0 || ti >= tracks.length()) {
+          if (ti < 0 || ti >= tracks.size()) {
             ti = 0;
-            for (int t = 0; t < tracks.length(); t++) {
-              JSONObject tr = tracks.optJSONObject(t);
+            for (int t = 0; t < tracks.size(); t++) {
               /* W121 (the C's jbool law, sh1_json.c:329-331): JV_BOOL
                * only — the STRING "false" is ABSENT to the engine
                * (the default TRUE stands; org.json's optBoolean coerced
                * it to disabled and the fallback picked a different
                * track than the engine's playTarget). */
-              if (tr != null && strictBool(tr, "enabled", true)) {
+              if (strictBool(tracks.get(t), "enabled", true)) {
                 ti = t;
                 break;
               }
             }
           }
-          track = tracks.optJSONObject(ti);
+          track = tracks.get(ti);
         }
       }
       if (track != null) {
@@ -995,42 +1008,52 @@ public class Sh1WallpaperService extends WallpaperService {
   private static int sceneTrackWeather(JSONObject root, int modelIndex, int trackIndex) {
     try {
       JSONArray models = root.getJSONArray("models");
-      JSONObject model = models.getJSONObject(
-          Math.max(0, Math.min(modelIndex, models.length() - 1)));
-      JSONArray tracks = model.optJSONArray("tracks");
+      /* W121 (the W5-2 kept-space law): SH1_SCENE is written in
+       * Sh1Camdat's KEPT-model space (every writer: AppearanceFragment's
+       * w.modelIndex, the scene dialogs, the watchdog/randomizer pools —
+       * all built on Sh1Camdat's parse, which drops a model with no
+       * usable track, Sh1Camdat.java:352-354). The old raw-array read
+       * indexed a DIFFERENT model on every camdat carrying a dropped
+       * model; out-of-range now RESETS TO 0 like every other reader of
+       * the pref (resolveBootScene :1298-1300, OtherFragment). */
+      JSONObject model = keptModelAt(models, modelIndex);
+      if (model == null) {
+        return modelEnvWeather(root, modelIndex);
+      }
+      java.util.ArrayList<JSONObject> tracks = keptTracksOf(model);
       // v46 (W5-7): a negative/out-of-range SH1_TRACK (the -1 default after
       // every scene switch) resolves to the FIRST ENABLED track at boot —
       // the engine's own rule (sh1_camdat.c:728-732, playTarget) applies
       // the ACTIVE track's weatherTarget for exactly this state; resolve
-      // the display tier the same way instead of skipping it.
-      if (tracks != null && tracks.length() > 0
-          && (trackIndex < 0 || trackIndex >= tracks.length())) {
+      // the display tier the same way instead of skipping it. W121: the
+      // walk is over the KEPT list — the engine compacts exactly the
+      // same way (camdat_load_track's `continue', sh1_camdat.c:790-796)
+      // and the pref indexes that compacted list.
+      if (!tracks.isEmpty() && (trackIndex < 0 || trackIndex >= tracks.size())) {
         trackIndex = 0;
-        for (int t = 0; t < tracks.length(); t++) {
-          JSONObject tr = tracks.optJSONObject(t);
+        for (int t = 0; t < tracks.size(); t++) {
+          JSONObject tr = tracks.get(t);
           /* W121 (the C's jbool law, sh1_json.c:329-331): JV_BOOL only —
            * the STRING "false" is ABSENT to the engine, the default TRUE
            * stands (org.json's optBoolean coerced it to disabled). */
-          if (tr != null && strictBool(tr, "enabled", true)) {
+          if (strictBool(tr, "enabled", true)) {
             trackIndex = t;
             break;
           }
         }
       }
-      if (tracks != null && trackIndex >= 0 && trackIndex < tracks.length()) {
-        JSONObject tr = tracks.optJSONObject(trackIndex);
-        if (tr != null) {
-          /* W121 (the C's per-track gate, sh1_camdat.c:316-327): present
-           * + number + isFinite -> CLAMP -1..8; anything else inherits
-           * the model env (the editor's sanitizeTrack twin,
-           * camtrack.html:7889-7890). The old optInt COERCED "6"->6
-           * (the engine inherits) and DROPPED 12 where the engine
-           * clamps to 8 — the boot argv then carried 2 while the
-           * engine's own camdat fold booted 8. */
-          int w = strictClampFinite(tr, "weatherTarget", -1, -1, 8);
-          if (w >= 0) {
-            return w;   // the track's OWN weather (Camtrack v12)
-          }
+      if (trackIndex >= 0 && trackIndex < tracks.size()) {
+        JSONObject tr = tracks.get(trackIndex);
+        /* W121 (the C's per-track gate, sh1_camdat.c:316-327): present
+         * + number + isFinite -> CLAMP -1..8; anything else inherits
+         * the model env (the editor's sanitizeTrack twin,
+         * camtrack.html:7889-7890). The old optInt COERCED "6"->6
+         * (the engine inherits) and DROPPED 12 where the engine
+         * clamps to 8 — the boot argv then carried 2 while the
+         * engine's own camdat fold booted 8. */
+        int w = strictClampFinite(tr, "weatherTarget", -1, -1, 8);
+        if (w >= 0) {
+          return w;   // the track's OWN weather (Camtrack v12)
         }
       }
     } catch (Exception e) {
@@ -1043,8 +1066,12 @@ public class Sh1WallpaperService extends WallpaperService {
   private static int modelEnvWeather(JSONObject root, int modelIndex) {
     try {
       JSONArray models = root.getJSONArray("models");
-      JSONObject model = models.getJSONObject(
-          Math.max(0, Math.min(modelIndex, models.length() - 1)));
+      /* W121 (the W5-2 kept-space law): the KEPT model at the index,
+       * out-of-range resetting to 0 — see sceneTrackWeather. */
+      JSONObject model = keptModelAt(models, modelIndex);
+      if (model == null) {
+        return MAP0_DEFAULT_WEATHER;
+      }
       JSONObject env = model.optJSONObject("env");
       if (env != null) {
         /* W121 (the C's env-level weatherTarget, sh1_camdat.c:629-636):
@@ -1153,6 +1180,82 @@ public class Sh1WallpaperService extends WallpaperService {
       }
     }
     return def;
+  }
+
+  /* ---- W121: the kept-space enumeration (the v46 W5-2 law,
+   * Sh1Camdat.java:302-324 + the engine's own compaction,
+   * sh1_camdat.c:790-796) — the app writes SH1_TRACK/SH1_SCENE in
+   * Sh1Camdat's KEPT space; these walks enumerate the same space ---- */
+
+  /** camdat_parse_type's 8 known types (sh1_camdat.c:161-170) + the
+   * curve/polyline >= 2 points rule (:424-426) — camdat_load_track's
+   * own drop rules. */
+  private static boolean engineKeepsTrack(JSONObject tr) {
+    if (tr == null) {
+      return false;
+    }
+    String type = strictString(tr, "type", "");
+    boolean known = type.equals("line") || type.equals("circle")
+        || type.equals("curve") || type.equals("fixed")
+        || type.equals("polyline") || type.equals("spiral")
+        || type.equals("zigzag") || type.equals("figure8");
+    if (!known) {
+      return false;   // camdat_load_track: type < 0 -> dropped (:271-272)
+    }
+    if (type.equals("curve") || type.equals("polyline")) {
+      JSONArray pts = tr.optJSONArray("points");
+      if (pts == null || pts.length() < 2) {
+        return false;   // both need at least 2 anchors (:424-426)
+      }
+    }
+    return true;
+  }
+
+  /** the KEPT tracks of a model, in camdat order — the index space every
+   * SH1_TRACK writer uses (AppearanceFragment w.trackIndex,
+   * OtherFragment firstEnabledTrack, the service pools — all built on
+   * Sh1Camdat's kept list). */
+  private static java.util.ArrayList<JSONObject> keptTracksOf(JSONObject model) {
+    java.util.ArrayList<JSONObject> kept = new java.util.ArrayList<>();
+    JSONArray tracks = model.optJSONArray("tracks");
+    if (tracks != null) {
+      for (int t = 0; t < tracks.length(); t++) {
+        JSONObject tr = tracks.optJSONObject(t);
+        if (engineKeepsTrack(tr)) {
+          kept.add(tr);
+        }
+      }
+    }
+    return kept;
+  }
+
+  /** the KEPT models (>= 1 kept track — Sh1Camdat's usable-model rule,
+   * Sh1Camdat.java:352-354), in camdat order — the index space every
+   * SH1_SCENE writer uses. */
+  private static java.util.ArrayList<JSONObject> keptModelsOf(JSONArray models) {
+    java.util.ArrayList<JSONObject> kept = new java.util.ArrayList<>();
+    for (int i = 0; i < models.length(); i++) {
+      JSONObject m = models.optJSONObject(i);
+      if (m != null && !keptTracksOf(m).isEmpty()) {
+        kept.add(m);
+      }
+    }
+    return kept;
+  }
+
+  /** the kept model for a SH1_SCENE index — out-of-range RESETS TO 0,
+   * the app's own rule everywhere else (resolveBootScene :1298-1300,
+   * OtherFragment :1199-1201); the old readers CLAMPED to the last raw
+   * model and resolved a model the boot never booted. */
+  private static JSONObject keptModelAt(JSONArray models, int index) {
+    java.util.ArrayList<JSONObject> kept = keptModelsOf(models);
+    if (kept.isEmpty()) {
+      return null;
+    }
+    if (index < 0 || index >= kept.size()) {
+      index = 0;
+    }
+    return kept.get(index);
   }
 
   /** the persisted active scene index, clamped to the camdat model list */
