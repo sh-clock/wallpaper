@@ -188,6 +188,22 @@ static uint8_t *glyph_read_file(const char *path, long *lenOut) {
 /* (the sh1_main loop may call up to 4x; the owner's log counted 3).     */
 /* ==================================================================== */
 static int glyph_tim_find(const char *given, char *out, size_t outSz) {
+    /* W122: the caller-given value may be a FULL FILE PATH — the selftest
+     * contract (sh1_glyph.h:48-49: FOGPOC_GLYPH_TEST=<path.TIM> loads that
+     * TIM) and sh1_main.c's probe loop (:504) both pass one.  Appending
+     * /FONT16.TIM to it probed <path.TIM>/FONT16.TIM — never a file — and
+     * the walk then silently fell through to the input/ layouts (the WRONG
+     * file: a FOGPOC_GLYPH_TEST copy loaded input/FONT16.TIM instead).
+     * Stat the given value FIRST: a regular file is used verbatim;
+     * everything else stays a DIRECTORY candidate below (the documented
+     * probe order is otherwise unchanged). */
+    if (given && given[0]) {
+        struct stat gst;
+        if (stat(given, &gst) == 0 && S_ISREG(gst.st_mode)) {
+            snprintf(out, outSz, "%s", given);
+            return 1;   /* the given file IS the candidate                 */
+        }
+    }
     /* the booted GLB dir — "." (the CWD) when the accessor says NULL    */
     const char *glbDir = sh1_main_glb_dir();
     if (!glbDir || !glbDir[0]) glbDir = ".";
@@ -203,7 +219,9 @@ static int glyph_tim_find(const char *given, char *out, size_t outSz) {
     cands[n++] = fstDir;      /* <glbdir>/1ST/ — the disc file's own dir  */
     cands[n++] = "TIM";      /* TIM/ relative to the working dir (rip)   */
     cands[n++] = "1ST";      /* 1ST/ relative to the working dir (disc) */
-    if (given && given[0]) cands[n++] = given;  /* the caller's own probe */
+    if (given && given[0]) cands[n++] = given;  /* the caller's own probe
+                                 * (a DIRECTORY here — a regular file was
+                                 * consumed by the W122 file-first check) */
     cands[n++] = "input/anim";   /* the legacy PoC repo layouts — the    */
     cands[n++] = "input";
     cands[n++] = ".";
