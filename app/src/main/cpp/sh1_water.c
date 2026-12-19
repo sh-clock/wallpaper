@@ -328,14 +328,26 @@ static void fx_blit_water_quad(Frame *fb, const int sx[4], const int sy[4],
             if (fbv > 31) fbv = 31;
             uint8_t *p = fb->rgb + pi * 3;
             int orr, ogg, obb;
-            if (abr == 2) {         /* subtractive B5-F5 (sprite tpage 75) */
-                orr = (p[0] >> 3) - fr; if (orr < 0) orr = 0;
-                ogg = (p[1] >> 3) - fg; if (ogg < 0) ogg = 0;
-                obb = (p[2] >> 3) - fbv; if (obb < 0) obb = 0;
-            } else {                /* additive B5+F5 clamp 31 (mesh/drop)  */
-                orr = (p[0] >> 3) + fr; if (orr > 31) orr = 31;
-                ogg = (p[1] >> 3) + fg; if (ogg > 31) ogg = 31;
-                obb = (p[2] >> 3) + fbv; if (obb > 31) obb = 31;
+            /* W121: the ABR blend is gated on the TEXEL's own STP bit —
+             * swanstation's ShadePixel modulates the color with the
+             * texel's bit 15 riding along (gpu_sw_backend.cpp:139) and
+             * blends ONLY when that bit is set (:154-156); an STP-clear
+             * texel falls through to the OPAQUE SetPixel write
+             * (:207-216). The _WADD raster path already carries this law
+             * (sh1_raster.c:1039's alpha gate); the two direct blitters
+             * blended unconditionally. */
+            if (tc & 0x8000u) {
+                if (abr == 2) {     /* subtractive B5-F5 (sprite tpage 75) */
+                    orr = (p[0] >> 3) - fr; if (orr < 0) orr = 0;
+                    ogg = (p[1] >> 3) - fg; if (ogg < 0) ogg = 0;
+                    obb = (p[2] >> 3) - fbv; if (obb < 0) obb = 0;
+                } else {            /* additive B5+F5 clamp 31 (mesh/drop)  */
+                    orr = (p[0] >> 3) + fr; if (orr > 31) orr = 31;
+                    ogg = (p[1] >> 3) + fg; if (ogg > 31) ogg = 31;
+                    obb = (p[2] >> 3) + fbv; if (obb > 31) obb = 31;
+                }
+            } else {   /* STP-clear texel: the OPAQUE modulated write */
+                orr = fr; ogg = fg; obb = fbv;
             }
             p[0] = (uint8_t)((orr << 3) | (orr >> 2));
             p[1] = (uint8_t)((ogg << 3) | (ogg >> 2));
@@ -504,9 +516,18 @@ static void fx_blit_wsheet_q4(Frame *fb, const int sx[4], const int sy[4],
                 if (fbv > 31) fbv = 31;
             }
             uint8_t *p = fb->rgb + pi * 3;
-            int orr = (p[0] >> 3) + fr; if (orr > 31) orr = 31;
-            int ogg = (p[1] >> 3) + fg; if (ogg > 31) ogg = 31;
-            int obb = (p[2] >> 3) + fbv; if (obb > 31) obb = 31;
+            /* W121: the same TEXEL-STP blend gate as the quad blitter
+             * above (gpu_sw_backend.cpp:139/:154-156 — the modulated
+             * color carries the texel's bit 15; the blend runs only when
+             * it is set, the STP-clear texel writes OPAQUE). */
+            int orr, ogg, obb;
+            if (tc & 0x8000u) {
+                orr = (p[0] >> 3) + fr; if (orr > 31) orr = 31;
+                ogg = (p[1] >> 3) + fg; if (ogg > 31) ogg = 31;
+                obb = (p[2] >> 3) + fbv; if (obb > 31) obb = 31;
+            } else {   /* STP-clear texel: the OPAQUE modulated write */
+                orr = fr; ogg = fg; obb = fbv;
+            }
             p[0] = (uint8_t)((orr << 3) | (orr >> 2));
             p[1] = (uint8_t)((ogg << 3) | (ogg >> 2));
             p[2] = (uint8_t)((obb << 3) | (obb >> 2));
