@@ -70,7 +70,11 @@ static char *jparse_string_raw(JParser *p) {
      * — the slow path is the original code, untouched. */
     {
         size_t q = p->pos;
-        while (q < p->len && p->s[q] != '"' && p->s[q] != '\\') q++;
+        /* W120: a raw control byte (U+0000-U+001F) is not a
+         * JSONStringCharacter — stop the escape-free run at it so the
+         * per-char loop below rejects it (the shared check). */
+        while (q < p->len && p->s[q] != '"' && p->s[q] != '\\'
+               && (unsigned char)p->s[q] >= 0x20) q++;
         size_t run = q - p->pos;
         if (run) {
             while (n + run + 1 > cap) cap = cap * 2 + 4;
@@ -82,6 +86,11 @@ static char *jparse_string_raw(JParser *p) {
     }
     while (p->pos < p->len && p->s[p->pos] != '"') {
         char c = p->s[p->pos++];
+        /* W120: the raw control byte is not a JSONStringCharacter
+         * (ECMA-262 excludes U+0000-U+001F; JSON.parse throws and the
+         * Java twin rejects — CamtrackJson.java:280-281); only the
+         * ESCAPED forms (\n, \t, \uXXXX...) reach the output. */
+        if ((unsigned char)c < 0x20) { p->failed = 1; free(out); return NULL; }
         if (c == '\\' && p->pos < p->len) {
             char e = p->s[p->pos++];
             switch (e) {
