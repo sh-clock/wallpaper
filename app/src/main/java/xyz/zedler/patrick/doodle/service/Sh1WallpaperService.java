@@ -248,6 +248,15 @@ public class Sh1WallpaperService extends WallpaperService {
   /** v9.2 F30: the track id of the RUNNING wallpaper (per-track env overrides) */
   private static volatile String sAppliedTrackId = null;
 
+  /**
+   * W121: the --track N index of the RUNNING boot (-1 = none passed —
+   * the cutscene boots; the engine's own playTarget then drives its
+   * camdat fold). The running-state weather resolution reads it
+   * (getSceneWeather); the editor preview sessions never touch it (they
+   * are not the wallpaper).
+   */
+  private static volatile int sAppliedTrackIdx = -1;
+
   /** engine restarts run serialized on one background thread */
   private static final ExecutorService sExecutor = Executors.newSingleThreadExecutor();
 
@@ -805,6 +814,20 @@ public class Sh1WallpaperService extends WallpaperService {
   public static int getSceneWeather(Context context) {
     try {
       JSONObject root = readActiveCamdat(context);
+      /* W121 (the running-state law): the scene-default weather must be
+       * what the ENGINE's own camdat fold resolves for the RUNNING
+       * boot — the fold runs in the engine whenever the user weather is
+       * "scene default" (no --weather-target passed, sh1_jni.c's
+       * useWeather gate), and the engine resolves the model by the
+       * RUNNING GLB (camdat_load's basename match + the FIRST-MODEL
+       * fallback, sh1_camdat.c:591-605) and the track by the boot's
+       * --track N (else its playTarget, :728-732). The prefs
+       * resolution stays the pre-boot fallback (a wallpaper that
+       * never booted shows the selection it WILL boot). */
+      String running = sAppliedScene;
+      if (running != null) {
+        return runningSceneWeather(root, running, sAppliedTrackIdx);
+      }
       SharedPreferences prefs = getPrefs(context);
       return sceneTrackWeather(root, getActiveSceneIndex(prefs),
           prefs.getInt(PREF.SH1_TRACK, DEF.SH1_TRACK));
@@ -812,6 +835,89 @@ public class Sh1WallpaperService extends WallpaperService {
       Log.e(TAG, "getSceneWeather: camdat parse failed", e);
     }
     return MAP0_DEFAULT_WEATHER;
+  }
+
+  /**
+   * W121: the engine's own camdat fold for a RUNNING boot — camdat_load's
+   * model match (the basename law + the FIRST-MODEL fallback when the
+   * booted GLB matches no model: the bundled default scene / the cutscene
+   * GLB / a GLB dropped from the camdat, sh1_camdat.c:591-605) and the
+   * track the boot selected (the --track N index — the engine hard-errors
+   * an out-of-range one at sh1_main.c:5286-5293, the app's stale-index
+   * fallback is the playTarget — else the engine's playTarget law: the
+   * first ENABLED kept track, track 0 when none is enabled,
+   * sh1_camdat.c:728-732/:796-798).
+   */
+  private static int runningSceneWeather(JSONObject root, String glbFile, int trackIdx) {
+    try {
+      JSONArray models = root.getJSONArray("models");
+      JSONObject model = camdatLoadModel(models, glbFile);
+      if (model == null) {
+        return MAP0_DEFAULT_WEATHER;   // no models at all
+      }
+      java.util.ArrayList<JSONObject> kept = keptTracksOf(model);
+      if (kept.isEmpty()) {
+        /* the engine's fallback to a model with zero kept tracks makes
+         * camdat_load itself fail (:797-799 — trackCount 0 -> return 0,
+         * no camdat at all) — the MAP0 boot recipe stands. */
+        return MAP0_DEFAULT_WEATHER;
+      }
+      JSONObject track;
+      if (trackIdx >= 0 && trackIdx < kept.size()) {
+        track = kept.get(trackIdx);   // the boot's --track N
+      } else {
+        // the playTarget law: the first ENABLED kept track, else track 0
+        track = kept.get(0);
+        for (int t = 0; t < kept.size(); t++) {
+          if (strictBool(kept.get(t), "enabled", true)) {
+            track = kept.get(t);
+            break;
+          }
+        }
+      }
+      int w = strictClampFinite(track, "weatherTarget", -1, -1, 8);
+      if (w >= 0) {
+        return w;
+      }
+      return modelEnvWeatherOf(model);
+    } catch (Exception e) {
+      Log.e(TAG, "runningSceneWeather: failed", e);
+    }
+    return MAP0_DEFAULT_WEATHER;
+  }
+
+  /**
+   * W121: camdat_load's own model resolution (sh1_camdat.c:591-605) —
+   * the raw-models walk, the jstr-strict file read, the BASENAME compare
+   * against the booted GLB, and the FIRST-MODEL fallback when nothing
+   * matches. A JSON-null element walks like the C's jat() slot (a model
+   * whose every read is the default — it can be the fallback, and its
+   * empty track list then fails camdat_load at the caller).
+   */
+  private static JSONObject camdatLoadModel(JSONArray models, String glbFile) {
+    JSONObject model = null;
+    for (int i = 0; i < models.length(); i++) {
+      JSONObject m = models.optJSONObject(i);
+      if (m != null
+          && glbFile.equals(fileNameBase(strictString(m, "file", "")))) {
+        return m;   // the exact match wins immediately
+      }
+      if (model == null) {
+        model = (m != null) ? m : new JSONObject();   /* fallback: first model */
+      }
+    }
+    return model;
+  }
+
+  /** the engine's own baseName (camdat_load, sh1_camdat.c:593-606): the
+   * text after the last '/', the whole string when none — the Android
+   * build's law (the _WIN32 backslash companion does not apply). */
+  private static String fileNameBase(String file) {
+    if (file == null) {
+      return "";
+    }
+    int slash = file.lastIndexOf('/');
+    return slash >= 0 ? file.substring(slash + 1) : file;
   }
 
   /**
@@ -895,11 +1001,19 @@ public class Sh1WallpaperService extends WallpaperService {
       if (glbFile != null) {
         for (int i = 0; i < models.length(); i++) {
           JSONObject m = models.optJSONObject(i);
-          /* W121 (the #135 jstr law, sh1_json.c:325-328): a String-typed
-           * read — org.json's optString COERCES a numeric file (123 ->
-           * "123") and matched a model the engine never selects by that
-           * key (the C's jstr default keeps "" -> no match). */
-          if (m != null && glbFile.equals(strictString(m, "file", ""))) {
+          /* W121 (the engine's model-match law, camdat_load itself,
+           * sh1_camdat.c:591-605): the C reads the file with jstr
+           * (JV_STR-only, sh1_json.c:325-328 — a numeric 123 never
+           * matches; org.json's optString COERCED it to "123") and
+           * compares the booted GLB's BASENAME — strrchr('/') on the
+           * raw file (the Android build carries NO backslash case: the
+           * _WIN32 companion at :596-598 is a PC-only law) — a
+           * hand-edited path-y "assets/foo.glb" is what the app boots
+           * as "foo.glb" (Sh1Camdat's sanitize keeps the basename; the
+           * ENGINE matches it), so this walk must match it too or the
+           * authored env/weather silently vanishes for a wallpaper the
+           * app lists and boots. */
+          if (m != null && glbFile.equals(fileNameBase(strictString(m, "file", "")))) {
             model = m;
             break;
           }
@@ -1072,22 +1186,26 @@ public class Sh1WallpaperService extends WallpaperService {
       if (model == null) {
         return MAP0_DEFAULT_WEATHER;
       }
-      JSONObject env = model.optJSONObject("env");
-      if (env != null) {
-        /* W121 (the C's env-level weatherTarget, sh1_camdat.c:629-636):
-         * JV_NUM -> clamp -1..8, NO isfinite — a non-finite maps to 0
-         * via jsToInt32 exactly like the editor's Infinity|0
-         * (camtrack.html:7795). Absent/wrong-typed -> the -1 sentinel ->
-         * the MAP0 default below (the V53 absent semantics). The old
-         * optInt DROPPED 12 to the MAP0 default where the engine
-         * clamps to 8. */
-        int w = strictClamp(env, "weatherTarget", -1, -1, 8);
-        if (w >= 0) {
-          return w;
-        }
-      }
+      return modelEnvWeatherOf(model);
     } catch (Exception e) {
       Log.e(TAG, "modelEnvWeather: failed", e);
+    }
+    return MAP0_DEFAULT_WEATHER;
+  }
+
+  /** W121: the env-level weatherTarget read of a RESOLVED model — the
+   * C's env gate (sh1_camdat.c:629-636) + the editor's sanitizeEnv
+   * (camtrack.html:7795): JV_NUM -> clamp -1..8, NO isfinite (a
+   * non-finite maps to 0 via jsToInt32 exactly like the editor's
+   * Infinity|0), absent/wrong-typed -> the -1 sentinel -> the MAP0
+   * default (the V53 absent semantics). */
+  private static int modelEnvWeatherOf(JSONObject model) {
+    JSONObject env = model.optJSONObject("env");
+    if (env != null) {
+      int w = strictClamp(env, "weatherTarget", -1, -1, 8);
+      if (w >= 0) {
+        return w;
+      }
     }
     return MAP0_DEFAULT_WEATHER;
   }
@@ -1823,6 +1941,7 @@ public class Sh1WallpaperService extends WallpaperService {
       sAppliedEnv = bootPreset;
       sAppliedScene = glb;
       sAppliedTrackId = trackId;
+      sAppliedTrackIdx = track;
       sAppliedWeather = bootWeather != SH1.WEATHER_SCENE
           ? bootWeather : getSceneWeather(context);
       // W95-P3: the effective weather's RAIN verdict (target 5-8 = rain
@@ -3040,6 +3159,7 @@ public class Sh1WallpaperService extends WallpaperService {
           sAppliedEnv = bootPreset;
           sAppliedScene = glb;
           sAppliedTrackId = trackId;
+          sAppliedTrackIdx = track;
           sAppliedWeather = bootWeather != SH1.WEATHER_SCENE
               ? bootWeather : getSceneWeather(Sh1WallpaperService.this);
           // W95-P3: boot the ambient bed (the effective weather's rain
