@@ -259,8 +259,9 @@
 #define DROOL_SPLAT_FADE     1228  /* Q12(0.3f) — the brightness divisor (drool.c:171) */
 #define DROOL_CULL_DIST    81920  /* Q12(20.0f) the player-distance cull (:86/:179) */
 #define DROOL_STRAND_ALPHA   196   /* field_EA at the fight's start (split_head.c:73) */
-#define DROOL_STRAND_DECAY     2   /* g_DeltaTime / TIMESTEP_60_FPS per 30 Hz tick
-                                      (split_head.c:1786)                     */
+/* W120: the alpha decay is g_DeltaTime / TIMESTEP_60_FPS per open tick
+ * (split_head.c:1786) — TIMESTEP_60_FPS = Q12(1/60) = 68 (data.h:64):
+ * 2 on a normal 136-tick, 4 on a 273-tick stall; computed at the use. */
 
 /* the decomp's fixed-point macros, verbatim (fixed_point.h / arithmetic.h) */
 #define DROOL_Q12F(f)          ((int32_t)((float)(f) * 4096.0f))  /* TO_FIXED trunc */
@@ -554,7 +555,12 @@ static int      g_droolStrandWidth = 0;  /* --drool-strand-width (0..3) */
  * NpcUpdate runs the emitter BEFORE func_8005E89C the same frame, so a    *
  * spawned strand is drawn on its spawn tick — the same order here.        */
 static void drool_emit(Drool *D, int32_t dt) {
-    (void)dt;
+    /* W120 (the alpha decay law, split_head.c:1786): field_EA decays by
+     * g_DeltaTime / TIMESTEP_60_FPS per open tick — TIMESTEP_60_FPS =
+     * Q12(1/60) = 68 (data.h:64), so 2 on a normal 136-tick and 4 on a
+     * 273-tick stall frame; the old constant 2 under-decayed the stall
+     * class (drool_sync_live_stall ticks dt=273 through this emitter). */
+    int decay = dt / 68;
     /* the drip: the generic anim state's third-clause gate — ONE RNG draw
      * per tick (!Rng_GenerateUInt(0, 31)), the verbatim stationary speed /
      * heading (speed 0, heading = rotation + 180 deg) at the mouth origin */
@@ -567,9 +573,10 @@ static void drool_emit(Drool *D, int32_t dt) {
 
     /* the strand window: re-spawn the pair EVERY open tick (the engine's
      * 6 pairs per tick — the bone tables are unmatched .data); the alpha
-     * decays 2 per open tick (the field_EA model, split_head.c:1786) */
+     * decays dt/68 per open tick (the field_EA model, split_head.c:1786 —
+     * W120: the dt-scaled law, 2 normal / 4 stall) */
     if (D->ticksDone >= D->strandOpenTick && D->ticksDone < D->strandCloseTick) {
-        D->strandAlpha = DROOL_MAX(D->strandAlpha - DROOL_STRAND_DECAY, 0);
+        D->strandAlpha = DROOL_MAX(D->strandAlpha - decay, 0);
         /* the stand-in strand: the mouth origin -> the same point + 0.35 m
          * along the heading + 0.1 m down (Y-DOWN). W102 A1-F1: the
          * endpoints are Q8 — the caller passes Q12_TO_Q8(bonePos) at
