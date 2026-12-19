@@ -309,6 +309,15 @@ typedef struct {
     uint8_t  alpha;        /* field_C.s_1.field_2 = arg1 (196 -> 0)       */
     /* ---- the PoC split of the fused advance+draw (see the header) ---- */
     uint8_t  draw;         /* emit the quad this frame                    */
+    uint8_t  drawState;    /* W120 (the dispatch-at-entry law): the drawer
+                              the TICK dispatched (env_effects.c:595-609
+                              reads field_A/field_B ONCE — the landing
+                              (drool.c:67-80) and the death (:173-177)
+                              flip them MID-function and the SAME call
+                              still draws: 0 the droplet, 1 the splat,
+                              2 the one-shot strand; the renderer
+                              dispatches on THIS, not the post-advance
+                              type/state)                              */
     int16_t  bright;       /* the splat's field_160 (drool.c:171): MAX(0xFF
                               - (the PRE-advance age * 16) / Q12(0.3f), 0) —
                               the PRE-light brightness; the droplet leaves 0 */
@@ -435,6 +444,13 @@ static void drool_spawn_strand(Drool *D, int arg0, int arg1,
 static void drool_drop_advance(Drool *D, int idx, int32_t dt, int32_t gravity) {
     DroolPart *p = &D->p[idx];
 
+    /* W120: the drawer the tick dispatched at entry — a landing below
+     * flips state MID-advance and the engine's SAME call still draws
+     * the DROPLET quad at the landed position (drool.c:67-80 falls
+     * through to the draw half :85-129); the renderer must take the
+     * droplet branch this frame, the splat only from the NEXT tick. */
+    p->drawState = 0;
+
     int32_t temp_v0 = DROOL_Q12_MULT(p->speed, sh_math_sin(p->heading));
 
     p->vy  = drool_s16((int32_t)p->vy + DROOL_Q12_MULT_PRECISE(dt, p->vyVel));
@@ -469,6 +485,9 @@ static void drool_drop_advance(Drool *D, int idx, int32_t dt, int32_t gravity) {
 static void drool_splat_advance(Drool *D, int idx, int32_t dt) {
     DroolPart *p = &D->p[idx];
 
+    /* W120: the drawer the tick dispatched at entry (the splat) */
+    p->drawState = 1;
+
     /* the brightness (:171): field_160 = MAX(0xFF - (age * 16) / Q12(0.3f), 0)
      * — computed from the PRE-advance age (vyVel == the age here); the light
      * query is the renderer's half (:230-231) */
@@ -477,13 +496,17 @@ static void drool_splat_advance(Drool *D, int idx, int32_t dt) {
     /* the age += dt (:173, an s16 store — the same vyVel storage) */
     p->vyVel = drool_s16((int32_t)p->vyVel + dt);
 
-    /* the death (:174-177): age > 0x4CC0 */
+    /* the death (:174-177): age > 0x4CC0 — the engine frees the slot AND
+     * STILL DRAWS the same call's quad (no return: the draw half :179-358
+     * runs on the pre-advance brightness + the post-advance age/row —
+     * the PR #447 acid law's drool twin, W120). */
     if ((int32_t)p->vyVel > DROOL_SPLAT_DEATH) {
         p->type = 0;
-        return;
     }
 
-    /* the draw record: the splat never moves — the post-advance state */
+    /* the draw record: the splat never moves — the post-advance state
+     * (the DEATH FRAME INCLUDED: draw=1 + drawState=1 survive the free;
+     * the renderer dispatches on drawState, not the freed type) */
     p->dx = p->vx;
     p->dy = p->vy;
     p->dz = p->vz;
@@ -510,6 +533,7 @@ static void drool_strand_draw(Drool *D, int idx) {
     p->bx = q->vx;
     p->by = q->vy;
     p->bz = q->vz;
+    p->drawState = 2;   /* W120: the drawer identity (the one-shot strand) */
     p->draw = 1;
 }
 

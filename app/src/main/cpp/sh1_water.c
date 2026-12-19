@@ -2313,8 +2313,15 @@ static int sh1x_drool_fx_collect(const Renderer *R, const CamPose *cam,
                     i, p->type, p->state, p->dx, p->dy, p->dz,
                     p->bx, p->by, p->bz, p->alpha, p->bright,
                     p->radius, p->orient);
-        if (p->type == DROOL_TYPE_2 && p->state == 0) {
-            /* ---- the falling droplet (drool.c:85-129) ---- */
+        if (p->drawState == 0) {
+            /* ---- the falling droplet (drool.c:85-129) ----
+             * W120 (the dispatch-at-entry law): the drawer is the one the
+             * TICK dispatched (drool_drop_advance records it) — the
+             * LANDING tick included: the engine reads field_B once at
+             * entry (env_effects.c:595-609), the landing flips it
+             * MID-function (drool.c:67-80) and the SAME call still
+             * draws the droplet quad at the landed position; the splat
+             * branch only fires from the NEXT tick. */
             if (DROOL_ABS(p->vx - pvx) + DROOL_ABS(p->vz - pvz) >
                 DROOL_CULL_DIST)
                 continue;                                    /* :85-89 */
@@ -2344,8 +2351,13 @@ static int sh1x_drool_fx_collect(const Renderer *R, const CamPose *cam,
                                       (int)((SZ - 8) >> 3), 4, 0, 3,
                                       (int)br, (int)SZ, xe, ye, uc, vc,
                                       scaleX, scaleY);       /* :126 */
-        } else if (p->type == DROOL_TYPE_2) {
-            /* ---- the landed splat (drool.c:179-358) ---- */
+        } else if (p->drawState == 1) {
+            /* ---- the landed splat (drool.c:179-358) ----
+             * W120: dispatch on the recorded drawer, not the freed
+             * type — the DEATH frame included (the engine kills
+             * :173-177 and still draws the same call's quad, the
+             * PR #447 acid law's twin; a draw-flagged type-0 slot is
+             * no longer necessarily the strand). */
             if (DROOL_ABS(p->vx - pvx) + DROOL_ABS(p->vz - pvz) >
                 DROOL_CULL_DIST)
                 continue;                                    /* :179-184 */
@@ -2435,17 +2447,19 @@ static int sh1x_drool_fx_collect(const Renderer *R, const CamPose *cam,
                                       (int)((szAvg - 16) >> 3), 4, 0, 3,
                                       (int)br, (int)szAvg, xe, ye, uc, vc,
                                       scaleX, scaleY);       /* :348-354 */
-        } else if (p->type == DROOL_TYPE_0 || p->type == 0) {
+        } else if (p->drawState == 2) {
             /* ---- the one-shot strand (drool.c:434-519) ----
              * W102 A1-F2 catch: the strand's draw record lives in the
              * Drool0 slot the tick ALREADY FREED — drool.c frees BOTH
              * slots FIRST, then emits the quad once (`g_Particle_Buffer
              * [idx].field_A = 0; ... [temp_s3].field_A = 0;` :431-432),
              * so the record's type is 0 at collect time, not Drool0 —
-             * the dispatch is the draw flag (the tick clears it on every
-             * slot before the roles set it; a dead splat returns before
-             * setting it, so a draw-flagged type-0 slot is ALWAYS the
-             * one-shot strand record). */
+             * the dispatch is the recorded drawer (W120: drool_strand
+             * draw marks drawState=2; the old draw-flag-only dispatch
+             * relied on "a dead splat returns before setting it",
+             * which the W120 death-frame law removed — the freed splat
+             * record now carries drawState=1 and reaches its own
+             * branch). */
             int32_t rxA, ryA, SZa, rxB, ryB, SZb;
             if (!sh_acidsmoke_project(R, viewProj, view, gteViewP, fb,
                                       p->dx << 4, (int32_t)p->dy << 4,
