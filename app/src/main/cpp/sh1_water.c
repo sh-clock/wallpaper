@@ -1432,7 +1432,14 @@ static void sh1x_water_fx_collect(Frame *fb, const Renderer *R,
                  * old sel-2 live-composite stand-in superseded). W89: the
                  * tile is recomputed at paint time from (st, 0) by the
                  * kind-8 entry (fx_water_static_tile is pure).         */
-                float sM = (float)a->wrT[q] * 1.5f / 4096.0f;
+                /* W121: the engine's half-size is the Q12 FLOOR —
+                 * field_15C = Q12_MULT_PRECISE(t, Q12(1.5f)) =
+                 * (s32)((s64)t * 6144) >> 12 (map5_s00.c:100 +
+                 * fixed_point.h:95-96/:196-197), NOT the exact float
+                 * t*1.5 — the corner offsets then take the floored
+                 * value (t odd: 0.5 Q12 = 0.122 mm off before). */
+                float sM = (float)(int)(((int64_t)a->wrT[q] * 6144) >> 12)
+                    / 4096.0f;
                 float ex = (float)a->wrX[q] / 4096.0f;
                 float ez = (float)a->wrZ[q] / 4096.0f;
                 if (sM <= 0.0f) continue;
@@ -1647,7 +1654,17 @@ static int sh_tvpaint_project(const ShGteView *G, const mat4 *viewProj,
         gte_rtps_world(&sx2, &sy2, &sz3, G, wx, wy, wz);
         out->sx = (GTE_SCREEN_CX + (float)sx2) * R->enginePixScale;
         out->sy = (GTE_SCREEN_CY + (float)sy2) * R->enginePixScaleY;
-        out->z = (float)sz3 * (1.0f / 256.0f);
+        /* W121: the engine's TV-paint corner lattice — func_800D88C8
+         * stores RotTransPers(...)*4 (map4_s03.c:1292), i.e. (SZ3>>2)*4
+         * = SZ3 & ~3 (the Q6->Q8 OTZ restore: gtemac.h:7-13 gte_stszotz
+         * = the SZ3 COP2 reg >>2, inline_c.h:1082-1089) — the sub-quad
+         * midpoints (:1348-1372) and the MAX>>3 bucket (:1380-1384) then
+         * run on that truncated lattice; the raw-SZ3 form shifted the
+         * midpoint buckets (the W55 &~3-commutes-with-max proof at
+         * :1893-1920 covers only the corner-max sites, not the
+         * midpoints: floor((a+b)/2) vs ((a&~3)+(b&~3))>>1 differ by
+         * 0..3, a one-bucket (8 Q8) OT mis-sort on straddles). */
+        out->z = (float)(sz3 & ~3) * (1.0f / 256.0f);
         out->vcol[0] = out->vcol[1] = out->vcol[2] = 0;   /* set by caller */
         out->ocol[0] = out->ocol[1] = out->ocol[2] = 0;
         return 1;
