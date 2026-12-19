@@ -1079,9 +1079,13 @@ final class Sh1AudioPlayer {
 
   /** W117 (W2-D): the BGM stop-fade state — the fading song (the pool
    *  sounds on under the ramping master), the fade's start master and
-   *  clock, and the pass runnable (30 ms = 2 engine updates per step;
-   *  the looper is process-lifetime, the runnable cannot orphan) */
-  private static final double BGM_STOP_RATE_PER_S = 1.875; // Q7(1/32) * 60 Hz
+   *  clock, and the pass runnable (30 ms ~= one 30 Hz engine update per
+   *  step; the looper is process-lifetime, the runnable cannot orphan).
+   *  W125: 3.0/s = 4/40 * 30 Hz — volumeBgmToSet's full scale is 40
+   *  (sd_call.c:375/:804) and the task runs once per MainLoop iteration,
+   *  30 Hz in gameplay (game_main.c:214 + g_IntervalVBlanks=2,
+   *  game_sys_states.c:90), so the engine's 10 updates take 0.333 s. */
+  private static final double BGM_STOP_RATE_PER_S = 3.0; // 4/40 * 30 Hz
   private static final long BGM_STOP_FADE_MS = 30L;
   private static BgmSong sBgmFading = null;
   private static double sBgmFadeMaster0 = 0.0;
@@ -1548,13 +1552,15 @@ final class Sh1AudioPlayer {
     song.events.clear();
     /* W117 (the W2-D engine law, sd_call.c:739-754): the BGM stop is a
      * FADE — the engine decrements the ABSOLUTE master volumeBgmToSet by
-     * Q7(1/32) per 60 Hz task update (4/128 -> 1.875/s in the 0..1
-     * domain) and only hard-stops at <= 0 (Sd_BgmStopStep). The old
-     * instant pause+release cut every stop dead (the scene switch, the
-     * audio-off) where the engine ramps the song out (~0.17 s from the
-     * 40/128 default master; ~0.53 s at full). The schedule dies NOW
-     * (the events/live clears above); the POOL keeps sounding under the
-     * ramping master and releases at 0. */
+     * Q7(1/32) = 4 per task update and only hard-stops at <= 0
+     * (Sd_BgmStopStep). volumeBgmToSet's full scale is 40 (sd_call.c:375/
+     * :804) and the task runs once per MainLoop iteration, 30 Hz in
+     * gameplay (game_main.c:214 + g_IntervalVBlanks=2), so the ramp is
+     * 4/40 * 30 = 3.0/s in the 0..1 master domain and the 10 updates take
+     * 0.333 s (the old 1.875/s was 4/128 * 60 — wrong full scale and
+     * wrong cadence). The schedule dies NOW (the events/live clears
+     * above); the POOL keeps sounding under the ramping master and
+     * releases at 0. */
     sBgmFading = song;
     /* the ramp arms from the ENGINE's current layer-0 master (sh1_bgm.c:653
      * `g_bgmStopVol = bgm_master_factor()` — the volumeBgm domain, 1.0
@@ -1573,9 +1579,10 @@ final class Sh1AudioPlayer {
     sBgmHandler.postDelayed(sBgmFadePass, BGM_STOP_FADE_MS);
   }
 
-  /** the W2-D fade's per-step master: max(0, master0 - 1.875*t) — the
-   *  engine's absolute-volume ramp (volumeBgmToSet -= Q7(1/32) per 60 Hz
-   *  update), sampled on the fade pass's own clock. The per-voice gain
+  /** the W2-D fade's per-step master: max(0, master0 - 3.0*t) — the
+   *  engine's absolute-volume ramp (volumeBgmToSet -= Q7(1/32) = 4 per
+   *  task update; 4/40 * 30 Hz = 3.0/s), sampled on the fade pass's own
+   *  clock. The per-voice gain
    *  is the C mixer's law while stopping (sh1_bgm.c:689-693): lastGain x
    *  the ramped master (INSTEAD of the layer master) x the channel's slot
    *  factor (bgm_layer_factor) — the host bus (sMasterVol) multiplies on
