@@ -471,14 +471,27 @@ static void glyph_draw_cell(int idx, int sx, int sy,
  * 0xF0..0xFF over 30 screen rows (text_draw.c:270-274 + :280-283) — the
  * 16 texel rows are STRETCHED over a 30-row box (the engine's own law;
  * on the interlaced 448-row screens this is the fix that restores the
- * 16-game-row glyph height).  This port samples v linearly: the nearest
- * texel row per output row, r -> (r*16+15)/30.  X and the per-glyph
+ * 16-game-row glyph height).  W122: the v law is the GPU's own polygon
+ * DDA, not nearest-rounding.  The quad splits into triangles (v0,v1,v2)
+ * + (v2,v1,v3) (swanstation gpu_sw_backend.cpp:36-38); BOTH seed their
+ * attribute DDA at the core vertex — the leftmost-x vertex after the
+ * y-sort, the BL corner (posX, posY*2+30), v=0xFF — with the +0.5-texel
+ * bias (ig.v = (v<<12 + 2048)<<12, DrawTriangle :491-492) and step
+ * dv_dy = +0.5 texel/row EXACTLY (CalcIDeltas :315-316: 180*4096/360 =
+ * 2048 Q12, no truncation for this geometry; dv_dx = 0 — u is the same
+ * plane, 1:1), and DrawSpan evaluates at the integer pixel row,
+ * truncating >>24 (:392-393):  v(r) = trunc(240.5 + 0.5r)  ->  texel
+ * row ty = trunc(0.5 + 0.5r) = (r+1)/2 — the same +0.5-bias
+ * integer-lattice law as the PoC's own audited rasterizer
+ * (sh1_raster.c:372-396).  The old (r*16+15)/30 (nearest) matched only
+ * r<=15 and sat one row high at r=16,18,..,28; the pixel-center
+ * (r*16+8)/30 is wrong at r=1,3,5,22,24,26,28.  X and the per-glyph
  * widths are unchanged (text_draw.c:270-276). */
 static void glyph_draw_half(int idx, int sx, int quadTopY,
                             unsigned colR, unsigned colG, unsigned colB)
 {
     for (int r = 0; r < 30; r++) { /* the quad's 30-row span */
-        int ty = (r * FONT_12X16_SIZE_Y + 15) / 30;
+        int ty = (r + 1) / 2; /* the DDA law: trunc(0.5 + 0.5r) — above */
         for (int tx = 0; tx < FONT_12X16_SIZE_X; tx++) {
             unsigned n = glyph_texel(idx, tx, ty);
             uint16_t c = g_glyphClut[n];
