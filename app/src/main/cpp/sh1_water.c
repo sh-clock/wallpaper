@@ -1432,7 +1432,14 @@ static void sh1x_water_fx_collect(Frame *fb, const Renderer *R,
                  * old sel-2 live-composite stand-in superseded). W89: the
                  * tile is recomputed at paint time from (st, 0) by the
                  * kind-8 entry (fx_water_static_tile is pure).         */
-                float sM = (float)a->wrT[q] * 1.5f / 4096.0f;
+                /* W121: the engine's half-size is the Q12 FLOOR —
+                 * field_15C = Q12_MULT_PRECISE(t, Q12(1.5f)) =
+                 * (s32)((s64)t * 6144) >> 12 (map5_s00.c:100 +
+                 * fixed_point.h:95-96/:196-197), NOT the exact float
+                 * t*1.5 — the corner offsets then take the floored
+                 * value (t odd: 0.5 Q12 = 0.122 mm off before). */
+                float sM = (float)(int)(((int64_t)a->wrT[q] * 6144) >> 12)
+                    / 4096.0f;
                 float ex = (float)a->wrX[q] / 4096.0f;
                 float ez = (float)a->wrZ[q] / 4096.0f;
                 if (sM <= 0.0f) continue;
