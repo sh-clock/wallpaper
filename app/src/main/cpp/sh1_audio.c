@@ -546,14 +546,21 @@ static void vab_payload_dump(void) {
     }
     int vh = 0xA20 + g_vabPs * 0x200;
     const unsigned char *sz = g_vabRaw + 0x820 + g_vabPs * 0x200;
-    int vag0 = sz[2] | (sz[3] << 8);        /* the size table's first entry */
+    /* W122: VAG 1's address accumulates from entry 0 — smf_snd.c:1430-
+     * 1433 sums size[0..vag-1] before the *8 (smf_snd.c:1439), so VAG 1
+     * sits at size[0]*8 (0 on every bank in input/SND: entry 0 is the
+     * dummy the closure law starts at 1); size[1] is VAG 1's own SIZE
+     * (== VAG 2's address term), NOT VAG 1's address — the old print
+     * showed size[1]*8 as "VAG1 @" (A2.VAB: 18528 = VAG 2's offset). */
+    int vag0 = sz[0] | (sz[1] << 8);        /* size[0] — the VAG 1 address term */
+    int vag1 = sz[2] | (sz[3] << 8);        /* size[1] — VAG 1's own size */
     long long off0 = (long long)vag0 * 8;    /* VAG 1 address (from vh) */
     printf("[vab] dump: %s %d B (%s) ps=%d ts=%d vs=%d mvol=%d fsize=%d "
-           "vh=0x%X closure=OK size[1]=%d (VAG1 @ vh+%lld) — the %s law "
-           "(magic %c%c%c%c)\n",
+           "vh=0x%X closure=OK size[0]=%d size[1]=%d (VAG1 @ vh+%lld) — "
+           "the %s law (magic %c%c%c%c)\n",
            g_vabName, g_vabRawSize, g_vabFromGlb ? "GLB embed" : "disk",
            g_vabPs, g_vabTs, g_vabVs, g_vabMvol, g_vabFsize, vh, vag0,
-           off0, "sum(size[1..vs])*8 == fsize - vh (smf_snd.c:1428-33)",
+           vag1, off0, "sum(size[1..vs])*8 == fsize - vh (smf_snd.c:1428-33)",
            g_vabRaw[0], g_vabRaw[1], g_vabRaw[2], g_vabRaw[3]);
 }
 
@@ -810,6 +817,39 @@ static int bed_rows_parse(const JValue *bed) {
                 if (use64 == vb64) {
                     int sr = jint(vj, "sampleRate", 0);
                     if (sr > 0) v->rate = sr;
+                }
+                /* W122: the volumeMin BASE-VOLUME term the emitted gain
+                 * omits.  The engine's caller-side volume is built BEFORE
+                 * the key-on: sd_call.c:427-428 targetVol = volumeSe(127,
+                 * Q7_CLAMPED(1.0f) — sd_call.c:284/:300) +
+                 * g_Vab_InfoTable[].volumeMin (the row's own emitted
+                 * field, ipd2gltf.py:3336), minus the reduction; the
+                 * key-on then passes Sd_SeVolumeGet(targetVol) (sd_call.c
+                 * :473-474) = Q7_MULT(targetVol, globalVolumeSe=127) —
+                 * sd_call.c:1175-1178, :315 — which enters SdUtKeyOnV's
+                 * (l_vol*voll)>>7 (smf_snd.c:1498).  The emitted `gain`
+                 * bakes ONLY the tone-side l_vol chain with voll assumed
+                 * full-scale 127 (ipd2gltf.py:3404-3407), so the base
+                 * term rides here: factor = ((base*127)>>7)/127.  The
+                 * payload carries the reduction (`volume`) and the base
+                 * (`volumeMin`) as SEPARATE factors — the split reproduces
+                 * the engine's ((127+vmin) - reduction, then *127>>7) to
+                 * <=1 LSB (OPEN's Sfx_Unk1361 vmin -20 vol 144: engine
+                 * voll 46, the split 106*0.435294 = 46.14).  Absent/zero
+                 * volumeMin (jint default 0) takes base 127 — factor
+                 * 126/127 (the engine's OWN voll for a full row is
+                 * Sd_SeVolumeGet(127) = 126; the emitted gain had assumed
+                 * 127, so even these rows trim 0.8% toward the engine);
+                 * a hostile vmin outside the q0_7 s8 field domain
+                 * (sd_call.h:258) clamps to it, and base < 0 clamps to
+                 * the engine's own >= 0 output law (sd_call.c:446-453).  */
+                {
+                    int vmin = jint(row, "volumeMin", 0);
+                    if (vmin < -128) vmin = -128;
+                    if (vmin > 127) vmin = 127;
+                    int base = 127 + vmin;
+                    if (base < 0) base = 0;
+                    v->gain *= (float)(((base * 127) >> 7) / 127.0);
                 }
                 /* W106: the row's own volume multiplier — the RESOLVED
                  * fraction the ripper emits (gen_cutscene_audio.py:205-
@@ -1269,7 +1309,11 @@ static void cs_fire_row(int i) {
  * session-scoped and idempotent by sfxId; the cap counts unique sfxIds,
  * 38 rows / 37 payloads).
  * ==================================================================== */
-#define SH1_AUDIO_MAX_XA 64
+/* W124-B4: the full-corpus cap — the 595-line demand set + the 9
+ * curated extras register in one session (the W114 cap of 64 predated
+ * the dialog corpus; the b4 corpus is the owner's "most voicelines are
+ * missing" closure — every demanded line registered). */
+#define SH1_AUDIO_MAX_XA 640
 
 typedef struct {
     int    sfxId;          /* the SD_Call task id (row & 0xFFF) */
@@ -1335,6 +1379,189 @@ static int xa_wav_parse(const unsigned char *d, int n,
     *pcmOut = pcm;
     *framesOut = frames;
     *rateOut = fmtRate;
+    return 1;
+}
+
+/* ==================================================================== */
+/* W124-B4: the RAW XA-ADPCM payload decode — the b4-corpus rows'        */
+/* "raw-xa-only" form (payload.xaBytes: the byte-exact 18x128B sound-   */
+/* group payloads per sector, 2304 B/sector, concatenated).  The law is  */
+/* the SwanStation port the ripper's tools/xa_adpcm.py carries           */
+/* (cd_xa.cpp:10-106 DecodeXA_ADPCMChunk/DecodeADPCMSector +            */
+/* cdrom.cpp:2192-2237 ResampleXAADPCM + the s_zigzag_table             */
+/* :2160-2181) — the identical filter tables, the trunc-/64 predictor,  */
+/* the 6->7 frame zigzag resample to 44100, then the SAME (L+R)/2 mono  */
+/* downmix xa_wav_parse applies to the wav44 rows (the one form the     */
+/* pool consumes).  The codinginfo law: the b4-corpus streams are all   */
+/* stereo 37800 Hz 4-bit (xa_adpcm.py's own stream law: a mixed stream  */
+/* cannot exist on a real disc — the raw payload carries no subheader   */
+/* by design; the byte-exact game payload IS the 2304 B/sector form).   */
+/* ==================================================================== */
+static const int kXaFilterPos[4] = {0, 60, 115, 98};   /* cd_xa.cpp:7   */
+static const int kXaFilterNeg[4] = {0, 0, -52, -55};   /* cd_xa.cpp:8   */
+#define XA_WORDS_PER_BLOCK 28                           /* cd_xa.cpp:16 */
+#define XA_NUM_CHUNKS     18                            /* cd_xa.cpp:70 */
+#define XA_CHUNK_BYTES    128                           /* cd_xa.cpp:71 */
+#define XA_SECTOR_PAYLOAD (XA_NUM_CHUNKS * XA_CHUNK_BYTES)  /* 2304      */
+
+static const short kZigzag[7][29] = {   /* s_zigzag_table, cdrom.cpp:2160 */
+    {0, 0, 0, 0, 0, -2, 0xA, -0x22, 0x41, -0x54, 0x34, 0x9, -0x10A,
+     0x400, -0xA78, 0x234C, 0x6794, -0x1780, 0xBCD, -0x623, 0x350,
+     -0x16D, 0x6B, 0xA, -0x10, 0x11, -0x8, 0x3, -0x1},
+    {0, 0, 0, -2, 0, 3, -0x13, 0x3C, -0x4B, 0xA2, -0xE3, 0x132, -0x43,
+     -0x267, 0xC9D, 0x74BB, -0x11B4, 0x9B8, -0x5BF, 0x372, -0x1A8,
+     0xA6, -0x1B, 0x5, 0x6, -0x8, 0x3, -0x1, 0},
+    {0, 0, -1, 3, -2, -5, 0x1F, -0x4A, 0xB3, -0x192, 0x2B1, -0x39E,
+     0x4F8, -0x5A6, 0x7939, -0x5A6, 0x4F8, -0x39E, 0x2B1, -0x192, 0xB3,
+     -0x4A, 0x1F, -5, -2, 3, -1, 0, 0},
+    {0, -1, 3, -8, 6, 5, -0x1B, 0xA6, -0x1A8, 0x372, -0x5BF, 0x9B8,
+     -0x11B4, 0x74BB, 0xC9D, -0x267, -0x43, 0x132, -0xE3, 0xA2, -0x4B,
+     0x3C, -0x13, 3, 0, -2, 0, 0, 0},
+    {-1, 3, -8, 0x11, -0x10, 0xA, 0x6B, -0x16D, 0x350, -0x623, 0xBCD,
+     -0x1780, 0x6794, 0x234C, -0xA78, 0x400, -0x10A, 0x9, 0x34, -0x54,
+     0x41, -0x22, 0xA, -1, 0, 1, 0, 0, 0},
+    {2, -8, 0x10, -0x23, 0x2B, 0x1A, -0xEB, 0x27B, -0x548, 0xAFA,
+     -0x16FA, 0x53E0, 0x3C07, -0x1249, 0x80E, -0x347, 0x15B, -0x44,
+     -0x17, 0x46, -0x23, 0x11, -5, 0, 0, 0, 0, 0, 0},
+    {-5, 0x11, -0x23, 0x46, -0x17, -0x44, 0x15B, -0x347, 0x80E, -0x1249,
+     0x3C07, 0x53E0, -0x16FA, 0xAFA, -0x548, 0x27B, -0xEB, 0x1A, 0x2B,
+     -0x23, 0x10, -8, 2, 0, 0, 0, 0, 0, 0},
+};
+
+static short xa_clamp16_(long v) {
+    if (v < -0x8000L) return (short)-0x8000;
+    if (v > 0x7FFFL) return (short)0x7FFF;
+    return (short)v;
+}
+
+/* ZigZagInterpolate (cdrom.cpp:2183-2190) — 29 taps, each the C
+ * truncated division (term * coeff) / 0x8000, summed then clamped. */
+static short xa_zigzag_interp(const short *ring, const short *table, int p) {
+    long total = 0;
+    for (int i = 0; i < 29; i++) {
+        long t = (long)ring[(p - i) & 0x1F] * (long)table[i];
+        total += t / 0x8000L;              /* trunc toward zero (C law) */
+    }
+    return xa_clamp16_(total);
+}
+
+/* the raw sound-group stream -> mono 44100 PCM.  Returns a malloc'd
+ * buffer the caller owns, or NULL.  The predictor state persists across
+ * the whole stream (ResetAudioDecoder runs once per stream,
+ * cdrom.cpp:2246-2258). */
+static short *xa_raw_decode(const unsigned char *payload, size_t n,
+                             int *framesOut) {
+    if (n == 0 || (n % XA_SECTOR_PAYLOAD) != 0) return NULL;
+    size_t nsec = n / XA_SECTOR_PAYLOAD;
+    if (nsec > (size_t)0x7FFFFFFF / (XA_NUM_CHUNKS * 224)) return NULL;
+    /* the input frame budget: 2016 stereo frames per sector; the output:
+     * 7 per 6 input frames (the 44100/37800 = 7/6 law) */
+    size_t inFrames = nsec * 2016;
+    size_t outFrames = (inFrames / 6) * 7 + 32;
+    short *out = (short *)malloc(outFrames * sizeof(short));
+    if (!out) return NULL;
+    int last[4] = {0, 0, 0, 0};            /* m_xa_last_samples, cdrom.h:357 */
+    short lring[32], rring[32];
+    memset(lring, 0, sizeof(lring));
+    memset(rring, 0, sizeof(rring));
+    int p = 0, sixstep = 6;
+    size_t emitted = 0;
+    short secsamples[XA_NUM_CHUNKS * 224]; /* 4032 interleaved samples */
+    for (size_t s = 0; s < nsec; s++) {
+        const unsigned char *sec = payload + s * XA_SECTOR_PAYLOAD;
+        /* DecodeADPCMSector, stereo 4-bit path: 18 chunks x 8 blocks */
+        for (int c = 0; c < XA_NUM_CHUNKS; c++) {
+            const unsigned char *chunk = sec + c * XA_CHUNK_BYTES;
+            const unsigned char *headers = chunk + 4;   /* cd_xa.cpp:18 */
+            const unsigned char *words = chunk + 16;    /* cd_xa.cpp:19 */
+            for (int block = 0; block < 8; block++) {
+                unsigned bh = headers[block];            /* cd_xa.cpp:23 */
+                int shift = bh & 0xF;
+                if (shift > 12) shift = 9;              /* cd_xa.h:55-59 */
+                int filt = (int)((bh >> 4) & 0x3);
+                int fpos = kXaFilterPos[filt];
+                int fneg = kXaFilterNeg[filt];
+                int base = c * 224 + (block >> 1) * 56 + (block & 1);
+                int incr = 2;                            /* stereo       */
+                int pi = (block & 1) * 2;                /* cd_xa.cpp:54 */
+                for (int w = 0; w < XA_WORDS_PER_BLOCK; w++) {
+                    const unsigned char *o = words + w * 4;
+                    unsigned long word_data = (unsigned long)o[0] |
+                        ((unsigned long)o[1] << 8) |
+                        ((unsigned long)o[2] << 16) |
+                        ((unsigned long)o[3] << 24);
+                    unsigned nib = (word_data >> (block * 4)) & 0xF;
+                    /* (int16_t)(uint16_t)(nibble << 12) >> shift */
+                    int sv = (int)((short)(unsigned short)(unsigned short)
+                                   (nib << 12));
+                    long sample = (long)(sv >> shift);
+                    long interp = sample +
+                        (last[pi] * fpos + last[pi + 1] * fneg + 32) / 64;
+                    last[pi + 1] = last[pi];
+                    last[pi] = (int)interp;
+                    secsamples[base] = xa_clamp16_(interp);
+                    base += incr;
+                }
+            }
+        }
+        /* ResampleXAADPCM stereo 37800: 6 input frames -> 7 outputs */
+        for (int f = 0; f < 2016; f++) {
+            short left = secsamples[f * 2];
+            short right = secsamples[f * 2 + 1];
+            lring[p] = left;
+            rring[p] = right;
+            p = (p + 1) & 0x1F;
+            if (--sixstep == 0) {                        /* cdrom.cpp:2222 */
+                sixstep = 6;
+                for (int j = 0; j < 7; j++) {
+                    short li = xa_zigzag_interp(lring, kZigzag[j], p);
+                    short ri = xa_zigzag_interp(rring, kZigzag[j], p);
+                    if (emitted < outFrames)
+                        out[emitted++] = (short)((li + ri) / 2);
+                }
+            }
+        }
+    }
+    *framesOut = (int)emitted;
+    return out;
+}
+
+/* W124-B4: register a RAW XA-ADPCM payload (the b4-corpus rows' "raw-
+ * xa-only" form — payload.xaBytes): the C-side decode of the SAME law
+ * the ripper's tools/xa_adpcm.py carries (the SwanStation cd_xa.cpp port
+ * above), yielding the mono 44100 PCM the pool consumes.  The registry
+ * is idempotent by sfxId (the wav44 rows win first-come). */
+int sh1_audio_xa_register_raw(int sfxId, const char *xaB64) {
+    if (g_disabled || !xaB64 || !xaB64[0]) return 0;
+    for (int i = 0; i < g_xaCount; i++)
+        if (g_xa[i].sfxId == sfxId) return 1;    /* idempotent */
+    if (g_xaCount >= SH1_AUDIO_MAX_XA) {
+        fprintf(stderr, "sh1_audio: XA registry full (%d) — line %d "
+                "dropped\n", SH1_AUDIO_MAX_XA, sfxId);
+        return 0;
+    }
+    int need = (int)(strlen(xaB64) * 3 / 4) + 4;
+    unsigned char *raw = (unsigned char *)malloc((size_t)need);
+    if (!raw) return 0;
+    int nb = sh_b64_decode(xaB64, raw, need);
+    short *pcm = NULL;
+    int frames = 0;
+    if (nb > 0)
+        pcm = xa_raw_decode(raw, (size_t)nb, &frames);
+    free(raw);
+    if (!pcm || frames <= 0) {
+        fprintf(stderr, "sh1_audio: XA sfxId %d: raw payload undecodable"
+                " (%s)\n", sfxId,
+                (nb % XA_SECTOR_PAYLOAD) ? "not sector-aligned" : "decode");
+        free(pcm);
+        return 0;
+    }
+    Sh1AudioXaVoice *x = &g_xa[g_xaCount++];
+    x->sfxId = sfxId;
+    x->pcm = pcm;
+    x->frames = frames;
+    x->rate = 44100;              /* the zigzag output-stage form */
+    x->speaker[0] = 0;
     return 1;
 }
 
@@ -1422,15 +1649,29 @@ static void cs_xa_corpus_register(const char *path) {
         if (!p || p->type != JV_OBJ) continue;    /* the data-only line */
         const char *b64 = jstr(p, "wav44", NULL);
         if (!b64) b64 = jstr(p, "wav", NULL);
-        if (!b64 || !b64[0]) continue;
+        /* W124-B4: the raw-xa-only form — the b4-corpus rows carry the
+         * byte-exact XA sound-group payload (the PS1-faithful form; the
+         * C-side SwanStation decode registers it exactly like the wav44
+         * rows). */
+        const char *xab64 = NULL;
+        if (!b64 || !b64[0]) {
+            xab64 = jstr(p, "xaBytes", NULL);
+            if (!xab64 || !xab64[0]) continue;
+        }
         int sfxId = jint(v, "sfxId", 0);
         if (sfxId <= 0) continue;
-        if (sh1_audio_xa_register(sfxId, b64))
+        int ok = 0;
+        if (xab64)
+            ok = sh1_audio_xa_register_raw(sfxId, xab64);
+        else
+            ok = sh1_audio_xa_register(sfxId, b64);
+        if (ok)
             printf("[audio] chara voiceline registered from %s: sfxId %d "
                    "(%s, %s, %.1f s) [the corpus scan — the driver stages "
                    "the speaker hard-coded; the DMS roster does not carry "
-                   "it]\n", path, sfxId, jstr(v, "sfxEnum", "?"),
-                   jstr(v, "speaker", "?"), jnum(v, "durationSec", 0.0));
+                   "it]%s\n", path, sfxId, jstr(v, "sfxEnum", "?"),
+                   jstr(v, "speaker", "?"), jnum(v, "durationSec", 0.0),
+                   xab64 ? " [the raw-xa form]" : "");
     }
     glb_close(&g);
 }
@@ -2818,7 +3059,22 @@ int sh1_audio_dump(const char *path, float seconds) {
      * fire on the machine clock; an armed machine has something to dump
      * even when the room bed is idle (the bed_start above resets
      * g_active; the machine rows carry the program). */
-    if (!g_active && !sh1_bgm_playing() && !g_csArmed && !g_meArmed)
+    /* W103-A: the registered DUMP TICK is its own surface — the W123/E1-c
+     * law (9e9b96e: "a cutscene WITHOUT an audio program still walks its
+     * driver ... the walk never ticked once for the whole dump") keys
+     * the tick on the CUTSCENE PLAYER (g_cutPlayer.dms.buf, sh1_main.c's
+     * cutsceneTick), but THIS gate still early-returned when the room
+     * itself carries no audio (a silent-room corpus: bed [] AND no BGM
+     * song AND no SH1X.audio.cutscenes block — the PARK-on-ER03FD E2E
+     * class) — the tick was registered yet never invoked, the W122 walk
+     * never ticked, its sfxCalls XA sites never fired, and the dump
+     * printed "nothing to dump" with the cutscene striding nowhere. The
+     * engine's own law: the game loop runs unconditionally — the driver
+     * walks whether or not the room sounds; silence renders as silence.
+     * A registered tick (only the --audio-dump cutscene path sets one)
+     * must run the loop. */
+    if (!g_active && !sh1_bgm_playing() && !g_csArmed && !g_meArmed
+        && !g_dumpTick)
         return 0;
     int nOut = (int)((double)g_audioRate * (double)seconds);
     if (nOut <= 0) nOut = g_audioRate * 5;
@@ -2889,41 +3145,4 @@ void sh1_audio_status(char *out, int cap) {
                           : "",
                  g_reverbDepth, g_backend,
                  sh1_audio_master_volume_get());
-}
-/* the Java bridge surface (the W111 XA voiceline scheduler seam —     */
-/* the sh1_bgm.c AudioTrack seam's own pattern, appended at the       */
-/* twin's EOF: the PoC's sh1_audio.c is BYTE-COPIED and ends at       */
-/* sh1_audio_status/dump above; everything below is TWIN-ONLY.          */
-/* W123 (the twin-carry restoration): the #148 W122 carry dropped this */
-/* EOF seam — the JNI's sh1_audio_cutscene_xa_count/_row externs had  */
-/* no definition and the APK link + the host harness's gate 4 broke   */
-/* (a REAL regression on the wallpaper main since #148). Restored     */
-/* verbatim from the pre-#148 block; the state vars (g_csXa/g_csXa-  */
-/* Count) still live in the byte-carried body above.                    */
-/*                                                                       */
-/* The armed cutscene's XA rows, read by Sh1AudioPlayer's poll-based    */
-/* output stage: the ENGINE fires the rows at its own cutscene times   */
-/* (sh1_audio_cutscene_tick flips fired — the same law the desktop     */
-/* mixer obeys); the Java AudioTrack path OBSERVES the fired flag at   */
-/* its own cadence and plays the row's bound pool voice (the bed's     */
-/* own nativeAudioVoiceGet/Pcm getters at the row's voiceIdx). The    */
-/* rows are rewritten at each cutscene arm (g_csXaCount=0 then the    */
-/* refill) — the same per-parse lifetime the bed/BGM getters ride;    */
-/* the Java boot-generation guard cancels a stale read (the same      */
-/* contract the nativeBgm* surface documents). No state lives          */
-/* outside this TU.                                                     */
-/* ==================================================================== */
-int sh1_audio_cutscene_xa_count(void) {
-    return g_csXaCount;    /* 0 = no cutscene program armed (a plain    */
-}                          /* room boot: the caller's graceful no-op)   */
-
-int sh1_audio_cutscene_xa_row(int i, double *at, int *sfxId,
-                              int *voiceIdx, int *fired) {
-    if (i < 0 || i >= g_csXaCount) return 0;
-    const Sh1CsXaRow *r = &g_csXa[i];
-    if (at)       *at       = r->at;        /* the DMS timeline second  */
-    if (sfxId)     *sfxId    = r->sfxId;    /* the SD_Call task id      */
-    if (voiceIdx) *voiceIdx = r->voiceIdx;  /* the pool voice; -1 = the  */
-    if (fired)    *fired    = r->fired;     /* data-only row (no staged */
-    return 1;                                /* chara payload)          */
 }
