@@ -6,7 +6,7 @@ import java.util.List;
 /**
  * v9 F22: the built-in world city database for Sun-Time Auto Mode —
  * every national capital plus every city of >= 1,000,000 inhabitants
- * (715 entries). Source data: GeoNames cities15000, (c) GeoNames,
+ * (717 entries). Source data: GeoNames cities15000, (c) GeoNames,
  * CC BY 4.0, https://www.geonames.org (attribution in About). Decimal
  * degree WGS84 coordinates, accuracy far finer than civil twilight
  * needs. Compact "name|country|lat|lon" rows, parsed once on first use.
@@ -431,6 +431,7 @@ public final class Sh1Cities {
     "Surabaya|Indonesia|-7.2492|112.7508",
     "Tangerang|Indonesia|-6.1781|106.6300",
     "Dublin|Ireland|53.3331|-6.2489",
+    "Jerusalem|Israel|31.7690|35.2163",
     "Douglas|Isle of Man|54.1500|-4.4833",
     "Agra|India|27.1833|78.0167",
     "Ahmedabad|India|23.0258|72.5873",
@@ -657,6 +658,7 @@ public final class Sh1Cities {
     "Saint-Pierre|PM|46.7791|-56.1773",
     "Adamstown|PN|-25.0660|-130.1015",
     "San Juan|Puerto Rico|18.4663|-66.1057",
+    "Ramallah|Palestine|31.8996|35.2042",
     "Lisbon|Portugal|38.7251|-9.1498",
     "Ngerulmud|PW|7.5008|134.6238",
     "Asunción|Paraguay|-25.2865|-57.6470",
