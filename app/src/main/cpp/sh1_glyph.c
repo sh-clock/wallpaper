@@ -610,13 +610,22 @@ int sh1_glyph_char_width(void)
 }
 
 /* V47 (W10-E F-N3): the per-glyph pen advance — the widths-table law the
- * engine's draw walk uses (the '!'/'&' mapping at text_draw.c:755-765
+ * engine's draw walk uses (the '!'/'&' mapping at text_draw.c:737-746
  * precedes the table lookup; posX += widths[idx] per drawn glyph,
- * text_draw.c:270-276; '_' advances 6 with no glyph, :241-243). */
+ * text_draw.c:270-276; '_' advances 6 with no glyph, :241-243).
+ * W103-C: bytes 1..7 — Gfx_StringDraw's in-line STRING_COLORS switch
+ * (text_draw.c:318-321) — advance the pen ZERO (the color branch never
+ * touches posX); sh1_mapmsg's walk now emits them into walked lines as
+ * the ~C markers, so they reach this lookup (previously 'never hit by
+ * walked lines'; the old 12px cell return would have shifted every
+ * ~C-carrying line's centering). */
 int sh1_glyph_char_advance(int c)
 {
     unsigned char ch = (unsigned char)c;
     if (ch == '_') return FONT_12X16_SPACE_SIZE; /* 6 — the message space */
+    if (ch >= 1u && ch <= 7u)
+        return 0;   /* the in-line color bytes: no pen move, no glyph
+                     * (text_draw.c:318-321 — posX untouched)            */
     if (ch == '!') ch = '\\';   /* the engine's own atlas mapping  */
     else if (ch == '&') ch = '^';
     if (ch < GLYPH_TABLE_ASCII_OFFSET ||
