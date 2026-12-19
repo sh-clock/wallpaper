@@ -441,6 +441,43 @@ int sh1_mapmsg_tick(Sh1MapMsg *m, double dt)
     return 0;                                  /* MapMsgState_Idle (0)     */
 }
 
+/* W103-A: the INPUT-GATED page — the ~J-less form's only exits are the
+ * controller paths. A page without MAP_MSG_CODE_JUMP never arms
+ * mapMsgTimer (text_draw.c:802-841 arms it ONLY inside the ~J parse),
+ * so the auto-finish law above (`audioType != None && mapMsgTimer == 0`,
+ * map_msg.c:163-184) can NEVER fire for it: the engine's exits are the
+ * skip/enter/cancel input paths (map_msg.c:178-187 `!skip` for an
+ * AudioType-None page, :191-227 the cancel/enter menus). The shipped
+ * corpus's examples are GARAGE1's plain item texts — msg 54
+ * "Used_the_ ~C2 Motorcycle_key ~C7 . ~E" (map5_s03_2.c:348), msg 24
+ * "A_small_glass_vial,..." (:374), msg 26 (:385) — the bar-fight
+ * driver's own steps 1/6/7. This entry point performs the SAME
+ * transition the engine's skip takes, for the headless replay (no
+ * controller): the '\0' (Terminate) form CHAINS to the successor page
+ * (map_msg.c:229-236's skip branch — g_MapMsg_CurrentIdx++,
+ * mapMsgTimer = maxIdx = NO_VALUE, displayLength = 0, rolloutState =
+ * 0 — and the VoiceDialog SD_Call(19) + the Finish return that fires
+ * the driver's next audioCmd happen at the CALLER, the walk), the
+ * ~E/cap form FINISHES (map_msg.c:178-187's FINISH_MAP_MSG ->
+ * :303-317's SelectEntry0). Returns 1 = the page CHAINED (the caller
+ * stops the line + fires the next audioCmd), 0 = the message FINISHED
+ * (SelectEntry0 — the caller advances the step). */
+int sh1_mapmsg_input_advance(Sh1MapMsg *m)
+{
+    if (!m->active) return 0;
+    if (m->endForm == 1 && m->chainIdx < m->chainN) {
+        m->text         = m->chain[m->chainIdx++];
+        m->timerQ12     = MAPMSG_NO_VALUE;
+        m->displayLength = 0;
+        m->rolloutDone   = 0;
+        return 1;
+    }
+    m->finished = 1;                       /* FINISH_MAP_MSG            */
+    m->active   = 0;                       /* isMsgStringSet = false     */
+    m->displayLength = 0;
+    return 0;
+}
+
 /** The draw (map_msg.c:146-153 + the glyph module): WHITE at (40,160),
  *  line pitch 16, per-line rollout budgets (the engine's single walk
  *  consumes the budget across the lines in order — spaces/'_' do not
