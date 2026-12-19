@@ -1647,7 +1647,17 @@ static int sh_tvpaint_project(const ShGteView *G, const mat4 *viewProj,
         gte_rtps_world(&sx2, &sy2, &sz3, G, wx, wy, wz);
         out->sx = (GTE_SCREEN_CX + (float)sx2) * R->enginePixScale;
         out->sy = (GTE_SCREEN_CY + (float)sy2) * R->enginePixScaleY;
-        out->z = (float)sz3 * (1.0f / 256.0f);
+        /* W121: the engine's TV-paint corner lattice — func_800D88C8
+         * stores RotTransPers(...)*4 (map4_s03.c:1292), i.e. (SZ3>>2)*4
+         * = SZ3 & ~3 (the Q6->Q8 OTZ restore: gtemac.h:7-13 gte_stszotz
+         * = the SZ3 COP2 reg >>2, inline_c.h:1082-1089) — the sub-quad
+         * midpoints (:1348-1372) and the MAX>>3 bucket (:1380-1384) then
+         * run on that truncated lattice; the raw-SZ3 form shifted the
+         * midpoint buckets (the W55 &~3-commutes-with-max proof at
+         * :1893-1920 covers only the corner-max sites, not the
+         * midpoints: floor((a+b)/2) vs ((a&~3)+(b&~3))>>1 differ by
+         * 0..3, a one-bucket (8 Q8) OT mis-sort on straddles). */
+        out->z = (float)(sz3 & ~3) * (1.0f / 256.0f);
         out->vcol[0] = out->vcol[1] = out->vcol[2] = 0;   /* set by caller */
         out->ocol[0] = out->ocol[1] = out->ocol[2] = 0;
         return 1;
