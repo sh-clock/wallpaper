@@ -727,9 +727,21 @@ static void hw_push_tri(const RVert *vA, const RVert *vB, const RVert *vC,
     int persp = opts->linear;
     if (!persp && tw > 0 && th > 0 && tw <= 256 && th <= 256 &&
         engScaleX > 0.5f && engScaleY > 0.5f) {
+        /* raster_tri canonicalizes to CCW in screen space before the DDA
+         * derivation (sh1_raster.c:536-541) and anchors the UV DDA at the
+         * x-MINIMUM core vertex (sh1_raster.c:682-692; DuckStation's own
+         * cvtemp chain, gpu_sw_backend.cpp:409-447 + :486-492). The old HW
+         * block anchored at raw index 0 (vA) — a stale pre-#435 copy whose
+         * truncated-slope * lever-arm offset moves sampled texels by up to
+         * ~0.24 texel on a 1000-px span. The emitted geometry is unchanged;
+         * only the derivation's vertex order/anchor is canonicalized. */
+        const RVert *VA = vA, *VB = vB, *VC = vC;
+        float ddaArea = (vB->sx - vA->sx) * (vC->sy - vA->sy) -
+                        (vC->sx - vA->sx) * (vB->sy - vA->sy);
+        if (ddaArea < 0.0f) { const RVert *t = VB; VB = VC; VC = t; }
         int32_t ex[3], ey[3], iu[3], iv[3];
         for (int k = 0; k < 3; k++) {
-            const RVert *Vv2 = (k == 0) ? vA : (k == 1) ? vB : vC;
+            const RVert *Vv2 = (k == 0) ? VA : (k == 1) ? VB : VC;
             ex[k] = (int32_t)lrintf(Vv2->sx / engScaleX);
             ey[k] = (int32_t)lrintf(Vv2->sy / engScaleY);
             iu[k] = (int32_t)lrintf(Vv2->u * (float)tw);
@@ -745,10 +757,17 @@ static void hw_push_tri(const RVert *vA, const RVert *vB, const RVert *vC,
             in->ddaDudy = (uint32_t)(int32_t)((int64_t)det_ux * 4096 / det) << 12;
             in->ddaDvdx = (uint32_t)(int32_t)((int64_t)det_vy * 4096 / det) << 12;
             in->ddaDvdy = (uint32_t)(int32_t)((int64_t)det_vx * 4096 / det) << 12;
-            in->ddaU0 = ((uint32_t)(uint8_t)iu[0] << 24) + (2048u << 12);
-            in->ddaV0 = ((uint32_t)(uint8_t)iv[0] << 24) + (2048u << 12);
-            in->ddaX0 = (int32_t)((int64_t)ex[0] << 12);
-            in->ddaY0 = (int32_t)((int64_t)ey[0] << 12);
+            /* the x-MINIMUM core vertex — the cvtemp chain verbatim */
+            int core;
+            if (ex[1] <= ex[0]) {
+                if (ex[2] <= ex[1]) core = 2;
+                else                core = 1;
+            } else if (ex[2] < ex[0]) core = 2;
+            else                      core = 0;
+            in->ddaU0 = ((uint32_t)(uint8_t)iu[core] << 24) + (2048u << 12);
+            in->ddaV0 = ((uint32_t)(uint8_t)iv[core] << 24) + (2048u << 12);
+            in->ddaX0 = (int32_t)((int64_t)ex[core] << 12);
+            in->ddaY0 = (int32_t)((int64_t)ey[core] << 12);
             /* v45 audit H-1: raster_tri keeps ddaKX/KY as DOUBLES
              * (fog_poc.c:7724-7725) and truncates ONCE per pixel,
              * (int64_t)(x * ddaKX). The old (int32_t) cast here pre-
