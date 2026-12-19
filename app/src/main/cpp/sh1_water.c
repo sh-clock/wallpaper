@@ -301,7 +301,12 @@ static void fx_blit_water_quad(Frame *fb, const int sx[4], const int sy[4],
             /* flat FT4 modulation (the snow rule), then the ABR blend;
              * the 0x0000 hole first (W87-A — see the banner)            */
             unsigned short tc = tile[v][u];
-            if ((tc & 0x7FFF) == 0) continue;
+            /* W121: the hardware hole test is the FULL 16 bits —
+             * swanstation's ShadePixel (gpu_sw_backend.cpp:124
+             * `if (texture_color.bits == 0) return;`): a 0x8000 (black,
+             * STP-set) texel is NOT a hole, it modulates and blends;
+             * the &0x7FFF mask wrongly holed it. */
+            if (tc == 0) continue;
             /* W88-h (item 8, dither): the engine's water prims are
              * textured non-raw polygons drawn with DTE ON (dtd=1 on every
              * SetDrawMode; GsInitGraph2 dith=1 at boot), so the modulated
@@ -470,7 +475,9 @@ static void fx_blit_wsheet_q4(Frame *fb, const int sx[4], const int sy[4],
             if (u < 0 || u > 127 || v < 0 || v > 127) continue;
             size_t pi = (size_t)py * fb->w + px;
             unsigned short tc = sh_wspr_texel(clutRow, u, v);
-            if ((tc & 0x7FFF) == 0) continue;   /* the PS1 0x0000 hole    */
+            /* W121: the full-16-bit hole test (gpu_sw_backend.cpp:124) —
+             * 0x8000 modulates+blends, only 0x0000 is the hole */
+            if (tc == 0) continue;
             /* the Gouraud corner modulation (0..255 corners) — the SAME
              * (a, b) parametric interpolation as the UVs, per triangle  */
             int pr = (int)((double)cr[ai] +
