@@ -269,6 +269,16 @@ static JValue *json_parse(const char *text, size_t len) {
     p.s = text; p.len = len; p.pos = 0; p.depth = 0; p.failed = 0;
     JValue *v = jparse_value(&p);
     if (p.failed) { jfree(v); return NULL; }
+    /* W120 (the trailing-content law): ECMA-262 JSONText permits ONLY
+     * JSONWhitespace after the root value — 'A B' concatenations and
+     * any trailing garbage are a SyntaxError under JSON.parse, and the
+     * Java twin refuses ('trailing content', CamtrackJson.java:79-84).
+     * The old form silently loaded document A and DROPPED the tail —
+     * a hand-merged camdat booted the wrong file. The corpus is safe:
+     * every GLB JSON chunk and camdat carries a whitespace-only tail
+     * (verified: 120 GLBs + 5 jsons, the glTF space-padding law). */
+    jskip_ws(&p);
+    if (p.pos != p.len) { jfree(v); return NULL; }
     return v;
 }
 
