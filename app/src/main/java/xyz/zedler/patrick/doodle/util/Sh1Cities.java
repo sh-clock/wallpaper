@@ -64,11 +64,15 @@ public final class Sh1Cities {
     if (query == null || query.trim().isEmpty()) {
       return all;
     }
-    String q = query.trim().toLowerCase();
+    // Locale.ROOT on BOTH sides: the default-locale toLowerCase() folds
+    // "Istanbul" to "ıstanbul" (dotless ı) on a tr/az device, so an ASCII
+    // query "istanbul" missed — table and query are locale-independent
+    // data (String.toLowerCase()'s own docs: use Locale.ROOT for that).
+    String q = query.trim().toLowerCase(java.util.Locale.ROOT);
     List<City> out = new ArrayList<>();
     for (City c : all) {
-      if (c.name.toLowerCase().contains(q)
-          || c.country.toLowerCase().contains(q)) {
+      if (c.name.toLowerCase(java.util.Locale.ROOT).contains(q)
+          || c.country.toLowerCase(java.util.Locale.ROOT).contains(q)) {
         out.add(c);
       }
     }
