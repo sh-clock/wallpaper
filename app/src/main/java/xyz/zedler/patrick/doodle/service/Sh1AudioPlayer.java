@@ -1630,9 +1630,11 @@ final class Sh1AudioPlayer {
    *  the engine's exact moment (the flag flip itself is the engine's) */
   private static final long XA_PASS_MS = 100L;
 
-  /** the engine's own row cap (SH1_AUDIO_MAX_XA, sh1_audio.c:532) —
-   *  the hostile-GLB guard: a bigger count never arms a pass */
-  private static final int XA_MAX_ROWS = 16;
+  /** the engine's own row cap (SH1_AUDIO_MAX_XA, sh1_audio.c:1316 — the
+   *  W124 carry's 640; the W111 mirror of the then-16 was never re-carried)
+   *  — the hostile-GLB guard: a bigger count never arms a pass (the engine
+   *  itself stops filling g_csXa at this cap, sh1_audio.c:2280) */
+  private static final int XA_MAX_ROWS = 640;
 
   private static final Object sXaLock = new Object();
 
