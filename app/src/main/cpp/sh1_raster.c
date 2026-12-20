@@ -538,9 +538,14 @@ static void raster_tri(Frame *fb, const RVert *vA, const RVert *vB, const RVert 
      * 671-678 precedes the backend's y-sort, gpu_sw_backend.cpp:428-446). */
     float area = (V1.sx - V0.sx) * (V2.sy - V0.sy) - (V2.sx - V0.sx) * (V1.sy - V0.sy);
     if (area == 0.0f) return;
+    /* W125-R3: remember the canonicalization swap — the DDA's core-vertex
+     * chain below must see the PACKET order (vA,vB,vC), which the swap
+     * exchanges (see the W125-R3 note at the core selection).            */
+    int canonicalSwapped = 0;
     if (area < 0.0f) {                     /* canonicalize to CCW in screen space */
         RVert t = V1; V1 = V2; V2 = t;
         area = -area;
+        canonicalSwapped = 1;
     }
     float x0 = V0.sx, y0 = V0.sy, x1 = V1.sx, y1 = V1.sy, x2 = V2.sx, y2 = V2.sy;
     float inv = 1.0f / area;
@@ -678,13 +683,43 @@ static void raster_tri(Frame *fb, const RVert *vA, const RVert *vB, const RVert 
              * every pixel is now bit-identical (the per-pixel readout here
              * is exact i64 math + a u32 cast; DuckStation's u32 wrapping
              * adds/multiplies give the same mod-2^32 value — ring
-             * homomorphism, no inner truncating shifts on either side).  */
+             * homomorphism, no inner truncating shifts on either side).
+             *
+             * W125-R3: the chain runs on the PACKET order (vA,vB,vC), not
+             * on the canonicalized (V0,V1,V2). SwanStation computes cvtemp
+             * on the three pointers EXACTLY as DrawPolygon passed them
+             * (gpu_sw_backend.cpp:410-417) and only THEN y-sorts, the swap
+             * network permuting the cvtemp bits so the tracked vertex —
+             * the x-MINIMUM, with the packet order's tie-break — is
+             * preserved (:418-447). This rasterizer canonicalizes FIRST
+             * (the area<0 V1<->V2 swap above) and ran the same chain on
+             * the swapped order, which re-orders the x-tie breaks: with
+             * A(5,0) B(5,400) C(10,200) (negative area) the GPU anchors at
+             * B (packet slot 1: v1.x<=v0.x && v2.x>v1.x) while the
+             * canonicalized chain (A,C,B) anchors at A (slot 0) — two
+             * different vertices, both x-minimal. The steps are
+             * permutation-invariant (numerator and denominator flip
+             * together), but the truncated step times the lever arm
+             * shifts the whole plane by a CONSTANT: 70/715 doubly-covered
+             * px of that triangle sample a different texel
+             * (tools/tests/w125_raster_lens_harness.c FINDING 3; 0 with the
+             * packet-order chain). So: evaluate the chain on the packet
+             * order's x's and map the chosen slot back through the
+             * canonicalization swap. */
             int core;
-            if (ex[1] <= ex[0]) {
-                if (ex[2] <= ex[1]) core = 2;
-                else                core = 1;
-            } else if (ex[2] < ex[0]) core = 2;
-            else                      core = 0;
+            {
+                int p1x = canonicalSwapped ? ex[2] : ex[1];   /* packet slot 1 */
+                int p2x = canonicalSwapped ? ex[1] : ex[2];   /* packet slot 2 */
+                if (p1x <= ex[0]) {
+                    if (p2x <= p1x) core = 2;
+                    else            core = 1;
+                } else if (p2x < ex[0]) core = 2;
+                else                      core = 0;
+                if (canonicalSwapped) {          /* packet slot -> canonical slot */
+                    if (core == 1)      core = 2;
+                    else if (core == 2) core = 1;
+                }
+            }
             /* UVStepper::Init: (u << 12) + (1 << 11), all << 12 -> Q24 texel */
             ddaU0 = ((uint32_t)(uint8_t)iu[core] << 24) + (2048u << 12);
             ddaV0 = ((uint32_t)(uint8_t)iv[core] << 24) + (2048u << 12);
