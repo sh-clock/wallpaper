@@ -3556,6 +3556,12 @@ int main(int argc, char **argv) {
      * straight on from the door at V m/s).                                 */
     int farWatchOn = 0, farWatchHeld = 0, doorRailOn = 0, doorRailIdx = 0, doorRailWalkMps = 0;
     double farWatchAt = 0.0;
+    /* W130: --vcam-walk V (the SCRIPTED WALK — Harry walks straight on from
+     * the boot spot at V m/s along the boot facing, WITHOUT the through-door
+     * rail; the per-tick gate's driver), --vcam-trace FILE (the per-tick
+     * eye/watch/target dump — one line per vcExecCamera tick)          */
+    int vcamWalkMps = 0;
+    char vcamTracePath[512] = "";
     /* W103-A: --far-chara X,Y,Z — force ONE far chara (GLB metres) into the
      * camera's nearest-enemy scan (vcSetNearestEnemyDataInVC_WORK's analog),
      * the debug proof of the far-watch enemy branch; pairs with --far-watch 1
@@ -4694,6 +4700,27 @@ int main(int argc, char **argv) {
             farCharaX = x; farCharaY = y; farCharaZ = z;
             farCharaSet = 1;
         }
+        else if (!strcmp(a, "--vcam-walk") && i + 1 < argc) {
+            /* W130: the SCRIPTED WALK — Harry walks straight on from the
+             * boot pose at V m/s along the boot facing (the --vcam-face
+             * bearing or the -Z default) WITHOUT arming the through-door
+             * rail: the engine's own per-tick position integration (the
+             * same law --door-rail-walk runs), the driver of the per-tick
+             * gate's scripted walk (tools/tests/camera_pertick_gate.py). */
+            double v;
+            if (!cli_dbl(argv[++i], &v) || v < 0.0 || v > 20.0) {
+                fprintf(stderr, "bad --vcam-walk (m/s 0..20)\n");
+                return 1;
+            }
+            vcamWalkMps = (int)(v * 1000.0 + 0.5);
+        }
+        else if (!strcmp(a, "--vcam-trace") && i + 1 < argc) {
+            /* W130: the per-tick trajectory dump — one line per vcExecCamera
+             * tick (eye/watch/target in the engine's raw q19.12, the decomp
+             * frame); the per-tick gate asserts this trace against its own
+             * decomp-integrated reference.                              */
+            snprintf(vcamTracePath, sizeof(vcamTracePath), "%s", argv[++i]);
+        }
         else if (!strcmp(a, "--door-rail")) {
             /* W84: arm the THROUGH-DOOR rail at the boot — the room event's
              * setCameraRail (game_sys_states.c:646-653 -> SysFlag_SetCameraRail
@@ -5144,6 +5171,17 @@ int main(int argc, char **argv) {
                    "                     start at feet - 1.95, then the per-map-type slide\n"
                    "  --door-rail-walk V W84: walk Harry on from the door at V m/s (the rail\n"
                    "                     ends 2.3 m from its start)                    \n"
+                   "  --vcam-walk V      W130: the SCRIPTED WALK — Harry walks straight on\n"
+                   "                     from the boot pose at V m/s along the boot facing\n"
+                   "                     (the --vcam-face bearing or the -Z default),\n"
+                   "                     WITHOUT arming the through-door rail: the\n"
+                   "                     engine's own per-tick position integration — the\n"
+                   "                     per-tick gate's driver\n"
+                   "                     (tools/tests/camera_pertick_gate.py)      \n"
+                   "  --vcam-trace FILE W130: the per-tick trajectory dump — one line per\n"
+                   "                     vcExecCamera tick (the raw q19.12 eye / watch /\n"
+                   "                     target, the decomp frame), asserted by the gate\n"
+                   "                     against its decomp-integrated reference     \n"
                    "  --map-data-debug   W80: the SH1X.mapData overlay — the collision\n"
                    "                     trigger rects, the speed zones (the run-cap\n"
                    "                     hints), the map points + event trigger shapes,\n"
@@ -6258,6 +6296,15 @@ int main(int argc, char **argv) {
         V->viewHeld         = farWatchHeld;
         V->viewHeldFromTick = farWatchOn ? (int)(farWatchAt * 30.0 + 0.5) : 0;
         V->doorRailWalk     = doorRailWalkMps;
+        /* W130: the scripted walk (--vcam-walk V) — Harry walks straight on
+         * from the boot pose at V m/s along the boot facing (fwd above —
+         * the --vcam-face bearing or the -Z default), the engine's own
+         * per-tick position integration WITHOUT the through-door rail.  */
+        V->walkMps = vcamWalkMps;
+        V->walkFwd = fwd;
+        /* W130: the per-tick trace (--vcam-trace FILE) */
+        if (vcamTracePath[0])
+            vcam_trace_open(V, vcamTracePath);
         /* W103-A: the forced far chara (the debug proof of the enemy branch).
          * With --chara staged instances the scan keys off those too — the
          * forced one is the no-chara-GLB proof path                          */
@@ -7831,6 +7878,10 @@ int main(int argc, char **argv) {
     if (fpDump) fclose(fpDump);
     if (snowDump) fclose(snowDump);
     if (g_lightDump) { fclose(g_lightDump); g_lightDump = NULL; }
+    /* W130: the per-tick trace — closed at the deterministic-shot exit
+     * (the trace lines were flushed per tick, so the file is complete
+     * even on an abnormal path)                                        */
+    if (vcamOn) vcam_trace_close(vcam_global());
     /* v27.2 (ASAN exit-teardown): the deterministic-shot path returns
      * without the realtime window — free the shot frame + the live-app
      * frame buffers it owns (A.fb/A.argb were allocated for the app

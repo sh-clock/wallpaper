@@ -2259,6 +2259,22 @@ struct Sh1Vcam {
                                  * integration (position += moveSpeed * g_DeltaTime per tick,
                                  * player_control.c:6887), replacing the old constant-dt
                                  * ticks*dt form that assumed the 136 steady state    */
+    /* W130 — THE SCRIPTED WALK (--vcam-walk V): Harry walks straight on
+     * from the boot pose at V m/s WITHOUT arming the through-door rail —
+     * the per-tick gate's driver (tools/tests/camera_pertick_gate.py). The
+     * integration is the engine's own per-tick position law (position +=
+     * moveSpeed * g_DeltaTime, player_control.c:6887 — the same form
+     * --door-rail-walk runs), on the same g_DeltaTime vcam_set_step_dt just
+     * armed for THIS tick.                                            */
+    int      walkMps;            /* --vcam-walk V * 1000 (m/s)                     */
+    v3       walkFwd;            /* the walk bearing (GLB, the boot facing)         */
+    int32_t  walkQ12;           /* the walked distance (Q12 m) — the same law    */
+    /* W130 — THE PER-TICK TRAJECTORY DUMP (--vcam-trace FILE): one line per
+     * vcExecCamera tick (the eye/watch/target in the engine's raw q19.12,
+     * decomp frame) — the audit surface the per-tick gate asserts against
+     * its own decomp-integrated reference.                            */
+    FILE    *trace;              /* --vcam-trace FILE (NULL: off)                  */
+    int      traceTicks;         /* lines written (== the vcExecCamera tick count)  */
     int32_t  farWatchRate;       /* the last vcRetFarWatchRate (Q12)              */
     int32_t  camMvNow;           /* the last vcRetCurCamMvType (THROUGH_DOOR live) */
     int      railActive;         /* through_door.active_f after the last tick      */
@@ -2579,6 +2595,22 @@ CamPose vcam_tick_pose(Sh1Vcam *V, v3 feetGlb, v3 fwdGlb, double stepSec) {
     V->watchGlb[0] = (float)(vc_work.watch_tgt_pos.vx / 4096.0);
     V->watchGlb[1] = (float)(-vc_work.watch_tgt_pos.vy / 4096.0);
     V->watchGlb[2] = (float)(-vc_work.watch_tgt_pos.vz / 4096.0);
+    /* W130 — the per-tick trace line (the raw q19.12 the engine state
+     * carries, BEFORE any GLB/float conversion): the eye (cam_pos), the
+     * watch (watch_tgt_pos), the spring destination (cam_tgt_pos) + the
+     * road/live move type, so tools/tests/camera_pertick_gate.py can assert
+     * the trajectory against its own decomp-integrated reference at the
+     * Q12 lattice, not a rounded print.                                   */
+    if (V->trace) {
+        fprintf(V->trace,
+                "t=%d dt=%d road=%d mv=%d eye=%d,%d,%d watch=%d,%d,%d tgt=%d,%d,%d\n",
+                V->ticks, g_vc_delta_time, V->roadIdx, (int)g_vc_last_cam_mv_type,
+                vc_work.cam_pos.vx, vc_work.cam_pos.vy, vc_work.cam_pos.vz,
+                vc_work.watch_tgt_pos.vx, vc_work.watch_tgt_pos.vy, vc_work.watch_tgt_pos.vz,
+                vc_work.cam_tgt_pos.vx, vc_work.cam_tgt_pos.vy, vc_work.cam_tgt_pos.vz);
+        V->traceTicks++;
+        fflush(V->trace);
+    }
     return V->pose;
 }
 
@@ -2616,6 +2648,18 @@ CamPose vcam_tick(Sh1Vcam *V, const CamTrack *track, double t, double stepSec) {
             float s = (float)(V->railWalkQ12 / 4096.0);
             feet = v3_add(feet, v3_scale(V->doorFwd, s));
             fwd = V->doorFwd;
+        }
+        /* W130 — the SCRIPTED WALK (--vcam-walk V): the same engine
+         * per-tick position integration, WITHOUT the through-door rail —
+         * Harry walks on from the boot spot at V m/s along the boot facing
+         * (the per-tick gate's scripted walk: the spring/lag road
+         * transients + the watch circle law ride the moving subject).     */
+        if (V->walkMps > 0) {
+            int32_t spdQ12 = (int32_t)(((int64_t)V->walkMps * 4096) / 1000);
+            V->walkQ12 += vc_mul_fixed(spdQ12, g_vc_delta_time, VC_Q12_SHIFT);
+            float s = (float)(V->walkQ12 / 4096.0);
+            feet = v3_add(feet, v3_scale(V->walkFwd, s));
+            fwd = V->walkFwd;
         }
     } else {
         TrackEv ev = camtrack_eval(track, t);
@@ -2757,6 +2801,42 @@ int vcam_held(Sh1Vcam *V, CamPose *cp) {
     if (!V || !V->on || !V->hasPose) return 0;
     *cp = V->pose;
     return 1;
+}
+
+/* W130 — the per-tick trajectory dump (--vcam-trace FILE). The header
+ * carries the exact law citation (the decomp file/lines the gate's
+ * reference transcribes); every subsequent line is ONE vcExecCamera tick:
+ * the raw q19.12 eye (vcWork.cam_pos) / watch (vcWork.watch_tgt_pos) /
+ * spring destination (vcWork.cam_tgt_pos), the dt the tick ran on, the
+ * selected road's index and the live move type. The write happens at the
+ * END of the tick (after vcSetDataToVwSystem — vcExecCamera's last
+ * sub-step), so every line is a COMPLETE engine tick, exactly the
+ * MainLoop cadence the decomp runs (game_main.c:127-312 MainLoop ->
+ * GameState_InGame_Update game_sys_states.c:71 -> vcMoveAndSetCamera
+ * :151 -> vcExecCamera vc_util.c:149; g_IntervalVBlanks = 2 in-game,
+ * game_sys_states.c:90 — the 30 Hz dump tick).                          */
+int vcam_trace_open(Sh1Vcam *V, const char *path) {
+    if (V->trace) fclose(V->trace);
+    V->trace = NULL;
+    V->traceTicks = 0;
+    if (!path || !*path) return 0;
+    FILE *f = fopen(path, "w");
+    if (!f) {
+        fprintf(stderr, "--vcam-trace: cannot open %s for writing\n", path);
+        return 0;
+    }
+    V->trace = f;
+    fprintf(f, "# sh1 vcam per-tick trace: one line per vcExecCamera tick (the game's own cadence\n");
+    fprintf(f, "# MainLoop game_main.c:127-312 -> GameState_InGame_Update game_sys_states.c:71\n");
+    fprintf(f, "# -> vcMoveAndSetCamera game_sys_states.c:151 -> vcExecCamera vc_util.c:149,\n");
+    fprintf(f, "# g_IntervalVBlanks=2 game_sys_states.c:90 — the 30 Hz dump tick, dt=136 Q12)\n");
+    fprintf(f, "# t,dt,road,mv,eye(q12 x,y,z),watch(q12),tgt(q12) — decomp frame (y down)\n");
+    return 1;
+}
+
+void vcam_trace_close(Sh1Vcam *V) {
+    if (V->trace) fclose(V->trace);
+    V->trace = NULL;
 }
 
 void vcam_report(const Sh1Vcam *V, FILE *out) {

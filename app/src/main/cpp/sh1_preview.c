@@ -84,6 +84,12 @@ CamPose vcam_tick(Sh1Vcam *V, const CamTrack *track, double t, double stepSec);
 Sh1Vcam *vcam_global(void);
 int vcam_lens_flare(Sh1Vcam *V);   /* Vc_LensFlareTypeGet() of the last tick */
 
+/* W130: the per-tick trajectory dump (--vcam-trace FILE) — one line per
+ * vcExecCamera tick (the eye/watch/target in the engine's raw q19.12) for
+ * tools/tests/camera_pertick_gate.py's decomp-integrated reference.     */
+int  vcam_trace_open(Sh1Vcam *V, const char *path);
+void vcam_trace_close(Sh1Vcam *V);
+
 /* W94-E: the zone-driven lens flare read for the default playback — the
  * verbatim zone resolve (vcSetNearRoadAryByCharaPos + vcSetCurNearRoad-
  * InVC_WORK + Vc_LensFlareTypeGet, vc_main.c:965-1046 / 1066-1185 / 108-
