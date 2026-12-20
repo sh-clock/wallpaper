@@ -15,6 +15,11 @@
  * same text).
  * ============================================================================ */
 #include "sh1_platform.c"
+#include "sh1_perf.c"      /* W128-F (the cutscene freeze profiler): the
+                            * env-gated stall table + frame histogram —
+                            * FIRST after the platform (every later
+                            * component's zone hooks use it; no-op unless
+                            * FOGPOC_STALLTAB is set) */
 #include "sh1_json.c"
 #include "sh1_inflate.c"
 #include "sh1_math.c"
