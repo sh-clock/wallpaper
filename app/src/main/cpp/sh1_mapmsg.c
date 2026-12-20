@@ -548,6 +548,7 @@ int sh1_mapmsg_input_advance(Sh1MapMsg *m)
     m->finished = 1;                       /* FINISH_MAP_MSG            */
     m->active   = 0;                       /* isMsgStringSet = false     */
     m->displayLength = 0;
+    m->half     = 0;                       /* enableHalfHeightGlyphs = false (map_msg.c:308-310) */
     return 0;
 }
 
