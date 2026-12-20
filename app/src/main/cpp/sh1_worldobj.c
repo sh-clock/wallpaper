@@ -296,9 +296,19 @@ static int wobj_event_walk(const Sh1xMapData *md, int32_t posX,
         /* triggerType == NO_VALUE) break` — NO_VALUE in the 4-bit       */
         /* triggerType field is 0xF; the GLB carries the record)         */
         if (tt == 15) break;
-        /* requiredFlag gate (:47-51): a fresh session carries NO        */
-        /* flags — every non-None requirement skips (engine-fresh)       */
-        if (ev->requiredFlagIdx != 0) continue;
+        /* requiredFlag gate (events_main.c:80-83 VERBATIM): a required */
+        /* flag that is not EventFlag_None and not set -> continue. The  */
+        /* W115 draft gated on `requiredFlagIdx != 0` — WRONG twice over: */
+        /* the parse maps an ABSENT token to -1 (the C table's zero-init  */
+        /* = EventFlag_None; gen_map_data emits only the written fields)  */
+        /* and a NAMED flag ("EventFlag_M2S00_...") also to -1, so EVERY  */
+        /* zero-initialized event (the MAJORITY of the table) skipped as  */
+        /* if gated and NO event ever fired — the walk had never run     */
+        /* (the wiring was missing) so the bug was invisible. The gate is */
+        /* the TOKEN: a non-empty tokReq != "EventFlag_None" = a genuine */
+        /* requirement = skipped at engine-fresh (no flags set).          */
+        if (ev->tokReq[0] != '\0' &&
+            strcmp(ev->tokReq, "EventFlag_None") != 0) continue;
         /* completeFlag gate (:53-62): fresh = clear -> not skipped      */
         /* (the MapMark re-trigger exception is flag-state domain)      */
         /* Tick fires immediately (:70-77) */
