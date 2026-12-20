@@ -205,6 +205,28 @@ static void fx_water_static_tile(int sel, int mesh,
             out[y][x] = pal[g_bldRippleIdx[sel * 32 + y][x]];
 }
 
+/* W129-C: the GPU drops an OVERSIZED primitive instead of clipping it:
+ * swanstation gpu_sw_backend.cpp:452-455 returns when any pairwise
+ * |dx| >= MAX_PRIMITIVE_WIDTH (1024) or the y-sorted top-to-bottom span
+ * >= MAX_PRIMITIVE_HEIGHT (512). raster_tri and fire_blit_tri carry this
+ * law; the water blitters clipped to the framebuffer and painted a
+ * cropped additive quad where the console draws nothing. The test is in
+ * ENGINE pixels (fb->w/320 x fb->h/224), on the triangle's own three
+ * corners (the GPU sorts them by y; this helper does the same). */
+static int fx_tri_gpu_oversize(const Frame *fb, int x0, int y0,
+                               int x1, int y1, int x2, int y2) {
+    const float sX = (float)fb->w / 320.0f;
+    const float sY = (float)fb->h / 224.0f;
+    const float ex0 = (float)x0 / sX, ex1 = (float)x1 / sX,
+                ex2 = (float)x2 / sX;
+    const float eyTop = fminf((float)y0, fminf((float)y1, (float)y2)) / sY;
+    const float eyBot = fmaxf((float)y0, fmaxf((float)y1, (float)y2)) / sY;
+    return fabsf(ex1 - ex0) >= 1024.0f ||
+           fabsf(ex2 - ex1) >= 1024.0f ||
+           fabsf(ex2 - ex0) >= 1024.0f ||
+           (eyBot - eyTop) >= 512.0f;
+}
+
 /* the water quad rasterizer: a world-space POLY_FT4 sampling a 32x32
  * 15-bit tile (raw CLUT halfwords; 0x0000 = the PSX transparent hole)
  * through an affine UV map. The prim color modulation = the snow
@@ -280,6 +302,8 @@ static void fx_blit_water_quad(Frame *fb, const int sx[4], const int sy[4],
         if (!triOK[t]) continue;
         tIa[t] =  e2y / det; tIb[t] = -e2x / det;
         tIc[t] = -e1y / det; tId[t] =  e1x / det;
+        if (fx_tri_gpu_oversize(fb, sx[ai], sy[ai], sx[1], sy[1],
+                                sx[ci], sy[ci])) triOK[t] = 0;
     }
     if (!triOK[0] && !triOK[1]) return;    /* fully degenerate quad     */
     for (int py = mny; py <= mxy; py++) {
@@ -469,6 +493,8 @@ static void fx_blit_wsheet_q4(Frame *fb, const int sx[4], const int sy[4],
         if (!triOK[t]) continue;
         tIa[t] =  e2y / det; tIb[t] = -e2x / det;
         tIc[t] = -e1y / det; tId[t] =  e1x / det;
+        if (fx_tri_gpu_oversize(fb, sx[ai], sy[ai], sx[1], sy[1],
+                                sx[ci], sy[ci])) triOK[t] = 0;
     }
     if (!triOK[0] && !triOK[1]) return;    /* fully degenerate quad     */
     for (int py = mny; py <= mxy; py++) {
