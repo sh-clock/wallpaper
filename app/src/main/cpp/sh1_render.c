@@ -690,6 +690,14 @@ static void transform_item2(const Renderer *R, const DrawItem *it,
         anchorQ8[0] = sh_f2i_sat(floorf(wx2 * 256.0f + 0.5f));
         anchorQ8[1] = sh_f2i_sat(floorf(wy2 * 256.0f + 0.5f));
         anchorQ8[2] = sh_f2i_sat(floorf(wz2 * 256.0f + 0.5f));
+        /* Gfx_BillboardDraw (billboard.c:174-180): the light anchor is
+         * Q12_TO_Q8(posY) + g_BillboardWorks[2].offsetY. The bush work's
+         * offsetY is q7_8 0xFF67 = -153 in the engine's y-down frame;
+         * this anchorQ8 is glTF y-up (the converter's (x,-y,-z) map), so
+         * the offset is +153. The canopy works carry offsetY 0. The veil
+         * and the geometry keep the raw ring position (the engine uses
+         * worldMat only for WorldEnvRender_LightTransform). */
+        if (it->vcount == 20) anchorQ8[1] += 153;
         /* the anchor's forward view depth (worldToScreenMat.t[2]) */
         float dvz = view->m[2]*wx2 + view->m[6]*wy2 + view->m[10]*wz2
                   + view->m[14];
