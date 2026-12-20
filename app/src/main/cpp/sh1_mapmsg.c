@@ -171,6 +171,7 @@ static Sh1MapMsg *g_mapMsg = NULL;
  * g_MapMsg_ActiveLine.positionIdx (the ~L codes' law below). Returns
  * the number of lines (>= 1). */
 static int mapmsg_walk(Sh1MapMsg *m, char linebuf[][MAPMSG_LINE_MAX],
+                       unsigned char linecol[][MAPMSG_LINE_MAX],
                        int linemax, int *glyphCountOut, int *colorIdOut,
                        int *posIdxOut)
 {
@@ -215,7 +216,10 @@ static int mapmsg_walk(Sh1MapMsg *m, char linebuf[][MAPMSG_LINE_MAX],
             continue;
         }
         if (c == '_') {                        /* the message space: the    */
-            if ((size_t)(out - linebuf[nlines]) < cap) *out++ = '_';
+            if ((size_t)(out - linebuf[nlines]) < cap) {
+                if (linecol) linecol[nlines][out - linebuf[nlines]] = (unsigned char)color;
+                *out++ = '_';
+            }
             s++;                              /* glyph module advances the */
             continue;                          /* pen 6px, NO budget       */
                                              /* consume (text_draw.c:      */
@@ -266,9 +270,11 @@ static int mapmsg_walk(Sh1MapMsg *m, char linebuf[][MAPMSG_LINE_MAX],
                      * color as the line-head marker so the successor line
                      * inherits it (map_msg.c:141 re-arms White per tick,
                      * :861-863 switches mid-walk).                       */
-                    if (color != MAPMSG_COLOR_WHITE && color >= 1 &&
-                        (size_t)(out - linebuf[nlines]) < cap)
-                        *out++ = (char)color;
+                    /* color persists across ~N (text_draw.c:772-794) via
+                     * linecol[][]; do not emit raw 0x01..0x07 bytes into
+                     * linebuf (byte 0x01 is sx-- in Gfx_StringDraw,
+                     * text_draw.c:251-253, and ~C0 is unrepresentable as a
+                     * C-string byte). */
                 } else {
                     goto done;   /* the 9-line cap: the walk ends here    */
                 }
@@ -298,13 +304,12 @@ static int mapmsg_walk(Sh1MapMsg *m, char linebuf[][MAPMSG_LINE_MAX],
                                              * the engine's byte format too (the
                                              * corpus never carries ~C0).     */
                 if (s[2] >= '0' && s[2] <= '7') {
+                    /* Gfx_MapMsg_StringDraw sets color directly
+                     * (text_draw.c:861-863: color = STRING_COLORS[arg])
+                     * instead of smuggling raw 1..7 bytes into
+                     * Gfx_StringDraw (where 0x01 executes posX--,
+                     * text_draw.c:251-253, and 0x00 terminates). */
                     color = s[2] - '0';
-                    if (color >= 1 &&
-                        (size_t)(out - linebuf[nlines]) < cap)
-                        *out++ = (char)color;  /* the 1..7 marker — no width,
-                                               * no budget (the engine's ~C
-                                               * touches neither, text_draw
-                                               * .c:861-863 + :318-321)      */
                 }
                 s += 3;
                 break;
@@ -354,7 +359,10 @@ static int mapmsg_walk(Sh1MapMsg *m, char linebuf[][MAPMSG_LINE_MAX],
          * runs wide (msg 15 renders ONE centered line in the engine,
          * not the 2-line split the JPN wrap made).                        */
         glyphs++;
-        if ((size_t)(out - linebuf[nlines]) < cap) *out++ = (char)c;
+        if ((size_t)(out - linebuf[nlines]) < cap) {
+            if (linecol) linecol[nlines][out - linebuf[nlines]] = (unsigned char)color;
+            *out++ = (char)c;
+        }
         s++;
     }
 done:
@@ -448,7 +456,7 @@ int sh1_mapmsg_tick(Sh1MapMsg *m, double dt)
      * per-tick too — it re-reads the string every call)               */
     char lines[MAPMSG_MAX_LINES][MAPMSG_LINE_MAX];
     int glyphs = 0, color = MAPMSG_COLOR_WHITE;
-    int nlines = mapmsg_walk(m, lines, MAPMSG_MAX_LINES, &glyphs, &color,
+    int nlines = mapmsg_walk(m, lines, NULL, MAPMSG_MAX_LINES, &glyphs, &color,
                              NULL);
 
     /* the rollout completion (menuSelection != None && < YesOrNo ->
@@ -565,6 +573,7 @@ void sh1_mapmsg_draw_fb(int w, int h, unsigned char *rgb)
     Sh1MapMsg *m = g_mapMsg;
     if (!m || !m->active || !m->text) return;
     char lines[MAPMSG_MAX_LINES][MAPMSG_LINE_MAX];
+    unsigned char linecol[MAPMSG_MAX_LINES][MAPMSG_LINE_MAX];
     int glyphs = 0, color = MAPMSG_COLOR_WHITE, posIdx = 1;
     /* W99-PR391 / V47 W10-E F-N1: the walk's RETURN is the loop bound —
      * rows >= nlines are UNINITIALIZED stack (the old `lines[i][0]` scan
@@ -573,7 +582,7 @@ void sh1_mapmsg_draw_fb(int w, int h, unsigned char *rgb)
      * segfault class; it also stopped at the first legitimately-EMPTY
      * row, hiding every line after it). Rows < nlines are all initialized
      * (an empty row draws nothing, the budget passes through). */
-    int nlines = mapmsg_walk(m, lines, MAPMSG_MAX_LINES,
+    int nlines = mapmsg_walk(m, lines, linecol, MAPMSG_MAX_LINES,
                              &glyphs, &color, &posIdx);
     sh1_glyph_target_set(w, h, rgb);   /* bind the glyph raster        */
     (void)color;  /* W103-C: the walk's FINAL color is no longer the draw
@@ -631,34 +640,31 @@ void sh1_mapmsg_draw_fb(int w, int h, unsigned char *rgb)
     }
     int budget = m->displayLength;
     for (int i = 0; i < nlines; i++) {
-        /* this line's own budget-consuming glyph count — '_' is the 6px
-         * space: pen advance but NO consume (text_draw.c:241-243); the
-         * W103-C in-line color markers (bytes 1..7) consume NO budget
-         * either (text_draw.c:318-321 — the color switch leaves sizeCpy
-         * untouched)                                                    */
-        int lineGlyphs = 0;
-        for (const char *p = lines[i]; *p; p++)
-            if (*p != ' ' && *p != '\t' && *p != '_' &&
-                !(*p >= 1 && *p <= 7)) lineGlyphs++;
-        int draw = budget < 0 ? 0 : budget;
-        if (lineGlyphs > 0 && draw > 0)
-            /* W103-C: the initial colorId is the tick's WHITE — the
-             * engine re-arms White every tick (Gfx_StringColorSet(
-             * StringColorId_White), map_msg.c:141) and the ~C switches
-             * ride the line's own 1..7 marker bytes (text_draw.c:861-
-             * 863 + :318-321).  The last arg is the ~H half-height
-             * latch (text_draw.c:880-881): the glyph module's own
-             * half branch doubles vy internally (quadTop = 112 + 2*vy),
-             * which IS the engine's setXY4(... posY*2 ...) law
-             * (text_draw.c:263-274) — the anchor + per-line pitch stay
-             * 16 (the engine's glyphPosY += 16, text_draw.c:788-810). */
-            sh1_glyph_string_draw(lines[i], draw,
-                                  MAPMSG_COLOR_WHITE,
-                                  posX,
-                                  posY + i * MAPMSG_LINE_PITCH,
-                                  m->half);
-        budget -= lineGlyphs;
-        if (budget < 0 && draw <= 0) break;
+        /* Draw contiguous same-color runs directly with STRING_COLORS[id]
+         * (Gfx_MapMsg_StringDraw, text_draw.c:861-863), keeping
+         * sh1_glyph_string_draw's verbatim '\x01' -> posX-- rule
+         * (text_draw.c:251-253) untouched and supporting ~C0..~C7. */
+        int runX = posX;
+        int lineY = posY + i * MAPMSG_LINE_PITCH;
+        int pos = 0;
+        while (lines[i][pos] && budget > 0) {
+            int runColor = linecol[i][pos];
+            char run[MAPMSG_LINE_MAX];
+            int rlen = 0, runGlyphs = 0;
+            while (lines[i][pos] && linecol[i][pos] == runColor) {
+                char ch = lines[i][pos++];
+                run[rlen++] = ch;
+                if (ch != ' ' && ch != '\t' && ch != '_') runGlyphs++;
+            }
+            run[rlen] = 0;
+            int draw = budget;
+            if (runGlyphs > 0 && draw > 0)
+                sh1_glyph_string_draw(run, draw, runColor, runX, lineY, m->half);
+            for (int k = 0; k < rlen; k++)
+                runX += sh1_glyph_char_advance((unsigned char)run[k]);
+            budget -= runGlyphs;
+        }
+        if (budget <= 0) break;
     }
 }
 
