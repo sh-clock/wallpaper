@@ -648,6 +648,10 @@ static void raster_tri(Frame *fb, const RVert *vA, const RVert *vB, const RVert 
     int64_t ddaX0 = 0, ddaY0 = 0;
     double ddaKX = 0.0, ddaKY = 0.0;
     int ddaValid = 0;
+    /* W125-R4: the six gouraud planes (vcol rgb + the folded veil ocol rgb)
+     * ride the SAME truncated integer DDA — see the init in the block.     */
+    uint32_t ddaCsx[6] = {0}, ddaCsy[6] = {0}, ddaC0[6] = {0};
+    int ddaCValid = 0;
     if (!persp && tex && tw > 0 && th > 0 && tw <= 256 && th <= 256 &&
         engScaleX > 0.5f && engScaleY > 0.5f) {
         /* engine-space integer vertex coords: the PoC's sx/sy are the GTE
@@ -752,6 +756,44 @@ static void raster_tri(Frame *fb, const RVert *vA, const RVert *vB, const RVert 
             ddaKX = 4096.0 / (double)engScaleX; /* output px -> Q12 engine px */
             ddaKY = 4096.0 / (double)engScaleY;
             ddaValid = 1;
+            /* W125-R4: the six gouraud planes (vcol rgb + the folded veil
+             * ocol rgb — the engine's separate fog G4 rides the same corners
+             * and the same split, so its color plane is the same DDA with
+             * other corner values) take the GPU's own interpolator, not the
+             * exact float barycentric: swanstation derives r/g/b with
+             * CalcIDeltas' TRUNCATING s32 quotients (gpu_sw_backend.cpp:
+             * 300-307 — the same CALCIS(attr,y)/CALCIS(x,attr) numerators and
+             * the same denom as the UVs), initializes ig.r/g/b at the core
+             * vertex with the same +2048 Q12 half-unit bias (:495-500) and
+             * reads ig.r >> 24 per pixel (:389-392, uint8_t). The exact
+             * plane + 0.5f rounding this replaces differs wherever the
+             * truncated step times the lever arm carries the accumulator
+             * across a level boundary: on a 280x190 gradient triangle
+             * 801/873/402 channel samples flip one 8-bit level and 254
+             * final 5-bit modulated channels differ
+             * (tools/tests/w125_raster_lens_harness.c FINDING 4 — 0/0/0 and 0
+             * with this DDA, i.e. bit-exact). The corner colors are the
+             * packet's u8 values (gte_dpcl_fc0 clamps 0..255, sh1_env.c:
+             * 381-398), so the (uint8_t) init cast is lossless. Same gating
+             * as the UV DDA (ps1/affine + textured + native scale); the
+             * untextured and modern paths keep the float form. */
+            {
+                int chan[6][3];
+                for (int c = 0; c < 3; c++) {
+                    chan[c][0] = V0.vcol[c]; chan[c][1] = V1.vcol[c]; chan[c][2] = V2.vcol[c];
+                    chan[3 + c][0] = V0.ocol[c]; chan[3 + c][1] = V1.ocol[c]; chan[3 + c][2] = V2.ocol[c];
+                }
+                for (int c = 0; c < 6; c++) {
+                    int32_t det_cx = (chan[c][1] - chan[c][0]) * (ey[2] - ey[1])
+                                   - (chan[c][2] - chan[c][1]) * (ey[1] - ey[0]); /* det(c,y) = dc/dx num */
+                    int32_t det_cy = (ex[1] - ex[0]) * (chan[c][2] - chan[c][1])
+                                   - (ex[2] - ex[1]) * (chan[c][1] - chan[c][0]); /* det(x,c) = dc/dy num */
+                    ddaCsx[c] = (uint32_t)(int32_t)((int64_t)det_cx * 4096 / det) << 12;
+                    ddaCsy[c] = (uint32_t)(int32_t)((int64_t)det_cy * 4096 / det) << 12;
+                    ddaC0[c] = ((uint32_t)(uint8_t)chan[c][core] << 24) + (2048u << 12);
+                }
+                ddaCValid = 1;
+            }
         }
     }
 
@@ -842,17 +884,39 @@ static void raster_tri(Frame *fb, const RVert *vA, const RVert *vB, const RVert 
              * rounding bias stays (it is the GPU's own init bias).
              * Coverage keeps the pixel-center test here; E-10-1's
              * fill-rule fix lands the integer sample position for
-             * coverage and then shares these same weights.             */
-            float gx = (float)x, gy = (float)y;
-            float gw0 = ((x1 - gx) * (y2 - gy) - (x2 - gx) * (y1 - gy)) * inv;
-            float gw1 = ((x2 - gx) * (y0 - gy) - (x0 - gx) * (y2 - gy)) * inv;
-            float gw2 = 1.0f - gw0 - gw1;
-            int vr = (int)(gw0 * V0.vcol[0] + gw1 * V1.vcol[0] + gw2 * V2.vcol[0] + 0.5f);
-            int vg = (int)(gw0 * V0.vcol[1] + gw1 * V1.vcol[1] + gw2 * V2.vcol[1] + 0.5f);
-            int vb = (int)(gw0 * V0.vcol[2] + gw1 * V1.vcol[2] + gw2 * V2.vcol[2] + 0.5f);
-            int orr = (int)(gw0 * V0.ocol[0] + gw1 * V1.ocol[0] + gw2 * V2.ocol[0] + 0.5f);
-            int og = (int)(gw0 * V0.ocol[1] + gw1 * V1.ocol[1] + gw2 * V2.ocol[1] + 0.5f);
-            int ob = (int)(gw0 * V0.ocol[2] + gw1 * V1.ocol[2] + gw2 * V2.ocol[2] + 0.5f);
+             * coverage and then shares these same weights.
+             *
+             * W125-R4: on the DDA path the colors are no longer the exact
+             * float barycentric + 0.5f — they are the GPU's own truncated
+             * color DDA (the block init above), read out at the same Q12
+             * displacement from the same core-vertex anchor as the UVs.
+             * The float form stays for the paths without the DDA
+             * (untextured / modern / non-native scale).                     */
+            int64_t dxq = (int64_t)(x * ddaKX) - ddaX0;
+            int64_t dyq = (int64_t)(y * ddaKY) - ddaY0;
+            int vr, vg, vb, orr, og, ob;
+            if (ddaCValid) {
+                int cout[6];
+                for (int c = 0; c < 6; c++) {
+                    int64_t csum = (int64_t)ddaC0[c]
+                                 + (((int64_t)(int32_t)ddaCsx[c] * dxq) >> 12)
+                                 + (((int64_t)(int32_t)ddaCsy[c] * dyq) >> 12);
+                    cout[c] = (int)((uint32_t)csum >> 24) & 0xFF;
+                }
+                vr = cout[0]; vg = cout[1]; vb = cout[2];
+                orr = cout[3]; og = cout[4]; ob = cout[5];
+            } else {
+                float gx = (float)x, gy = (float)y;
+                float gw0 = ((x1 - gx) * (y2 - gy) - (x2 - gx) * (y1 - gy)) * inv;
+                float gw1 = ((x2 - gx) * (y0 - gy) - (x0 - gx) * (y2 - gy)) * inv;
+                float gw2 = 1.0f - gw0 - gw1;
+                vr = (int)(gw0 * V0.vcol[0] + gw1 * V1.vcol[0] + gw2 * V2.vcol[0] + 0.5f);
+                vg = (int)(gw0 * V0.vcol[1] + gw1 * V1.vcol[1] + gw2 * V2.vcol[1] + 0.5f);
+                vb = (int)(gw0 * V0.vcol[2] + gw1 * V1.vcol[2] + gw2 * V2.vcol[2] + 0.5f);
+                orr = (int)(gw0 * V0.ocol[0] + gw1 * V1.ocol[0] + gw2 * V2.ocol[0] + 0.5f);
+                og = (int)(gw0 * V0.ocol[1] + gw1 * V1.ocol[1] + gw2 * V2.ocol[1] + 0.5f);
+                ob = (int)(gw0 * V0.ocol[2] + gw1 * V1.ocol[2] + gw2 * V2.ocol[2] + 0.5f);
+            }
 
             /* ---- the texel sample: W103's TWO SOURCES ----------------------
              * rt (the material's raw payload) = the GPU's own texel pipeline
@@ -873,8 +937,6 @@ static void raster_tri(Frame *fb, const RVert *vA, const RVert *vB, const RVert 
                  * lattice IS the engine grid, its natural extension when
                  * the presentation supersamples it. All adds wrap in u32
                  * exactly like the hardware stepper.                            */
-                int64_t dxq = (int64_t)(x * ddaKX) - ddaX0;
-                int64_t dyq = (int64_t)(y * ddaKY) - ddaY0;
                 /* (int32_t) re-widens the u32-wrapped gradients with their
                  * TWO'S-COMPLEMENT SIGN — DuckStation accumulates them in
                  * u32 modular arithmetic, where the wrapped bit pattern of a
