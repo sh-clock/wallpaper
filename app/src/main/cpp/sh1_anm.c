@@ -2710,14 +2710,43 @@ void sh1_anm_player_map_clip_served(const char *mapAnmFile, int status) {
  * read the live pose (anim.keyframeIdx/alpha) and blend from it, the
  * active loop's own mid-play state is exactly the SetState precondition).
  * Both halves take the status (PLAYER_CHARA() is one model; the upper/
- * lower split is the disabled-mask pass, player_control.c:1248-1262). */
+ * lower split is the disabled-mask pass, player_control.c:1248-1262).
+ *
+ * THE fc48 TIME SEED (func_8007FC48, player_control.c:8852-8886): the
+ * map-anim status path writes anim.status = field_38[i].status + 1 AND
+ * anim.time = Q12(field_38[i].time) — the row's START keyframe. The
+ * PoC's status-only write left anim.time at the PREVIOUS anim's value;
+ * Anim_PlayOnce (anim.c:239-263) then clamps a stale time >= the new
+ * endKeyframeIdx to the end (a frozen final frame) or, when the stale
+ * time is below the new range, starts the new anim at a frame that is
+ * not its first. Every fc48 row is odd (the +1 active half) and
+ * HARRY_BASE_ANIM_INFOS[status].startKeyframeIdx is exactly
+ * field_38[i].time (checked over all 79 fc48 rows in
+ * cutscene_anim_status.json), so the seed is the table row's start kf.
+ * The even (fb94/direct) statuses never write time in the engine and
+ * keep the status-only law. */
 void sh1_anm_player_set_status(int packedStatus) {
     if (packedStatus < 0) return;
+    int32_t seedTime = 0;
+    int haveSeed = 0;
+    if (packedStatus >= 76 && (packedStatus & 1) &&
+        packedStatus < (int)(sizeof(HARRY_BASE_ANIM_INFOS) /
+                            sizeof(HARRY_BASE_ANIM_INFOS[0]))) {
+        const AnmInfo *ai = &HARRY_BASE_ANIM_INFOS[packedStatus];
+        if (ai->startKeyframeIdx != ANM_NO_VALUE) {
+            seedTime = ANM_Q12((float)ai->startKeyframeIdx);
+            haveSeed = 1;
+        }
+    }
     for (int i = 0; i < g_anmInstCount; i++) {
         AnmCharaInst *inst = &g_anmInsts[i];
         if (!inst->c || !inst->c->isPlayer) continue;
         inst->lower.anim.status = (uint8_t)packedStatus;
         inst->upper.anim.status = (uint8_t)packedStatus;
+        if (haveSeed) {
+            inst->lower.anim.time = seedTime;
+            inst->upper.anim.time = seedTime;
+        }
     }
 }
 
