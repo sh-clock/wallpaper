@@ -247,19 +247,41 @@ static void fx_blit_water_quad(Frame *fb, const int sx[4], const int sy[4],
      * PS1's own screen-space linear interpolation along the quad EDGES
      * (a POLY_FT4 interpolates u along corner0->corner1 and v along
      * corner0->corner2 whatever their screen orientation — the ripple
-     * setters, map5_s00.c:165-168/226-231, give the four corners
+     * setters, map5_s00.c:160-163/227-230, give the four corners
      * independent UVs). The old solve took u from screen-x and v from
      * screen-y (axis-aligned) — correct only when edge 0->1 is
      * horizontal and 0->2 vertical; under the oblique sewer camera the
      * +x edge (u) and the -z edge (v) project to arbitrary headings
      * and the tile sheared. Same contract as before:
      * (u0,v0)->corner0, (u1,v0)->corner1, (u0,v1)->corner2.          */
-    double ax1 = (double)sx[1] - sx[0], ay1 = (double)sy[1] - sy[0];
-    double ax2 = (double)sx[2] - sx[0], ay2 = (double)sy[2] - sy[0];
-    double det = ax1 * ay2 - ax2 * ay1;
-    if (fabs(det) < 1e-9) return;            /* degenerate quad          */
-    double ia =  ay2 / det, ib = -ax2 / det; /* inv [[ax1 ax2][ay1 ay2]] */
-    double ic = -ay1 / det, id2 =  ax1 / det;
+    /* W129-B: the GPU solves the affine UV map PER TRIANGLE, not once for
+     * the whole quad (swanstation gpu_sw_backend.cpp:36-38 splits
+     * (v0,v1,v2)+(v2,v1,v3) and :286-322 CalcIDeltas runs for each). The
+     * old single P0-basis map is only exact for the first triangle; on the
+     * second (A=v2, B=v1, C=v3) it shears the v plane and rejects the near
+     * corner (a trapezoid's corner 3 is not P1+P2-P0). Port the same
+     * per-triangle solve fx_blit_wsheet_q4 carries (:459-472): A=v0/v2,
+     * B=v1, C=v2/v3; cu={u0,u1,u0,u1}, cv={v0,v0,v1,v1}. */
+    const int cu[4] = { u0, u1, u0, u1 };
+    const int cv[4] = { v0, v0, v1, v1 };
+    int triOK[2];
+    int tAi[2], tCi[2];
+    double tAx[2], tAy[2];
+    double tIa[2], tIb[2], tIc[2], tId[2];
+    for (int t = 0; t < 2; t++) {
+        const int ai = (t == 0) ? 0 : 2;
+        const int ci = (t == 0) ? 2 : 3;   /* B is corner 1 in both     */
+        tAi[t] = ai; tCi[t] = ci;
+        tAx[t] = (double)sx[ai]; tAy[t] = (double)sy[ai];
+        double e1x = (double)sx[1] - sx[ai], e1y = (double)sy[1] - sy[ai];
+        double e2x = (double)sx[ci] - sx[ai], e2y = (double)sy[ci] - sy[ai];
+        double det = e1x * e2y - e2x * e1y;
+        triOK[t] = (fabs(det) >= 1e-9);
+        if (!triOK[t]) continue;
+        tIa[t] =  e2y / det; tIb[t] = -e2x / det;
+        tIc[t] = -e1y / det; tId[t] =  e1x / det;
+    }
+    if (!triOK[0] && !triOK[1]) return;    /* fully degenerate quad     */
     for (int py = mny; py <= mxy; py++) {
         for (int px = mnx; px <= mxx; px++) {
             /* W94-A (item 3): point-in-quad via the fx_tri_covers_px
@@ -280,22 +302,24 @@ static void fx_blit_water_quad(Frame *fb, const int sx[4], const int sy[4],
              * floor read one texel lower on every pixel whose exact
              * plane value had frac < 0.5, roughly half the covered
              * pixels).                                                    */
-            int inside = 0;
-            for (int t = 0; t < 2 && !inside; t++) {
-                const int ai = (t == 0) ? 0 : 2;
-                const int ci = (t == 0) ? 2 : 3;
-                inside = fx_tri_covers_px(px, py, sx[ai], sy[ai],
-                                          sx[1], sy[1], sx[ci], sy[ci]);
+            int t = -1;
+            for (int ts = 0; ts < 2; ts++) {
+                if (!triOK[ts]) continue;
+                if (fx_tri_covers_px(px, py, (int)tAx[ts], (int)tAy[ts],
+                                     sx[1], sy[1],
+                                     sx[tCi[ts]], sy[tCi[ts]])) { t = ts; break; }
             }
-            if (!inside) continue;
-            double rx = (double)px - sx[0], ry = (double)py - sy[0];
-            double ua = ia * rx + ib * ry;   /* along edge 0->1 (u axis)  */
-            double vb = ic * rx + id2 * ry;  /* along edge 0->2 (v axis)  */
+            if (t < 0) continue;
+            double rx = (double)px - tAx[t], ry = (double)py - tAy[t];
+            double a = tIa[t] * rx + tIb[t] * ry;   /* along A->B (u axis) */
+            double b = tIc[t] * rx + tId[t] * ry;   /* along A->C (v axis) */
+            const int ai = tAi[t], ci = tCi[t];
             /* B5-F1: +0.5 = the GPU DDA's half-TEXEL init bias — the
-             * hardware samples floor(plane + 0.5), not floor(plane).
-             * (u0/v0 are integers, so u0 + floor(x+0.5) == floor(u0+x+0.5).) */
-            int u = u0 + (int)((u1 - u0) * ua + 0.5);
-            int v = v0 + (int)((v1 - v0) * vb + 0.5);
+             * hardware samples floor(plane + 0.5), not floor(plane). */
+            int u = (int)((double)cu[ai] + (double)(cu[1] - cu[ai]) * a +
+                          (double)(cu[ci] - cu[ai]) * b + 0.5);
+            int v = (int)((double)cv[ai] + (double)(cv[1] - cv[ai]) * a +
+                          (double)(cv[ci] - cv[ai]) * b + 0.5);
             if (u < 0 || u > 31 || v < 0 || v > 31) continue;
             size_t pi = (size_t)py * fb->w + px;
             /* flat FT4 modulation (the snow rule), then the ABR blend;
