@@ -2739,6 +2739,12 @@ static void sh1x_anims_bind_scene_reset(void) {
     g_animBase = NULL;
     g_animBaseN = 0;
 }
+/* W130: the WORLDOBJ RUNTIME frame entry — defined in sh1_mapdata.c's tail
+ * include (sh1_worldobj.c, later in the unity TU: after sh1_anm.c's
+ * g_anmInsts it reads; the sh1_preview.c forward-declaration pattern for
+ * the later-defined engine entry points). Called once per rendered frame
+ * from sh1x_anims_draw_apply (the W115 component's wiring, landed W130). */
+void sh1_worldobj_frame_tick(Scene *sc);
 static void sh1x_anims_draw_apply(Scene *sc) {
     if (!sc) return;
     if (sc->sh1x.nAnims > 0) {
@@ -2773,6 +2779,23 @@ static void sh1x_anims_draw_apply(Scene *sc) {
     } /* sc->sh1x.nAnims > 0 (W117: the cutscene world-object law below
        * runs even for an anim-less room GLB — the driver's ADOOR query is
        * the engine's own cutscene code, not a prop anim) */
+    /* W130 — THE WORLDOBJ RUNTIME FRAME ENTRY (the W115 component's wiring,
+     * landed now): sh1_worldobj_frame_tick (sh1_mapdata.c's tail include of
+     * sh1_worldobj.c) runs the mapdata consumption once per rendered
+     * frame — the collision-trigger flags (draw.c:39-66 + collision.c:20),
+     * the nearby collect (collision.c:44-81), the map-event walk
+     * (events_main.c:15-212) and the speed-zone verdict (draw.c:146-175 +
+     * player_control.c:4603-4605) at the staged player subject (the
+     * PLAYER_CHARA() stand-in — the DMS HERO track during a cutscene, the
+     * charaSpawns/--chara-pos pose otherwise; no instance = the walk
+     * idles, the documented no-player case). The call sits AFTER the
+     * propAnim apply loop exactly where the W115 report placed it; the
+     * ADOOR DOOR consumption is the W117 inline law just below (the
+     * k_dmsWorldObj 77.0 latch — the W115 door_tick variant is retired as
+     * the superseded 76.0 form of the same write). The walk is READ-ONLY
+     * for the scene (logs + module statics — the DrawItem matrices are
+     * untouched), so every render stays bit-identical. */
+    sh1_worldobj_frame_tick(sc);
     /* W117 — the cutscene WORLD-OBJECT law (the NURSE2 ADOOR half): the
      * map drivers overwrite their cutscene's animated scenery world objects
      * with the DMS entry's TRS every tick (map7_s01_2.c:557-560:
