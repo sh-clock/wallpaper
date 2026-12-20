@@ -91,6 +91,7 @@
 static int64_t wobj_frame_no = 0;   /* the TouchFacing anchor's tick    */
 static int     wobj_evt_last = -2;  /* -2 = never walked yet             */
 static int     wobj_evt_item_last = -2;
+static int     wobj_evt_setflag_last = -2;  /* the EventSetFlag fire edge */
 static int     wobj_zone_last = -1;
 static int     wobj_subject_logged = 0;
 
@@ -292,7 +293,7 @@ static int wobj_event_walk(const Sh1xMapData *md, int32_t posX,
     for (int k = 0; k < md->nEvents; k++) {
         const Sh1xMapEvent *ev = &md->events[k];
         int tt = (int)(ev->f4 & 0xF);
-        /* the walk terminator (events_main.c:33-36 `if (mapEvent->     */
+        /* the walk terminator (events_main.c:67-70 `if (mapEvent->     */
         /* triggerType == NO_VALUE) break` — NO_VALUE in the 4-bit       */
         /* triggerType field is 0xF; the GLB carries the record)         */
         if (tt == 15) break;
@@ -309,12 +310,12 @@ static int wobj_event_walk(const Sh1xMapData *md, int32_t posX,
         /* requirement = skipped at engine-fresh (no flags set).          */
         if (ev->tokReq[0] != '\0' &&
             strcmp(ev->tokReq, "EventFlag_None") != 0) continue;
-        /* completeFlag gate (:53-62): fresh = clear -> not skipped      */
+        /* completeFlag gate (:85-95): fresh = clear -> not skipped      */
         /* (the MapMark re-trigger exception is flag-state domain)      */
-        /* Tick fires immediately (:70-77) */
+        /* Tick fires immediately (:98-105) */
         if (tt == 0) return k;
-        /* Button activation needs the pad (:79-84 + the                */
-        /* WorldEnv_IsWorldLit gate :181-190) — a render engine has      */
+        /* Button activation needs the pad (:108-112 + the                */
+        /* WorldEnv_IsWorldLit gate :182-190) — a render engine has      */
         /* no pad: skipped, documented                                  */
         if (((ev->f4 >> 4) & 0xF) == 2) continue;
         const Sh1xMapPoint *pt =
@@ -325,7 +326,7 @@ static int wobj_event_walk(const Sh1xMapData *md, int32_t posX,
         int tp1 = (int)((pt->packed4 >> 24) & 0xFF);
         int hit = 0;
         switch (tt) {
-        case 1: {   /* TouchAabb (:125-140): |d| <= param * Q12(0.25)   */
+        case 1: {   /* TouchAabb (:119-140): |d| <= param * Q12(0.25)   */
             int32_t rX = (int32_t)tp0 * sh1x_q12f(0.25f);
             int32_t rZ = (int32_t)tp1 * sh1x_q12f(0.25f);
             hit = WOBJ_ABS(posX - pt->x) <= rX &&
@@ -338,18 +339,18 @@ static int wobj_event_walk(const Sh1xMapData *md, int32_t posX,
         case 3:     /* TouchObbFacing (:267-345) */
             hit = wobj_collide_obb_facing(pt, posX, posZ, rotYQ12);
             break;
-        case 4:     /* TouchObb (:349-395) */
+        case 4:     /* TouchObb (:346-395) */
             hit = wobj_collide_obb(pt, posX, posZ);
             break;
         }
         if (!hit) continue;
-        /* Exclusive activation (:158-165): the ACTIVE event holds —    */
+        /* Exclusive activation (:161-168): the ACTIVE event holds —    */
         /* the engine keeps g_MapEventData while the subject stays in   */
         /* the zone (the walk returns Invalid but the event remains the  */
         /* held one); the fire log dedupes on the same verdict           */
         if (((ev->f4 >> 4) & 0xF) == 1 && k == wobj_evt_last)
             return k;
-        /* Item activation (:167-179): registers the required item for   */
+        /* Item activation (:172-179): registers the required item for   */
         /* the inventory use — the render engine LOGS the armed trigger  */
         /* (edge-gated; the inventory use is the controller domain)     */
         if (((ev->f4 >> 4) & 0xF) == 3) {
@@ -362,9 +363,30 @@ static int wobj_event_walk(const Sh1xMapData *md, int32_t posX,
             }
             continue;
         }
-        /* the fire (:192-210): the sysState + eventParam (the           */
-        /* EventSetFlag class fires here too — the render engine logs    */
-        /* it; the savegame write is the controller domain)              */
+        /* the EventSetFlag fire (events_main.c:197-201): the engine SETS */
+        /* completeFlag and BREAKS the WHILE LOOP — the trigger switch    */
+        /* closed at :156, so the :200 break is NOT a case break; the     */
+        /* walk TERMINATES and falls to the loop-exit clear (:210-212:    */
+        /* g_MapEventData = NULL, g_MapEventSysState = SysState_Invalid,  */
+        /* eventParam = 0 — the fired set-flag does not hold the event    */
+        /* and no later event is checked this tick, the decomp's own      */
+        /* :95-97 note). The render engine LOGS the set (edge-gated; the  */
+        /* savegame write is the controller domain), stops the walk and   */
+        /* reports the clear verdict (-1), verbatim.                      */
+        if (((ev->w8 & 0x1F)) == 11) {   /* SysState_EventSetFlag */
+            if (k != wobj_evt_setflag_last) {
+                wobj_evt_setflag_last = k;
+                printf("[worldobj] event fire #%d: EventSetFlag -> set "
+                       "%s (events_main.c:197-201 + the :210-212 loop-exit "
+                       "clear; the savegame write is the controller "
+                       "domain)\n",
+                       k, ev->tokCmp[0] ? ev->tokCmp : "EventFlag_None");
+            }
+            return -1;   /* the break->clear law: no held event this tick */
+        }
+        /* the fire (:203-210): g_MapEventData/sysState/eventParam —     */
+        /* the render engine logs it; the state change is the           */
+        /* controller domain                                           */
         return k;
     }
     return -1;
