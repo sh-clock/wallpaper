@@ -1709,13 +1709,19 @@ int32_t sh1_cutscene_border_tick(int32_t dtQ12)
     /* the engine's plain-ScreenBorders projection zoom (cutscene_border.c:
      * 179-182): while a border is drawn WITHOUT the cutscene flag, the
      * projection distance lerps SCREEN_GEOM_DIST -> 377 by the shade.
-     * The --cutscene boot arms the CutsceneBorders variant (the flag set),
-     * so the DMS projection stands — mirrored here for the audits only. */
-    if (!g_SysWork_sysFlags_CutsceneActive)
+     * W133: APPLIED — vcChangeProjectionValue (vc_main.c:222-225) writes
+     * vcWork.geom_screen_dist (the PoC's sh1_vcam_change_projection_value);
+     * the next tick's vc_pre_set_data_in_vc_work recomputes the half-angles
+     * and the LIM_UP far-watch adjust reads it. The --cutscene boot arms
+     * the CutsceneBorders variant (the flag set), so the DMS projection
+     * (the per-frame Dms_CameraTargetsGet feed) stands. */
+    if (!g_SysWork_sysFlags_CutsceneActive) {
         g_Cut_ProjDistNoFlag = CUT_GEOM_DIST +
             (int32_t)(((int64_t)(377 - CUT_GEOM_DIST) * (int64_t)g_Screen_BlackBorderShade) >> 12);
-    else
+        sh1_vcam_change_projection_value(g_Cut_ProjDistNoFlag);
+    } else {
         g_Cut_ProjDistNoFlag = 0;   /* not applied */
+    }
     return g_Screen_BlackBorderShade;
 }
 
