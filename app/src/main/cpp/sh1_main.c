@@ -5865,6 +5865,74 @@ int main(int argc, char **argv) {
                            roster[a], roster[a]);
             }
         }
+        /* ---- W130: THE LOAD-ROW STAGING (the "roster ∪ spawns" law) ----
+         * The engine's Chara_Load/Chara_Spawn rows name charas the DMS
+         * roster never names (NURSE1's Chara_Load(1, Chara_BloodyLisa) at
+         * map7_s01_2.c:344 — the roster is HERO+LISA only; CAFE's
+         * Chara_Load(0, Chara_AirScreamer) at map0_s01_events.c:427); the
+         * engine registers those models for their LATER spawns (spawn.c:
+         * 13-19 + draw.c:1124-1196), and the PoC stages the same GLBs so
+         * the driver's own spawns render and sh1_anm_npc_rebind has its
+         * TO chara (the W127/F10 re-bind was print-only in practice: the
+         * TO chara was never staged). The staged-chara set: the roster's
+         * resolved names (above) + this loop's additions. */
+        {
+            char staged[24][24];
+            int nStaged = 0;
+            for (int a = 0; a < n && nStaged < 24; a++) {
+                const char *cn = sh1_anm_dms_chara_name(roster[a]);
+                if (!cn) continue;
+                int dup = 0;
+                for (int k = 0; k < nStaged && !dup; k++)
+                    if (!strcmp(staged[k], cn)) dup = 1;
+                if (!dup) snprintf(staged[nStaged++], 24, "%s", cn);
+            }
+            char spawnCharas[24][24];
+            int nSpawnCharas = sh1_dms_sem_spawn_charas(
+                &g_cutPlayer, spawnCharas, 24);
+            for (int s = 0; s < nSpawnCharas && anmCharaCount < 6; s++) {
+                const char *cn = spawnCharas[s];
+                int dup = 0;
+                for (int k = 0; k < nStaged && !dup; k++)
+                    if (!strcmp(staged[k], cn)) dup = 1;
+                if (dup) continue;
+                const char *cstem = sh1_anm_chara_glb_stem(cn);
+                if (!cstem) {
+                    printf("[cutscene] load-row chara %s: no staged stem "
+                           "(the ANM_CHARA_STEMS map) — skipped\n", cn);
+                    continue;
+                }
+                const char *dirs2[4] = { "glbs_chara", "input",
+                                        g_cutGlbDir[0] ? g_cutGlbDir : NULL,
+                                        NULL };
+                char cand2[600];
+                int found2 = 0;
+                for (int d = 0; dirs2[d] && !found2; d++) {
+                    snprintf(cand2, sizeof(cand2), "%s/%s.glb",
+                             dirs2[d], cstem);
+                    FILE *f = fopen(cand2, "rb");
+                    if (f) { fclose(f); found2 = 1; }
+                }
+                if (found2) {
+                    snprintf(anmCharaGlbs[anmCharaCount],
+                             sizeof(anmCharaGlbs[0]), "%.511s", cand2);
+                    if (!anmCharaCountSet)
+                        anmCharaCounts[anmCharaCount] = -1;
+                    anmCharaCount++;
+                    snprintf(staged[nStaged < 24 ? nStaged : 23], 24,
+                             "%s", cn);
+                    if (nStaged < 24) nStaged++;
+                    printf("[cutscene] load-row chara %s -> %s (the "
+                           "driver's own Chara_Load/Chara_Spawn row — "
+                           "spawn.c:13-19; the engine registers the model "
+                           "for the later spawn, the PoC stages the GLB)\n",
+                           cn, cand2);
+                } else {
+                    printf("[cutscene] load-row chara %s: no staged GLB "
+                           "(glbs_chara/%s.glb) — skipped\n", cn, cstem);
+                }
+            }
+        }
     }
     /* ---- W94-F2: the ANM chara boot (--chara F.GLB ...) ----
      * The LAST scene merges of the boot: the per-instance skin slices

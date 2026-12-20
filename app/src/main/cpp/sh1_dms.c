@@ -700,6 +700,12 @@ static int dms_character_transform_get(int32_t posQ12[3], int32_t rotQ12[3],
 #include "sh1_dms_dr_tab.h"
 /* W123/E1: the generated NPC SetState->anim map (gen_npc_state_map.py) */
 #include "sh1_npc_state_map.h"
+/* W130: the controller state-map SUPPLEMENT (the generator's three filter
+ * gaps — the bare-numeric case label, the numeric anim arg, the non-switch
+ * controller; hand-audited against the decomp, gated by tools/tests/
+ * enemy_state_map_gate.py's fresh sweep). Consulted after the generated
+ * table: the enemy controllers' state maps (the W123 "wave-2" gap). */
+#include "sh1_npc_enemy_state_map.h"
 
 /* W96: forward — the driver script type (defined below, after the
  * player; the player carries a const pointer to it) */
@@ -1971,6 +1977,34 @@ int sh1_dms_chara_roster(const Sh1DmsPlayer *p, char names[][5], int cap) {
     return n;
 }
 
+/* W130: the driver's spawn/load-row CHARA NAMES — the "roster ∪ spawns"
+ * law's spawn half (sh1_anm_npc_rebind's own documented requirement).
+ * The engine's Chara_Load/Chara_Spawn rows name charas the DMS roster
+ * never names (NURSE1's Chara_Load(1, Chara_BloodyLisa), map7_s01_2.c:344
+ * — the roster is HERO+LISA only; CAFE's Chara_Load(0, Chara_AirScreamer)
+ * at map0_s01_events.c:427) — the engine registers those models for their
+ * LATER spawns, and the PoC stages the same GLBs (glbs_chara/<STEM>.glb
+ * via sh1_anm_chara_glb_stem) so the runtime model re-bind has its TO
+ * chara and the driver's own spawns render. Returns the DISTINCT names
+ * (the "Chara_" prefix stripped), every spawn kind (spawn/load/fsimage —
+ * all three are the same register class). */
+int sh1_dms_sem_spawn_charas(const Sh1DmsPlayer *p, char out[][24], int cap) {
+    int n = 0;
+    for (int i = 0; i < p->semSpawnsN; i++) {
+        const char *c = p->semSpawns[i].chara;
+        if (!c || !c[0]) continue;
+        if (!strncmp(c, "Chara_", 6) && c[6]) c += 6;
+        int dup = 0;
+        for (int k = 0; k < n && !dup; k++)
+            if (!strcmp(out[k], c)) dup = 1;
+        if (dup) continue;
+        if (n >= cap) break;
+        snprintf(out[n], 24, "%s", c);
+        n++;
+    }
+    return n;
+}
+
 /* ---- W118-P0: the verbatim Event_CutsceneTimerAdvance row law ----------
  * The generated tables (k_dmsTabRows + the GLB embeds' identical rows)
  * carry each driver's (from, rate, cap) triples but the GENERATOR
@@ -2312,7 +2346,11 @@ static void sem_setstate_apply(Sh1DmsPlayer *p, int step, const char *target,
         }
         int mapped = -1;
         const char *cite = NULL;
-        if (charaName)
+        /* W123's k_npcStateMap FIRST, then the W130 supplement (the enemy
+         * controllers' rows — the generator's filter gaps); the first hit
+         * wins, both tables carry the same (chara, control) -> status law
+         * with their own decomp cites. */
+        if (charaName) {
             for (int t = 0; t < K_NPC_STATE_MAP_N; t++)
                 if (!strcmp(k_npcStateMap[t].chara, charaName) &&
                     k_npcStateMap[t].control == state) {
@@ -2320,20 +2358,30 @@ static void sem_setstate_apply(Sh1DmsPlayer *p, int step, const char *target,
                     cite = k_npcStateMap[t].cite;
                     break;
                 }
+            if (mapped < 0)
+                for (int t = 0; t < K_NPC_ENEMY_STATE_MAP_N; t++)
+                    if (!strcmp(k_npcEnemyStateMap[t].chara, charaName) &&
+                        k_npcEnemyStateMap[t].control == state) {
+                        mapped = k_npcEnemyStateMap[t].status;
+                        cite = k_npcEnemyStateMap[t].cite;
+                        break;
+                    }
+        }
         printf("[cutscene] step %d: %s SetState %d (Chara_AnimStateSet,"
                " chara_util.c:58-66 — %s%s%s%s)\n", step, target, state,
                charaName ? "the slot chara is " : "",
                charaName ? charaName : "the slot has no attributed chara",
                mapped >= 0 ? "; the controller map fires below [" :
                (charaName ? "; NO controller map row (the honest "
-                "no-map — the enemy controllers' law is the wave-2 "
-                "follow-up)" : ""),
+                "no-map — the controller writes no static anim for the "
+                "state: the engine's own runtime owns it)" : ""),
                mapped >= 0 ? (cite ? cite : "") : "");
         if (mapped >= 0)
             sh1_anm_npc_set_status(charaName, mapped);
         else if (charaName)
             fprintf(stderr, "[cutscene] step %d: %s (%s) SetState %d: "
-                    "no k_npcStateMap row — the print-only law\n",
+                    "no controller-map row (k_npcStateMap + the W130 "
+                    "supplement) — the print-only law\n",
                     step, target, charaName, state);
     } else {
         /* F14's honest note: the PLAYER SetState rows fire at their CASE
@@ -2405,14 +2453,25 @@ static void sem_enter_step(Sh1DmsPlayer *p) {
                 snprintf(p->semSlots[slot], sizeof(p->semSlots[0]),
                          "%s", chara);
         } else {
-            /* the LOAD / FSIMAGE — W127/F10: the model swap. The engine
-             * loads the chara model (spawn.c:14-19 -> WorldGfx_CharaLoad
-             * registers registeredCharaModels[charaId], draw.c:1187) —
-             * a load with a LATER spawn row of the same chara is the
-             * PRELOAD (AMUSE2's case-10 Flauros load feeds the case-25
-             * spawn); a load with NO later spawn is the SWAP class
-             * (NURSE1 case 19's Chara_Load(1, Chara_BloodyLisa) — the
-             * DMS-driven Lisa becomes BloodyLisa for the finale). */
+            /* the LOAD / FSIMAGE — W127/F10 + W130: the model swap class.
+             * THE ENGINE'S OWN LAW (verified in full): Chara_Load
+             * (spawn.c:13-19) registers the model (Fs_CharaAnimDataAlloc
+             * the ANM slot + WorldGfx_CharaLoad -> WorldGfx_CharaModelLoad
+             * registeredCharaModels[charaId], draw.c:1124-1196) and NEVER
+             * writes an NPC slot — a load with a LATER spawn row of the
+             * same chara is the PRELOAD (AMUSE2's case-10 Flauros load
+             * feeds the case-25 spawn); a load with NO later spawn in
+             * THIS driver registers the model for a LATER CUTSCENE'S own
+             * spawn in the same overlay (NURSE1 case 19/24's
+             * Chara_Load(1, Chara_BloodyLisa) feeds NURSE2's case-0
+             * Chara_Spawn(Chara_BloodyLisa), map7_s01_2.c:415) or the
+             * ambient system (CAFE's case-48 AirScreamer load feeds the
+             * next map's gameplay). The PoC's ONE-BOOT-PER-CUTSCENE form
+             * manifests that next-cutscene swap HERE: the live slots'
+             * render re-binds to the loaded chara's GLB (the re-bind
+             * is the next cutscene's spawn made visible in this boot —
+             * the engine's live Lisa keeps rendering Lisa under the
+             * 0.5 s case-20 fade). */
             int laterSpawn = 0;
             for (int e = 0; e < p->semSpawnsN && !laterSpawn; e++)
                 if (p->semSpawns[e].fnGroup == s->fnGroup &&
@@ -2425,9 +2484,10 @@ static void sem_enter_step(Sh1DmsPlayer *p) {
                        step, s->kind == 2 ? "FsImageCalc" : "Load",
                        s->chara);
             } else {
-                printf("[cutscene] step %d: Chara_%s %s (the SWAP class — "
-                       "the runtime model re-bind, spawn.c:14-19 + "
-                       "draw.c:1187 registeredCharaModels)\n",
+                printf("[cutscene] step %d: Chara_%s %s (the model "
+                       "registration for a LATER cutscene's own spawn — "
+                       "spawn.c:13-19 + draw.c:1124-1196; the PoC's "
+                       "one-boot re-bind below)\n",
                        step, s->kind == 2 ? "FsImageCalc" : "Load",
                        s->chara);
                 for (int n = 0; n < SH1_DMS_SEM_SLOTS; n++) {

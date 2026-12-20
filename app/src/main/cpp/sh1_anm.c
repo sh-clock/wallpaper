@@ -961,6 +961,11 @@ typedef struct {
     int            npcAnimCount;
     /* the dump row name */
     char     dumpName[32];
+    /* W130: the STAGED GLB path this registry entry was loaded from —
+     * sh1_anm_npc_rebind's slice-load source (the re-bind merges the TO
+     * chara's own staged GLB; the pre-W130 form probed the chara NAME as
+     * a path, which is no file — the re-bind could never fire). */
+    char     glbPath[512];
 } AnmChara;
 
 typedef struct {
@@ -1089,6 +1094,31 @@ static const struct { const char *chara; const char *stem; } ANM_CHARA_STEMS[] =
      * SIBYL :34, DARIA :38, DOC :50, BFLU :48) */
     { "Cybil", "SIBYL" }, { "Dahlia", "DARIA" },
     { "GhostDoctor", "DOC" }, { "Flauros", "BFLU" },
+    /* W130: THE STAGED-CORPUS STEMS — every row VERIFIED against the
+     * staged GLB's own extras.chara.name (the B4/CI factory corpus: the
+     * 10-speaker set + the W130 enemy set; MSB=MonsterCybil,
+     * ICU=Parasite, KAU=Kaufmann, TAR=GhostChildAlessa, MAR=Monster-
+     * Incubator, BAR=BloodyIncubator, ROD=Bloodsucker, CLD4=Mumbler,
+     * CLD1=LarvalStalker, CLD2=Stalker, CLD3=GreyChild, DOG=Groaner,
+     * DG2=Wormhead, JACK=Romper, SLT=HangedScratcher, WRM=Twinfeeler,
+     * MTH=Floatstinger, FAT=SplitHead, BOS=Incubus, CKN=Chicken,
+     * DEAD=LockerDeadBody, DUMMY=DummyNurse, BD2=NightFlutter,
+     * BIRD=AirScreamer). Serves the boot's LOAD-ROW staging (sh1_main.c:
+     * the driver's Chara_Load rows name charas the DMS roster never
+     * names — NURSE1's BloodyLisa, CAFE's AirScreamer) and
+     * sh1_anm_npc_rebind's TO-chara slice load. */
+    { "MonsterCybil", "MSB" }, { "Parasite", "ICU" },
+    { "Kaufmann", "KAU" }, { "AirScreamer", "BIRD" },
+    { "GhostChildAlessa", "TAR" }, { "MonsterIncubator", "MAR" },
+    { "BloodyIncubator", "BAR" }, { "Bloodsucker", "ROD" },
+    { "Mumbler", "CLD4" }, { "LarvalStalker", "CLD1" },
+    { "Stalker", "CLD2" }, { "GreyChild", "CLD3" },
+    { "Groaner", "DOG" }, { "Wormhead", "DG2" },
+    { "Romper", "JACK" }, { "HangedScratcher", "SLT" },
+    { "Twinfeeler", "WRM" }, { "Floatstinger", "MTH" },
+    { "SplitHead", "FAT" }, { "Incubus", "BOS" },
+    { "Chicken", "CKN" }, { "LockerDeadBody", "DEAD" },
+    { "DummyNurse", "DUMMY" }, { "NightFlutter", "BD2" },
     { NULL, NULL }
 };
 
@@ -1118,6 +1148,22 @@ const char *sh1_anm_dms_glb_stem(const char *dmsName) {
                 if (!strcmp(ANM_DMS_NAMES[t].chara,
                             ANM_CHARA_STEMS[s].chara))
                     return ANM_CHARA_STEMS[s].stem;
+    return NULL;
+}
+
+/* W130: the CHARA NAME -> the staged chara-GLB STEM (the inverse of
+ * sh1_anm_dms_glb_stem's chara->stem half) — the boot's LOAD-ROW staging
+ * law (sh1_main.c: the driver's Chara_Load/Chara_Spawn rows name charas
+ * the DMS roster never names — NURSE1's Chara_Load(1, Chara_BloodyLisa)
+ * at map7_s01_2.c:344, CAFE's Chara_Load(0, Chara_AirScreamer) at
+ * map0_s01_events.c:427 — the engine registers those models for their
+ * LATER spawns; the PoC stages the same GLBs so the runtime re-bind has
+ * its TO chara). NULL = no staged stem (the graceful skip). */
+const char *sh1_anm_chara_glb_stem(const char *charaName) {
+    if (!charaName || !charaName[0]) return NULL;
+    for (int s = 0; ANM_CHARA_STEMS[s].chara; s++)
+        if (!strcmp(charaName, ANM_CHARA_STEMS[s].chara))
+            return ANM_CHARA_STEMS[s].stem;
     return NULL;
 }
 
@@ -2089,6 +2135,10 @@ static int sh1_chara_add(const char *glbPath, const char *anmPath,
         char dumpNameTmp[32];
         snprintf(dumpNameTmp, sizeof(dumpNameTmp), "%s", c->name);
         memcpy(c->dumpName, dumpNameTmp, sizeof(dumpNameTmp));
+        /* W130: the staged GLB path — sh1_anm_npc_rebind's slice-load
+         * source (the registry entry's own provenance; the re-bind
+         * re-merges exactly the GLB the boot staged). */
+        snprintf(c->glbPath, sizeof(c->glbPath), "%s", glbPath);
     }
     /* the defaults: Harry walks (the cutscene driver's own flow —
      * Player_AnimStateSet(PlayerState_WalkForward) then the standard
@@ -2866,19 +2916,32 @@ int sh1_anm_npc_playback_end(const char *charaName) {
 }
 
 /* ==================================================================== */
-/* W127/F10: the runtime model re-bind — Chara_Load's PoC twin          */
-/* (NURSE1 case 19's Chara_Load(1, Chara_BloodyLisa, ..., map7_s01_2.c: */
-/* 344): the DMS-driven Lisa instance renders BloodyLisa for the        */
-/* finale). The engine: Chara_Load -> WorldGfx_CharaLoad ->             */
-/* WorldGfx_CharaModelLoad registers g_WorldGfxWork.registeredChara-     */
-/* Models[charaId] = model (draw.c:1187-1195) — the NPC slot's render    */
-/* picks the registered model. The PoC: the staged TO chara's GLB merge */
-/* (a fresh scene slice — its own DrawItem draws it) + the FROM chara's */
-/* instances re-point c (the AnmChara registry entry) and their slice   */
-/* base to the new region; the OLD item retires (vcount 0 — the render   */
-/* loop's `v < it->vcount` skips it). Requires the boot's staging of    */
-/* the LOAD-row charas (sh1_main.c's roster ∪ spawns law). Returns 1 =   */
-/* re-bound, 0 = the TO chara is not staged (the honest print-only).    */
+/* W127/F10 + W130: the runtime model re-bind — Chara_Load's PoC twin.   */
+/* The decomp's own law (verified in full): Chara_Load(modelIdx, charaId,*/
+/* boneCoords, forceFree, lmHdr, tex) (spawn.c:13-19) registers the model  */
+/* (Fs_CharaAnimDataAlloc(modelIdx+1, charaId, ...) — the ANM slot +     */
+/* g_CharaAnimDataIdxs; WorldGfx_CharaLoad -> WorldGfx_CharaModelLoad —  */
+/* registeredCharaModels[charaId] = &charaModels[modelIdx], draw.c:     */
+/* 1124-1196) and NEVER writes an NPC slot — the live NPC renders its OWN*/
+/* charaId to the cutscene's end (npc_main.c:364 WorldGfx_CharaDraw(    */
+/* curNpc->model.charaId, ...)); the loaded model serves a LATER spawn   */
+/* (NURSE1's case-19/24 Chara_Load(1, Chara_BloodyLisa) feeds NURSE2's  */
+/* own case-0 Chara_Spawn(Chara_BloodyLisa) in the same overlay,        */
+/* map7_s01_2.c:415). The PoC's ONE-BOOT-PER-CUTSCENE form manifests    */
+/* that next-cutscene swap at the load step: the FROM chara's instances  */
+/* re-point c (the AnmChara registry entry) to the TO chara's entry and */
+/* their render slice re-bases to a freshly merged TO-chara GLB slice   */
+/* (the old slice's items retire, vcount 0 draws nothing); the anim     */
+/* state re-seeds at the engine's own spawn form (controlState 0 —       */
+/* spawn.c:107 — the chara's default status + the kfStart seed).        */
+/* W130's two fixes over the W127 form (both made the re-bind print-only) */
+/* in practice): (1) the boot stages the LOAD-row charas (the roster ∪   */
+/* spawns law — sh1_main.c), so the TO entry exists; (2) the slice load  */
+/* uses the registry entry's OWN staged GLB path (glbPath — the W127     */
+/* form probed the chara NAME as a path, which is no file). Also the    */
+/* W112 law now honored at the re-bind: EVERY scene_merge reallocs       */
+/* sc->verts — every live instance's cached sceneVerts re-points.       */
+/* Returns 1 = re-bound, 0 = refused (the loud print names the reason). */
 /* ==================================================================== */
 int sh1_anm_npc_rebind(const char *from, const char *to) {
     if (!from || !from[0] || !to || !to[0]) return 0;
@@ -2893,6 +2956,12 @@ int sh1_anm_npc_rebind(const char *from, const char *to) {
                "honest print-only\n", from, to);
         return 0;
     }
+    if (!dst->glbPath[0]) {
+        printf("[anm-chara] model re-bind %s -> %s: the TO chara's "
+               "registry entry carries no staged GLB path — the honest "
+               "print-only\n", from, to);
+        return 0;
+    }
     Scene *sc = g_anmHostScene;   /* W127/F10 fix: the host scene (the g_anmScene name never existed) */
     if (!sc) return 0;
     int n = 0;
@@ -2901,26 +2970,50 @@ int sh1_anm_npc_rebind(const char *from, const char *to) {
         if (!inst->c || inst->c->isPlayer) continue;
         if (strcmp(inst->c->name, from) != 0) continue;
         if (inst->c == dst) continue;
-        /* the fresh slice: the TO chara's GLB merged once per FROM
-         * instance (the merge appends the verts + the item that draws
-         * the region — scene_merge's documented contract) */
+        /* the FROM slice's extent (the retirement range below) */
+        int oldBase = inst->sceneVertBase;
+        int oldSpan = inst->c->vertCount;
+        /* the fresh slice: the TO chara's OWN staged GLB (the registry
+         * entry's recorded path — W130 fix; the merge appends the verts
+         * + the item that draws the region — scene_merge's contract) */
         Scene tmp;
-        if (!scene_load_glb_q(&tmp, dst->dumpName[0] ? dst->dumpName : "",
-                              1)) {
-            /* the GLB path re-derivation: the chara's own staged GLB
-             * (the boot recorded it on the registry entry) */
+        if (!scene_load_glb_q(&tmp, dst->glbPath, 1)) {
+            fprintf(stderr, "[anm-chara] model re-bind %s -> %s: the TO "
+                    "chara's staged GLB %s did not load — the re-bind "
+                    "refused\n", from, to, dst->glbPath);
             return 0;
         }
         int vertBase = sc->vertCount;
         if (!scene_merge(sc, &tmp)) return 0;
         inst->c = dst;
         inst->sceneVertBase = vertBase;
-        /* the OLD slice's item retires (vcount 0 draws nothing) */
+        /* the anim state re-seeds at the engine's own spawn form
+         * (controlState 0, spawn.c:107): the chara's default status +
+         * the kfStart seed (the instance-init law, sh1_chara_add) */
+        inst->lower.anim.status = (uint8_t)(dst->lowerStatus >= 0
+                                            ? dst->lowerStatus : 0);
+        inst->upper.anim.status = (uint8_t)(dst->upperStatus >= 0
+                                            ? dst->upperStatus : 0);
+        if (dst->kfStart >= 0) {
+            inst->lower.anim.keyframeIdx = dst->kfStart;
+            inst->lower.anim.time = ANM_Q12((float)dst->kfStart);
+            inst->upper.anim.keyframeIdx = dst->kfStart;
+            inst->upper.anim.time = ANM_Q12((float)dst->kfStart);
+        }
+        /* W112 (the boot's own law, sh1_chara_add): EVERY scene_merge
+         * call reallocs sc->verts — re-point EVERY live instance's cached
+         * sceneVerts (the per-instance slice base is an INDEX into the
+         * array; only the raw pointer goes stale) */
+        for (int k = 0; k < g_anmInstCount; k++)
+            g_anmInsts[k].sceneVerts = sc->verts;
+        /* the OLD slice's items retire (vcount 0 draws nothing): the
+         * boot's append-only merge law keeps every room/other-chara
+         * item's vertex range OUTSIDE [oldBase, oldBase+oldSpan) — the
+         * items whose range lies inside it are the FROM's own merges. */
         for (int it = 0; it < sc->itemCount; it++) {
-            if (sc->item[it].vbase == inst->sceneVertBase) continue;
-            if (sc->item[it].vbase < vertBase &&
-                sc->item[it].vbase + sc->item[it].vcount >
-                    inst->sceneVertBase)
+            if (sc->item[it].vcount <= 0) continue;
+            if (sc->item[it].vbase >= oldBase &&
+                sc->item[it].vbase < oldBase + oldSpan)
                 sc->item[it].vcount = 0;   /* the FROM's ghost region */
         }
         n++;
