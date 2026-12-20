@@ -2295,6 +2295,19 @@ struct Sh1Vcam {
 
 static Sh1Vcam g_vcam;
 
+/* W133 (C2): vcChangeProjectionValue (vc_main.c:222-225, 0x80080D5C):
+ *     vcWork.geom_screen_dist = scr_y;
+ * The cutscene border's no-flag zoom (cutscene_border.c:179-182) calls it
+ * every border frame — SCREEN_GEOM_DIST + Q12_MULT(377 - SCREEN_GEOM_DIST,
+ * shade): the letterbox fade narrows the projection 224 -> 377 (fov
+ * 53.1 -> 32.7 deg).  The next tick's vc_pre_set_data_in_vc_work
+ * recomputes scr_half_ang_wx/wy from it (vc_main.c:94-99's own recompute
+ * path) and the LIM_UP far-watch adjust reads it (vc_main.c:1817-1833) —
+ * the write is the ONLY carrier, exactly the engine's law. */
+void sh1_vcam_change_projection_value(int32_t scr_y) {
+    vc_work.geom_screen_dist = vc_s16(scr_y);
+}
+
 /* the GLB's area tag + overlay name -> Map_TypeGet()'s MAP_INFOS index
  * (map.h:111-125; the ripper's tag is the MAP_INFOS member name minus the
  * "MapType_" — THR/SC/SU/SPR/SPU/RSR/RSU/APU/ER/DR/DRU/HP/HU; "ER" is the
@@ -2535,7 +2548,20 @@ CamPose vcam_tick_pose(Sh1Vcam *V, v3 feetGlb, v3 fwdGlb, double stepSec) {
             head[2] = VC_Q8_TO_Q12(vec[2] + hT[2]);
             V->headFromBone = 1;
         }
-        vc_set_subj_chara(pos, py, py - VC_Q12F(1.7f), py, head, V->mvSpd, yaw, V->angSpd, yaw,
+        /* W133 (C2): THE ev_cam_rate LAW (vc_util.c:132-142, verbatim):
+         * hero_bottom_y = feet + Q12_MULT(ev_cam_rate, Q12(-0.5)) — the
+         * cutscene border's shade (cutscene_border.c:120 vcSetEvCamRate)
+         * DROPS the subject's bottom reference by up to 0.5 m while the
+         * letterbox darkens (the camera tracks lower through the fade);
+         * and the far-watch inhibit: ev_cam_rate > 0 SETS
+         * VC_INHIBIT_FAR_WATCH_F, else CLEARS it.  The old port hardcoded
+         * "bottom = feet (ev_cam_rate 0)" — the border had no camera
+         * effect at all. */
+        int32_t evRate = sh1_cutscene_ev_cam_rate();
+        int32_t bottomY = py + vc_q12_mult(evRate, VC_Q12F(-0.5f));
+        if (evRate > 0) vc_work.flags |= (uint32_t)VC_INHIBIT_FAR_WATCH_F;
+        else            vc_work.flags &= ~(uint32_t)VC_INHIBIT_FAR_WATCH_F;
+        vc_set_subj_chara(pos, bottomY, py - VC_Q12F(1.7f), py, head, V->mvSpd, yaw, V->angSpd, yaw,
                           VC_ANGF(120.0f), VC_Q12F(11.0f));
     }
     V->prevPosQ12[0] = px; V->prevPosQ12[1] = py; V->prevPosQ12[2] = pz;

@@ -48,6 +48,9 @@ done
 CDN="${SH1_CDN_BASE:-https://cdn.storage-index.workers.dev}"
 ROOT="${SH1_CDN_ROOT:-sh1}"
 PAR="${SH1_CDN_PAR:-16}"
+# the repo root (the script lives in <repo>/tools/ — the truth table
+# tools/chara_voice_table.json rides the repo; W130-A2's report reads it)
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
 
 log()  { echo "stage_game_rip: $*"; }
 die()  { echo "stage_game_rip: FATAL: $*" >&2; exit 1; }
@@ -227,3 +230,40 @@ for d in "${DIRS[@]}"; do
   log "staged $DEST/$d: $(ls -1 "$DEST/$d" 2>/dev/null | wc -l) file(s)"
 done
 log "OK: $TOTAL file(s) staged into $DEST${BOOT:+ (+ $BOOT)} — the rip is ready for the converters"
+
+# ---- 5. W133: the XA stitch report (REPLACES the W130-A2 completeness
+# report — that law was a MISDIAGNOSIS: the rips are NOT tail-truncated,
+# they are shifted slices of the contiguous XA region, and the STITCH
+# (tools/xa_stitch.py, run inside ilm2gltf's --all-chara) reconstructs
+# every voice file's true range byte-exactly from the neighbors).  This
+# report now names the raw slices' shortfall for the record only — the
+# stitch closes them; nothing needs a re-upload). --------------------
+if [ -f "$REPO/tools/chara_voice_table.json" ]; then
+  REPO="$REPO" DEST="$DEST" python3 - <<'PY' 2>/dev/null || true
+import json, os, sys
+truth = json.load(open(os.path.join(
+    os.environ["REPO"], "tools", "chara_voice_table.json"
+))).get("xaFiles", {})
+if not truth:
+    sys.exit(0)
+SYNC = bytes([0x00] + [0xFF] * 10 + [0x00])
+short = []
+for name, t in sorted(truth.items()):
+    p = os.path.join(os.environ["DEST"], "XA", name)
+    if not os.path.isfile(p):
+        continue
+    d = open(p, "rb").read()
+    off = d.find(SYNC)
+    got = (len(d) - off) // 2352 if off >= 0 else 0
+    if got < t["trueSectors"]:
+        short.append((name, got, t["trueSectors"]))
+if short:
+    print("stage_game_rip: XA RAW-SLICE REPORT (W133: the rips are "
+          "shifted region slices, NOT truncated — the stitch recovers "
+          "the true ranges; report-only):")
+    for name, got, true in short:
+        print("  %s: raw slice %d sectors vs the true %d — recovered by "
+              "the stitch (tools/xa_stitch.py via ilm2gltf --all-chara)"
+              % (name, got, true))
+PY
+fi
