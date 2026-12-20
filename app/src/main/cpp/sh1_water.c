@@ -4375,8 +4375,7 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
      * AFTER the walk = ON TOP of the water floor (the octagonal blob
      * 'lens effect above the water'). */
     fx_lens_exec(fb, R, cam);
-    fx_water_zone_collect(fb, R, cam, post, &nPost, &seq,
-                          nQuadMax + SNOW_COUNT_MAX + 65 + 112);
+    fx_water_zone_collect(fb, R, cam, post, &nPost, &seq, nPostCap);
 
     /* OT walk: bucket DESC (far -> near), LIFO within a bucket (seq DESC) */
     qsort(post, (size_t)nPost, sizeof(PostEnt), postent_cmp);
