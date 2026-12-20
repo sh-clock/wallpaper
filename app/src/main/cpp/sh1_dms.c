@@ -112,7 +112,7 @@ typedef struct {
  * HB_BASE.ANM` segfault at W80 verification: its ANM header bytes decode
  * as segments @0xFFFFFFFF + 68 -> 67). */
 static int dms_fits(uint32_t off, size_t need, size_t size) {
-    return (size_t)off + need <= size;
+    return (size_t)off <= size && need <= size - (size_t)off;
 }
 
 static void dms_entry_view_init(DmsEntryView *e, const uint8_t *buf, size_t size,
