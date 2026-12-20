@@ -1303,7 +1303,7 @@ static void transform_item2(const Renderer *R, const DrawItem *it,
      * cannot face a moving viewer), so a tangential quad seen edge-on
      * collapsed to a sliver and the canopy thinned with the view angle.
      * This pass re-derives the half-sizes from that static quad — field_6
-     * = |right - bottom| and field_8 = |top - bottom| / 2 in WORLD units
+     * = |right - left| / 2 and field_8 = |top - bottom| / 2 in WORLD units
      * through the item model, rounded back to the engine's Q8 integers
      * (the converter wrote field_6/256 and field_8/256 exactly) — and
      * rebuilds the engine's INTEGER-pixel diamond at the anchor's
@@ -1333,11 +1333,19 @@ static void transform_item2(const Renderer *R, const DrawItem *it,
             if (!(oB->z > 0.0f) || (zq8 >> 2) <= 32)
                 continue;                     /* billboard.c:266 — not drawn */
             /* field_6 / field_8 from the static quad (world units via the
-             * item model's rotation — identity for the BILLBOARDS_* nodes) */
+             * item model's rotation — identity for the BILLBOARDS_* nodes).
+             * field_6 is the DIAMETER half-width: the converter's right and
+             * left corners sit at +-field_6 along the ring tangent at the
+             * same height (ipd2gltf.py build_billboard_meshes), so
+             * |right - left| / 2 is the table field_6 — NOT the 3-D
+             * |right - bottom| diagonal, which folds in field_8 and draws
+             * every leaf 14-41 % wider than the engine (billboard.c:294-301
+             * uses field_6 for x±w and field_8 for y-h). */
             const float *lb = V + (size_t)(it->vbase + q * 4 + 3) * 8;
             const float *lr = V + (size_t)(it->vbase + q * 4 + 1) * 8;
+            const float *ll = V + (size_t)(it->vbase + q * 4 + 2) * 8;
             const float *lt = V + (size_t)(it->vbase + q * 4) * 8;
-            float drx = lr[0] - lb[0], dry = lr[1] - lb[1], drz = lr[2] - lb[2];
+            float drx = lr[0] - ll[0], dry = lr[1] - ll[1], drz = lr[2] - ll[2];
             float dtx = lt[0] - lb[0], dty = lt[1] - lb[1], dtz = lt[2] - lb[2];
             float rx = M->m[0]*drx + M->m[4]*dry + M->m[8]*drz;
             float ry = M->m[1]*drx + M->m[5]*dry + M->m[9]*drz;
@@ -1345,7 +1353,7 @@ static void transform_item2(const Renderer *R, const DrawItem *it,
             float tx = M->m[0]*dtx + M->m[4]*dty + M->m[8]*dtz;
             float ty = M->m[1]*dtx + M->m[5]*dty + M->m[9]*dtz;
             float tz = M->m[2]*dtx + M->m[6]*dty + M->m[10]*dtz;
-            int hwQ8 = (int)lrintf(sqrtf(rx*rx + ry*ry + rz*rz) * 256.0f);
+            int hwQ8 = (int)lrintf(0.5f * sqrtf(rx*rx + ry*ry + rz*rz) * 256.0f);
             int hhQ8 = (int)lrintf(0.5f * sqrtf(tx*tx + ty*ty + tz*tz) * 256.0f);
             if (hwQ8 <= 0 || hhQ8 <= 0) continue;
             int dsf = (H << 12) / zq8;        /* Q12(H) / (OTZ << 2)          */
