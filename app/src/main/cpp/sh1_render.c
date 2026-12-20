@@ -1640,6 +1640,32 @@ static void rain_blit_splash_tri(Frame *fb,
     int maxx = x0 > x1 ? (x0 > x2 ? x0 : x2) : (x1 > x2 ? x1 : x2);
     int miny = y0 < y1 ? (y0 < y2 ? y0 : y2) : (y1 < y2 ? y1 : y2);
     int maxy = y0 > y1 ? (y0 > y2 ? y0 : y2) : (y1 > y2 ? y1 : y2);
+    /* W130: THE GPU PRIMITIVE SIZE LIMITS (the W76-a5 law the mesh
+     * raster_tri and fire_blit_tri carry — gpu_sw_backend.cpp:452-455,
+     * the constants gpu_types.h:16 MAX_PRIMITIVE_WIDTH/HEIGHT): an
+     * OVERSIZED triangle is DROPPED, not clipped — the console draws
+     * NOTHING where a cropped-blit render paints (the drop is swan-
+     * station's own `return;' at gpu_sw_backend.cpp:456-458; drawing-
+     * area clipping is the SEPARATE span law, DrawSpan :370-382, which
+     * the bbox clamp below implements — vertices outside the drawing
+     * area are CLIPPED per span, primitives LARGER than 1024x512 are
+     * dropped whole). Same per-TRIANGLE granularity as the GPU: the
+     * FT4 walks (v0,v1,v2)+(v2,v1,v3), each DrawTriangle call runs
+     * its own size test. In ENGINE pixels on the UNCLAMPED corner set
+     * (fb px / the engine scale — the PR #557 fx_tri_gpu_oversize form,
+     * consistent with the w129 water-blitter law).                              */
+    {
+        const float sX = (float)fb->w / 320.0f;
+        const float sY = (float)fb->h / 224.0f;
+        const float ex0 = (float)x0 / sX, ex1 = (float)x1 / sX,
+                    ex2 = (float)x2 / sX;
+        const float eyT = (float)miny / sY, eyB = (float)maxy / sY;
+        if (fabsf(ex1 - ex0) >= (float)GPU_MAX_PRIMITIVE_WIDTH ||
+            fabsf(ex2 - ex1) >= (float)GPU_MAX_PRIMITIVE_WIDTH ||
+            fabsf(ex2 - ex0) >= (float)GPU_MAX_PRIMITIVE_WIDTH ||
+            (eyB - eyT) >= (float)GPU_MAX_PRIMITIVE_HEIGHT)
+            return;
+    }
     if (minx < 0) minx = 0;
     if (miny < 0) miny = 0;
     if (maxx >= fb->w) maxx = fb->w - 1;
