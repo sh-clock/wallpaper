@@ -101,8 +101,15 @@ CALL_PATTERNS = {
         r"\bEvent_DisplayMapMsg\(\s*(\w+)\s*,\s*([^,]+?)\s*,"),
     "setstate": re.compile(
         r"Event_CharaAnimCmdExecute\(\s*CharaAnimCmd_SetState\s*,\s*"
-        r"&?(PLAYER_CHARA\(\)|NPC_CHARA\(\s*\d+\s*\)|"
+        r"&?([^,()]+?|PLAYER_CHARA\(\)|NPC_CHARA\(\s*\d+\s*\)|"
         r"g_SysWork\.npcs(?:\[\s*\d*\s*\])?)\s*,\s*(-?\w+)\s*,"),
+    # W134-A7: the widened target accepts the fn-local macro aliases
+    # (#define cybilChara NPC_CHARA(0) — map0_s01_events.c:151, and
+    # the s_SubCharacter* locals: `player = &PLAYER_CHARA();`
+    # map6_s04_2.c:2348) — resolved by collect_chara_aliases below; the
+    # 26 dropped rows (CAFE's 9 Cybil NPC0 states, CHRC's 5 Dahlia,
+    # AQSH1's 5 + AQRM-p2's 3 Cybil, HSPTL6's 4 Lisa) were A3-RC5's
+    # own gap.
     "spawn": re.compile(r"Chara_Spawn\(([^;]*?)\)\s*;"),
     "load": re.compile(r"Chara_Load\(([^;]*?)\)\s*;"),
     "fsimg": re.compile(r"Chara_FsImageCalc\(([^;]*?)\)\s*;"),
@@ -126,6 +133,17 @@ CALL_PATTERNS = {
         r"Event_ScreenFadeCmd\(\s*([\w]+)\s*,\s*(\w+)\s*,\s*([^,]*),\s*([^,]*),\s*"
         r"(\w+)\s*\)"),
     "crossfade": re.compile(r"\bBgm_CrossfadeToTrack\(\s*([\w]+)\s*\)"),
+    # W135-A6: the ending family's second Bgm row class — Bgm_NewSongPlay
+    # (bgm_utils.c:14-22: the IMMEDIATE Sd_BgmSet when the target is not
+    # the active song — no fade, no mute-request dance; LAST3 case 21's
+    # Track40, map7_s03_3.c:6262) — the crossfade regex never matched it.
+    "newSong": re.compile(r"\bBgm_NewSongPlay\(\s*([\w]+)\s*\)"),
+    # W135-A6: the PAD VIBRATION — Vibration_Rumble() = Vibration_
+    # PlayStrength(VibScriptIdx_Rumble, 0xA0) (vibration.c:252-256). The
+    # four ending sites sit PRE-SWITCH under a step-window guard
+    # (map7_s03_3.c:6608/:7087/:7268/:7675) — the range parses from the
+    # guard; the port has no pad, so the row fires as the traced event.
+    "rumble": re.compile(r"\bVibration_Rumble\(\s*\)"),
     # W122-A4: the END marker — SysWork_StateStepReset() sets
     # sysStateSteps[0] = NO_VALUE (game.h:506-514) so the next tick
     # runs the switch's DEFAULT clause (the cutscene exit).
@@ -187,12 +205,13 @@ CALL_PATTERNS = {
     # status; PlayOnce => End iff keyframeIdx == endKeyframeIdx).
     "playtoend": re.compile(
         r"Event_CharaAnimPlayToEnd\(\s*&?(PLAYER_CHARA\(\)|"
-        r"NPC_CHARA\(\s*\d+\s*\)|g_SysWork\.npcs(?:\[\s*\d*\s*\])?)"
+        r"NPC_CHARA\(\s*\d+\s*\)|g_SysWork\.npcs(?:\[\s*\d*\s*\])?"
+        r"|[^,()]+?)"
         r"\s*,\s*(-?\w+)\s*\)"),
     "awaitAnim": re.compile(
         r"Event_CharaAnimCmdExecute\(\s*CharaAnimCmd_AwaitAnimEnd\s*,"
         r"\s*&?(PLAYER_CHARA\(\)|NPC_CHARA\(\s*\d+\s*\)|"
-        r"g_SysWork\.npcs(?:\[\s*\d*\s*\])?)\s*,"),
+        r"g_SysWork\.npcs(?:\[\s*\d*\s*\])?|[^,()]+?)\s*,"),
     # W127/F11: THE DIRECT TIMER WRITE — `g_Cutscene_Timer = Q12(21.0f)`
     # (map7_s01_2.c:296, NURSE1 case 8) / `g_Cutscene_Timer3 =
     # Q12(96.0f)` (map4_s01_2.c:826, AQRM fn2 case 0): the case body's
@@ -201,7 +220,101 @@ CALL_PATTERNS = {
     # timer value; ~2 s of drift otherwise).
     "timerSet": re.compile(
         r"\b(g_Cutscene_Timer\w*)\s*=\s*Q12\(\s*([\-\d.]+)f?\s*\)"),
+    # W134-A7: the NO_VALUE timer write (`g_Cutscene_Timer = NO_VALUE` —
+    # the DMS-sampling OFF window: UFO1 case 0 map1_s03.c:1482, AMUSE2
+    # case 43 map6_s04_2.c:3014, PARK-death :2385) — A1 D-10's missing
+    # class; the walk must see the off-window as a timerSet row too.
+    "timerSetNV": re.compile(
+        r"\b(g_Cutscene_Timer\w*)\s*=\s*NO_VALUE\b"),
+    # W134-A7 (A6 root cause 2 — "the Incubator model never loads"):
+    # the map7_s03-local model-load family the Chara_* patterns miss —
+    # func_800E9260(charaId, animDataIdx) = Fs_CharaAnimDataAlloc +
+    # WorldGfx_CharaLoad (map7_s03_3.c:8033-8070); func_800E9444
+    # (charaId, chara*) = the slot spawn (bzero + model.charaId,
+    # :8078-8085); func_800E94C0/94F4 = the CHARA_FILE_INFOS
+    # animFileIdx rewrite to the 4 *_LAST files and back (:8102-8140);
+    # func_800E9490 = the slot despawn (model.charaId = Chara_None,
+    # :8087-8090).
+    "modelLoad9260": re.compile(
+        r"\bfunc_800E9260\(\s*(\w+)\s*,\s*([\-\w]+)\s*\)"),
+    "slotSpawn9444": re.compile(
+        r"\bfunc_800E9444\(\s*(\w+)\s*,\s*&?([^;]*?)\s*\)\s*;"),
+    "anmSwap94C0": re.compile(r"\bfunc_800E94C0\(\s*\)"),
+    "anmRestore94F4": re.compile(r"\bfunc_800E94F4\(\s*\)"),
+    "slotDespawn9490": re.compile(
+        r"\bfunc_800E9490\(\s*&?([^;]*?)\s*\)\s*;"),
+    # W134-A7: THE DMS FILE LOAD SITES — every Fs_QueueStartRead
+    # (FILE_ANIM_*_DMS, BUFFER) in the driver fns (the A1 §1.11 buffer
+    # map: which DMS rides which buffer, and the mid-cutscene container
+    # swaps — AMUSE2B at map6_s04_2.c:3018, the ending family's loads).
+    "dmsLoad": re.compile(
+        r"\bFs_QueueStartRead\(\s*(FILE_ANIM_\w+_DMS)\s*,\s*(\w+)\s*\)"),
+    # W134-A7 (A6 E3 — the Cybil prelude's white-noise overlay flag):
+    # D_800EDA04 = 0/1 (func_800E3F30 case 0/15, map7_s03_3.c:5683/
+    # :5815) — the static overlay the prelude draws per-tick.
+    "fxFlag": re.compile(r"\b(D_800EDA04)\s*=\s*([01])\s*;"),
+    # W134-A7: THE OUTER-MACHINE FLOW WRITES — D_800F4805++ / = N /
+    # += N (the ending dispatch's own state transitions: the boot's
+    # increment at map7_s03_3.c:5322, the skip's `= 5` at :5263, the
+    # NO_VALUE end at :538+). Only the chain fns carry these.
+    "machineSet": re.compile(
+        r"^D_800F4805\s*(\+\+|\+=\s*\d+|=\s*[\wA-Za-z0-9_]+)\s*;"),
+    # W134-A7 (A6 E4 — the live-DMS container hand-off): the
+    # D_800F4806 selector writes — which FS buffer the shared sampler
+    # Map_CutsceneObjectsUpdate reads via D_800ED230[D_800F4806]
+    # (map7_s03_3.c:5193-5254; =0 -> FS_BUFFER_20, =1 -> FS_BUFFER_18).
+    # Every mid-fn container flip (E514C :6125, E62CC :6617, E787C
+    # :7283/:7396/:7438/:7483/:7538, E86BC :7692/:7721, E8D20 :7893)
+    # is a row.
+    "dmsIndex": re.compile(
+        r"^D_800F4806\s*=\s*(\w+)\s*;"),
+    # W135-A2 (A5 D5/D6): THE DRIVER-SCRIPTED CAMERA ROWS. The decomp
+    # wraps the long arg lists across 2-4 lines — sweep_driver PRE-JOINS
+    # those calls (join_multiline_calls below) so these single-line
+    # patterns see the whole call. THE LAWS:
+    #   Event_CameraPositionSet(pos, offX, offY, offZ, accelXz, accelY,
+    #       speedXzMax, speedYMax, warp) (events_util.c:582-646) — the
+    #       target = (pos != NULL ? pos + off : off), then
+    #       vcUserCamTarget(&target, &params, warp); the 0 accel/speed
+    #       args install cam_mv_prm_user {10,3,6,2};
+    #   Event_CameraLookAtSet (events_util.c:648-713) — the watch twin
+    #       through vcUserWatchTarget (also clears VC_VISIBLE_CHARA_F);
+    #   the DIRECT vcUserCamTarget/vcUserWatchTarget forms (vc_main.c:
+    #       200-220/:178-198) — the DMS-feed tails (the
+    #       &g_Cutscene_Camera*Target, NULL, true post-switch pairs,
+    #       map0_s00_2.c:231-232) + the scripted ones;
+    #   Vc_SetLookAtMatFromBoneCoord(boneCoord, rotOffset, camPos)
+    #       (vc_main.c:149-162) — the 5 bone-camera shots: arms
+    #       vcWork.updateLookAtMat, composes the head-bone world
+    #       matrix, multiplies the rotOffset matrix (SVECTOR3_Zero ->
+    #       identity at all 5 sites), REPLACES the translation with the
+    #       scripted position (Q12_TO_Q8);
+    #   the UFO3 world shift (A5 D4): the g_Cutscene_Camera*Target.vx
+    #       -= Q12(20.0f) writes INSIDE the DMS feed (map5_s01.c:1048-
+    #       1049) + the actor twin PLAYER_CHARA().position.vx -=
+    #       Q12(20.0f) (:1044) — the whole UFO3 cutscene sits +20 m off
+    #       in X without them.
+    "camPosSet": re.compile(
+        r"\bEvent_CameraPositionSet\s*\((.*)\)\s*;"),
+    "camLookSet": re.compile(
+        r"\bEvent_CameraLookAtSet\s*\((.*)\)\s*;"),
+    "vcUserCam": re.compile(r"\bvcUserCamTarget\s*\((.*)\)\s*;"),
+    "vcUserWatch": re.compile(r"\bvcUserWatchTarget\s*\((.*)\)\s*;"),
+    "boneCam": re.compile(
+        r"\bVc_SetLookAtMatFromBoneCoord\s*\((.*)\)\s*;"),
+    "lookAtPointAlt": re.compile(
+        r"\bVc_UpdateLookAtPointSetAlt\s*\(\s*\)\s*;"),
+    "camShift": re.compile(
+        r"\b(PLAYER_CHARA\(\)\.position|g_Cutscene_CameraPositionTarget|"
+        r"g_Cutscene_CameraLookAtTarget)\.v([xyz])\s*([+\-])=\s*"
+        r"Q12\(([\d.]+)f?\)\s*;"),
 }
+
+# the multi-line camera-call opener (the join key, join_multiline_calls)
+CAM_CALL_OPEN = re.compile(
+    r"\b(Event_CameraPositionSet|Event_CameraLookAtSet|"
+    r"Vc_SetLookAtMatFromBoneCoord|vcUserCamTarget|vcUserWatchTarget)"
+    r"\s*\(")
 
 CASE_LABEL = re.compile(r"(?:case\s+([-\w]+)|default)\s*:")
 SWITCH = re.compile(r"\bswitch\s*\(")
@@ -267,6 +380,103 @@ def parse_lit(tok):
         v = int(m.group(1), 16)
         return v / 4096.0, v, raw
     return None, None, raw
+
+
+# ------------------------------------------------------------ W135-A2 --
+def join_multiline_calls(body):
+    """collapse the multi-line camera calls into single (lineno, line)
+    entries — the decomp wraps the long Event_Camera*Set /
+    Vc_SetLookAtMatFromBoneCoord arg lists across 2-4 lines (e.g.
+    map1_s03.c:715-718). ONLY joins while the swallowed lines carry no
+    braces / case / switch / if tokens (pure call args), so the
+    sweep_cases case-attribution walk is unaffected (the joined entry
+    sits at the call's own line, inside its own case)."""
+    out, i, n = [], 0, len(body)
+    while i < n:
+        lineno, raw = body[i]
+        line = raw.strip()
+        if CAM_CALL_OPEN.search(line) and ";" not in line:
+            joined, j = line, i
+            while j + 1 < n and ";" not in joined and j - i < 12:
+                nxt = body[j + 1][1].strip()
+                if re.search(r"[{}]|case\s|switch\s|if\s*\(", nxt):
+                    break          # unsafe — keep the raw line form
+                joined += " " + nxt
+                j += 1
+            if ";" in joined:
+                out.append((lineno, joined))
+                i = j + 1
+                continue
+        out.append((lineno, raw))
+        i += 1
+    return out
+
+
+def parse_q12_vector3(raw):
+    """'Q12_VECTOR3(-13.91f, -11.5f, 22.11f)' -> [q12 x3] (the engine's
+    Q12_VECTOR3 = VECTOR3(Q12(x), Q12(y), Q12(z)), math.h:31-32 — the
+    Q12 macro is the TRUNCATING TO_FIXED cast, q12_of's law; the args
+    are BARE float literals, not Q12(...) wrappers). None when the arg
+    is not the literal form."""
+    m = re.match(r"^&?Q12_VECTOR3\s*\(([^)]*)\)$", raw.strip())
+    if not m:
+        return None
+    vals = split_args(m.group(1))
+    if len(vals) != 3:
+        return None
+    out = []
+    for v in vals:
+        try:
+            out.append(q12_of(float(v.rstrip("f"))))
+        except ValueError:
+            out.append(v)
+    return out
+
+
+def collect_vec_locals(body):
+    """the fn's VECTOR3 locals: name -> {axis: q12-or-None} from the
+    `local.vx = Q12(...)` assignments (the Event_Camera*Set &local form
+    resolves through these — map5_s01.c:703-709's camPos/canLookAt). A
+    non-literal RHS (D_800E1F88[i].vx, Math_Sin(...)) records None — the
+    site stays dynamic (the honest data)."""
+    out = {}
+    for _lineno, ln in body:
+        for ax in ("vx", "vy", "vz"):
+            m = re.match(r"\s*(\w+)\.%s\s*=\s*(.+?)\s*;" % ax, ln)
+            if m:
+                _v, q, _r = parse_lit(m.group(2))
+                out.setdefault(m.group(1), {})[ax] = q
+    return out
+
+
+def collect_macro_vec3(text):
+    """the fn-local `#define NAME Q12_VECTOR3(x, y, z)` forms (the UFO4
+    driver's UNK_POS, map6_s01_2.c:682) -> {NAME: [q12 x3]}."""
+    out = {}
+    for m in re.finditer(r"#define\s+(\w+)\s+Q12_VECTOR3\s*\(([^)]*)\)",
+                         text):
+        vals = split_args(m.group(2))
+        if len(vals) != 3:
+            continue
+        row = []
+        for v in vals:
+            try:
+                row.append(q12_of(float(v.rstrip("f"))))
+            except ValueError:
+                row.append(None)
+        out[m.group(1)] = row
+    return out
+
+
+def cam_warp_arg(tok):
+    """the warp literal: 'true'/'false'/'0'/'1' -> 1/0; anything else
+    (a variable: g_WarpCamera, warpCamera, D_800E62D0 == 0) -> -1 + raw."""
+    t = tok.strip()
+    if t in ("true", "1"):
+        return 1, t
+    if t in ("false", "0"):
+        return 0, t
+    return -1, t
 
 
 # ------------------------------------------------------------ syms --
@@ -353,6 +563,10 @@ def find_function(text, fname):
 
 STATE_STEP_EXPR = re.compile(
     r"^g_SysWork\.sysStateSteps\[\d+\]$")
+# W134-A7: the master-chain's OUTER machine — the map7_s03 ending
+# dispatch on D_800F4805 (map7_s03_3.c:5268, NOT sysStateSteps; the
+# sub-drivers it calls switch on sysStateSteps[0] themselves).
+OUTER_STATE_EXPR = re.compile(r"^D_800F4805$")
 SWITCH_CALL = re.compile(r"\bswitch\s*\((.+?)\)")
 
 
@@ -426,7 +640,7 @@ def load_sfx_enum(decomp):
     return parse_enums(open(p).read())
 
 
-def sweep_cases(body, enums=None):
+def sweep_cases(body, enums=None, state_res=(STATE_STEP_EXPR,)):
     """walk the function body with a switch/case stack; yield
     (lineno, line, step) where `step` is the active STATE-STEP case label:
     the case label of the INNERMOST open switch that switches on
@@ -445,6 +659,14 @@ def sweep_cases(body, enums=None):
     (CAFE case 12's `if (g_Cutscene_Timer == Q12(48.0f) && D_800DE251
     == 2) -> StateStepSet(0, 13)`, map0_s01_events.c:239-243) are
     conditional on engine state the walk may not carry.
+
+    W134-A7: `state_res` parameterizes WHICH switch expressions count
+    as "the step" — the default is the driver's sysStateSteps[0]; the
+    master-chain sweep passes the OUTER machine D_800F4805 (the ending
+    dispatch, map7_s03_3.c:5268 — the chain fns' switch is NOT on
+    sysStateSteps). Multiple expressions: the innermost matching open
+    switch wins (a chain fn's own D_800F4805 switch is the only one in
+    the corpus).
     """
     out = []
     depth = 0
@@ -496,8 +718,10 @@ def sweep_cases(body, enums=None):
             pending_if = None
         cur = None
         for entry in stack:                         # innermost state switch
-            if STATE_STEP_EXPR.match(entry[0]):
-                cur = entry[1]
+            for pat in state_res:
+                if pat.match(entry[0]):
+                    cur = entry[1]
+                    break
         guard = guard_stack[-1][0] if guard_stack else None
         out.append((lineno, line, cur, guard))
         depth += opens - closes
@@ -513,6 +737,451 @@ def step_label(case_val):
     if case_val is None:
         return -2                    # before the switch (init block)
     return case_val
+
+
+# W135-A1: THE SKIP GATE — the pre-switch Pad_ButtonClickedBind(skip)
+# block, 31 driver functions (the A1 census, PoC/docs/cutscene_map/
+# A1_driver_states.md §2.4 "Skip gates"; CUTSCENE_LOADER_DESIGN.md's
+# honest NOT-PORTED item 5 remainder). The engine's own position: the
+# block runs EVERY tick BEFORE the switch (map7_s01_2.c:223-227 NURSE1
+# `if (Pad_ButtonClickedBind(skip) && steps[0] >= 4 && steps[0] <= 20)
+# SysWork_StateStepSet(0, 22)`; map0_s00_2.c:95-102 OPEN `steps >= 3 &&
+# < 13 -> skip = true; SysWork_StateStepReset()` — the RESET form rides
+# the same pre-switch position, plus the skip bool steering the default
+# clause's unfreeze variant, map0_s00_2.c:199-215).
+# THE FORMS (the decomp census — every gate verified in the corpus):
+#   action "set"    — SysWork_StateStepSet(0, N)          (26 fns)
+#   action "reset"  — SysWork_StateStepReset()            (OPEN + the
+#                     PARK confrontation, map6_s04_2.c:2021-2025)
+#   action "setraw"  — g_SysWork.sysStateSteps[0] = N      (SQSU,
+#                     map4_s01_2.c:1148-1153 `SD_Call(19); ... =
+#                     EventState_Skip`)
+# The side rows: SD_Call(19)/SD_Call(0x13) (the XA stop — SQSU :1148,
+# HIDDEN1 map7_s02_2.c:1801-1804 `SD_Call(0x13)`), the savegame/
+# helper/flag-var writes (HSPTL2's EventFlag_297, map3_s06_2.c:128-131;
+# LOCKER's `if (steps < 4) D_800DD598 = 1`, map1_s01.c:824-835; AMUSE2's
+# func_800E01F4(), map6_s04_2.c:2740-2743), and the nested step
+# exclusions (AMUSE1 `steps != 20 && != 22`, map6_s04_2.c:2440-2448).
+# The enum tokens resolve through the FN-LOCAL typedef enums only (the
+# file-global parse_enums picks the LAST same-name enum in the file —
+# PARK's fn-local `EventState_Skip = 3` lost to map6_s04_2.c's later
+# `= 28`, the stale-key bug this pass fixes for the pad-skip class).
+PAD_SKIP_RE = re.compile(r"Pad_ButtonClickedBind\(\s*skip\s*\)")
+STEP_RANGE_RE = re.compile(
+    r"g_SysWork\.sysStateSteps\[0\]\s*(>=|<=|==|>|<)\s*([\w]+)")
+SKIP_SET_RE = re.compile(
+    r"\b(?:SysWork_StateStepSet|Event_SysStateStepSet)\(\s*0\s*,\s*"
+    r"([^),]+?)\s*\)")
+SKIP_SETRAW_RE = re.compile(
+    r"g_SysWork\.sysStateSteps\[0\]\s*=\s*([-\w]+)\s*;")
+SKIP_RESET_RE = re.compile(r"\bSysWork_StateStepReset\s*\(\s*\)")
+SKIP_SD_RE = re.compile(r"\bSD_Call\s*\(\s*(0x[0-9A-Fa-f]+|\d+)\s*\)")
+
+
+def _resolve_step_tok(tok, fn_enums):
+    """an enum token / int -> int, through the FN-LOCAL enums only."""
+    tok = tok.strip()
+    try:
+        return int(tok, 0)
+    except ValueError:
+        return fn_enums.get(tok)
+
+
+def sweep_skip_gates(body, fn_enums, fn):
+    """the pre-switch Pad_ButtonClickedBind(skip) blocks of ONE driver fn.
+
+    Returns the skipGate rows (empty = the fn carries no gate): each
+    {kind: "skipGate", step: -2, action, target, stepLo, stepHi,
+    loStrict, hiStrict, excl[], side rows, guard, cite}. The step range
+    is the engine's verbatim [lo..hi] window on sysStateSteps[0] with
+    the strictness the guard's operators carry (>= / > / <= / < / ==)."""
+    rows = []
+    lines = [(no, l.strip()) for no, l in body]
+    i = 0
+    while i < len(lines):
+        lineno, line = lines[i]
+        if not PAD_SKIP_RE.search(line) or "if" not in line:
+            i += 1
+            continue
+        # the guard text: this line + the continuation lines until '{'
+        guard = line
+        j = i
+        while "{" not in guard and j + 1 < len(lines):
+            j += 1
+            guard += " " + lines[j][1]
+        # the action block: the lines inside the OUTER { ... } of the
+        # gate (LOCKER's nested `if (steps < 4) { D_800DD598 = 1; }` and
+        # AMUSE1's `if (steps != 20 && != 22) { ... }` nest INSIDE it —
+        # map1_s01.c:824-835 / map6_s04_2.c:2440-2448)
+        act, k = [], j
+        depth = guard.count("{") - guard.count("}")
+        while k + 1 < len(lines):
+            k += 1
+            s = lines[k][1]
+            depth += s.count("{") - s.count("}")
+            if depth <= 0:
+                break
+            act.append(s)
+        guard_flat = " ".join(guard.split())
+        # the step-range window on sysStateSteps[0]
+        lo = hi = None
+        lo_strict = hi_strict = 0
+        for m in STEP_RANGE_RE.finditer(guard_flat):
+            op, tok = m.group(1), m.group(2)
+            v = _resolve_step_tok(tok, fn_enums)
+            if v is None:
+                continue
+            if op in (">", ">="):
+                lo, lo_strict = v, 1 if op == ">" else 0
+            elif op in ("<", "<="):
+                hi, hi_strict = v, 1 if op == "<" else 0
+            elif op == "==":
+                lo = hi = v
+        if lo is None and hi is None:
+            # the master's outer-machine form (D_800F4805 — func_800E3390,
+            # map7_s03_3.c:5260-5266): NOT a sysStateSteps gate; it rides
+            # the chain's own skip field (chain.skip) — skipped here.
+            i = k + 1
+            continue
+        # the nested step exclusions (AMUSE1's `!= 20 && != 22` sits in
+        # the ACTION's nested if — the guard flat + the action flat both
+        # scanned; map6_s04_2.c:2440-2448)
+        excl = []
+        for m in re.finditer(
+                r"g_SysWork\.sysStateSteps\[0\]\s*!=\s*([\w]+)",
+                guard_flat + " ; " + " ; ".join(act)):
+            v = _resolve_step_tok(m.group(1), fn_enums)
+            if v is not None:
+                excl.append(v)
+        # the action + the side rows inside the block
+        action, target, target_raw = None, None, None
+        xa_stop, sides, skip_bool = 0, [], 0
+        act_flat = " ; ".join(act)
+        for s in act:
+            ms = SKIP_SD_RE.search(s)
+            if ms and int(ms.group(1), 0) in (19, 0x13):
+                xa_stop = 1       # SD_Call(19) / SD_Call(0x13) = the XA stop
+            if re.search(r"\bskip\s*=\s*true\b", s):
+                skip_bool = 1     # OPEN's bool steering the default clause
+            if "Savegame_EventFlagSet" in s or "Savegame_EventFlagClear" in s:
+                mm = re.search(r"(Savegame_EventFlag(?:Set|Clear))\("
+                               r"\s*(\w+)\s*\)", s)
+                sides.append({"class": "savegame",
+                             "call": (mm.group(1) + "(" + mm.group(2) + ")")
+                             if mm else s.strip()})
+            elif re.search(r"^\w+\s*=\s*[\d\w]", s) and \
+                    "g_SysWork.sysStateSteps" not in s and "skip =" not in s:
+                mm = re.match(r"(\w+)\s*=\s*([^;]+);", s)
+                if mm and not mm.group(1).startswith(("Event_", "SysWork_")):
+                    sides.append({"class": "flagVar",
+                                  "call": s.strip()})
+            elif re.search(r"^func_\w+\(\);?", s):
+                sides.append({"class": "helper", "call": s.strip()})
+        m = SKIP_RESET_RE.search(act_flat)
+        if m:
+            action, target = "reset", -1
+        else:
+            m = SKIP_SET_RE.search(act_flat)
+            if m:
+                action, target_raw = "set", m.group(1)
+            else:
+                m = SKIP_SETRAW_RE.search(act_flat)
+                if m:
+                    action, target_raw = "setraw", m.group(1)
+            if target_raw is not None:
+                target = _resolve_step_tok(target_raw, fn_enums)
+                if target is None:
+                    target = -3          # unresolved — carried raw
+        if action is None:
+            i = k + 1
+            continue
+        rows.append({
+            "kind": "skipGate", "step": -2, "fn": fn,
+            "line": lineno,
+            "action": action, "target": target, "targetRaw": target_raw,
+            "stepLo": lo, "stepHi": hi,
+            "loStrict": lo_strict, "hiStrict": hi_strict,
+            "excl": excl, "xaStop": xa_stop, "skipBool": skip_bool,
+            "sides": sides, "guard": guard_flat,
+            "cite": None,      # the caller adds the overlay-scoped cite
+        })
+        i = k + 1
+    return rows
+
+# ------------------------------------------------- W135-A2 camera rows --
+def _cam_set_row(kind, step, args, vec_locals, cite, fn, guard):
+    """one Event_CameraPositionSet/LookAtSet row — the wrapper law
+    (events_util.c:582-713): target = (pos != NULL ? pos + off : off),
+    then vcUserCamTarget/vcUserWatchTarget(&target, &params, warp). The
+    constants resolve through: NULL + literal offsets (the PARK form,
+    map6_s04_2.c:2175-2176), the &local VECTOR3s (collect_vec_locals —
+    the &camPos + zero-offset form). A non-literal records dynamic=True
+    with the RAW argument text (the honest data — e.g. AMUSE1's orbit:
+    FP_FROM(Math_Sin(D_800ED5B6) * Q12(5.2f), Q12_SHIFT) + Q12(20.0f))."""
+    if len(args) < 9:
+        return {"kind": kind, "step": step, "malformed": True,
+                "cite": cite, "fn": fn}
+    pos_tok, offs = args[0], args[1:4]
+    prms = args[4:8]
+    warp, warp_raw = cam_warp_arg(args[8])
+    pos_q = [None, None, None]
+    pos_ref = None
+    is_const = True
+    m = re.match(r"^&(\w+)$", pos_tok.strip())
+    if m:
+        pos_ref = m.group(1)
+        comps = vec_locals.get(pos_ref) or {}
+        pos_q = [comps.get(ax) for ax in ("vx", "vy", "vz")]
+    elif pos_tok.strip() != "NULL":
+        pos_ref = pos_tok            # a non-local expression (runtime)
+        pos_q = [None, None, None]
+    off_q, off_raw = [], []
+    for a in offs:
+        _v, q, raw = parse_lit(a)
+        off_q.append(q)
+        off_raw.append(raw)
+    tgt_q = []
+    for i in range(3):
+        pv, ov = pos_q[i], off_q[i]
+        if pv is not None and ov is not None:
+            tgt_q.append(pv + ov)
+        elif pos_tok.strip() == "NULL" and ov is not None:
+            tgt_q.append(ov)
+        else:
+            tgt_q.append(None)
+            is_const = False
+    prm_q = []
+    for a in prms:
+        _v, q, raw = parse_lit(a)
+        prm_q.append(q if q is not None else None)
+    if guard is not None:
+        pass    # the guard rides the row verbatim (like the other kinds)
+    row = {"kind": kind, "step": step, "warp": warp, "warpRaw": warp_raw,
+           "posQ12": tgt_q, "offQ12": off_q, "offRaw": off_raw,
+           "prmQ12": prm_q, "isConst": bool(is_const),
+           "cite": cite, "fn": fn}
+    if pos_ref:
+        row["posRef"] = pos_ref
+    if guard is not None:
+        row["guard"] = guard
+    if not is_const:
+        row["dynamic"] = True
+    return row
+
+
+def _vc_user_row(kind, step, args, cite, fn):
+    """one direct vcUserCamTarget/vcUserWatchTarget row. The DMS-feed
+    form (&g_Cutscene_Camera*Target/g_Camera*Target, NULL, true — the
+    post-switch tail, map0_s00_2.c:231-232) marks the fn's feed (feed=1);
+    every other form (the scripted locals/variables) stays the honest
+    data (feed=0 — the replayable ones in the corpus are only the feed
+    tails; the scripted direct forms live in non-corpus fns)."""
+    if len(args) < 3:
+        return {"kind": kind, "step": step, "malformed": True,
+                "cite": cite, "fn": fn}
+    tgt = args[0].strip()
+    warp, warp_raw = cam_warp_arg(args[2])
+    feed = bool(re.match(
+        r"^&g_(Cutscene_)?Camera(Position|LookAt)(Target)?$", tgt))
+    return {"kind": kind, "step": step, "tgt": tgt, "warp": warp,
+            "warpRaw": warp_raw, "feed": feed, "cite": cite, "fn": fn}
+
+
+def _bone_cam_row(step, args, vec_macros, cite, fn, guard):
+    """one Vc_SetLookAtMatFromBoneCoord row (vc_main.c:149-162): the
+    bone (g_SysWork.playerBoneCoords[HarryBone_Head] — bone idx 2,
+    harry.h:83), the rotOffset (SVECTOR3_Zero/SVECTOR_Zero — the identity
+    multiply at all 5 sites), the pinned camPos (the Q12_VECTOR3
+    literal / the fn-local #define macro — UFO4's UNK_POS)."""
+    if len(args) < 3:
+        return {"kind": "boneCam", "step": step, "malformed": True,
+                "cite": cite, "fn": fn}
+    bone_tok, rot_tok, pos_tok = (a.strip() for a in args[:3])
+    bone_idx = 2 if "HarryBone_Head" in bone_tok else None
+    cam_q = parse_q12_vector3(pos_tok)
+    if cam_q is None:
+        m = re.match(r"^&(\w+)$", pos_tok)
+        if m and m.group(1) in vec_macros:
+            cam_q = vec_macros[m.group(1)]
+            pos_tok = "#define %s Q12_VECTOR3(...)" % m.group(1)
+    is_const = cam_q is not None and all(v is not None for v in (cam_q or []))
+    row = {"kind": "boneCam", "step": step, "bone": bone_idx,
+           "boneRaw": bone_tok, "rotRaw": rot_tok,
+           "posQ12": cam_q, "isConst": bool(is_const),
+           "cite": cite, "fn": fn}
+    if guard is not None:
+        row["guard"] = guard
+    if not is_const:
+        row["dynamic"] = True
+    return row
+
+
+# ------------------------------------------------- W135-A2: the census --
+CAM_CENSUS_PAT = re.compile(
+    r"\b(Event_CameraPositionSet|Event_CameraLookAtSet|vcUserCamTarget|"
+    r"vcUserWatchTarget|Vc_SetLookAtMatFromBoneCoord|"
+    r"Vc_UpdateLookAtPointSetAlt)\s*\(")
+
+
+def _file_functions(body):
+    """(name, firstIdx, lastIdx, firstLine, lastLine) of the fn
+    definitions in a JOINED body list (index spans for slicing + line
+    spans for the census's fn attribution — the joined body's indices
+    drift from the file linenos wherever a multi-line call collapsed)."""
+    out, i, n = [], 0, len(body)
+    while i < n:
+        m = re.match(r"^[\w \*]*?(\w+)\s*\(", body[i][1])
+        if m and not body[i][1].strip().endswith(";") and \
+                not re.match(r"^(if|for|while|switch|return|else)$",
+                             m.group(1)):
+            depth, started = 0, False
+            for j in range(i, n):
+                for ch in body[j][1]:
+                    if ch == "{":
+                        depth += 1
+                        started = True
+                    elif ch == "}":
+                        depth -= 1
+                if started and depth <= 0 and j > i:
+                    out.append((m.group(1), i, j, body[i][0], body[j][0]))
+                    i = j
+                    break
+        i += 1
+    return out
+
+
+def camera_census(decomp, corpus_fns):
+    """W135-A2: THE GLOBAL CAMERA CENSUS — every Event_Camera*Set /
+    direct vcUser* / Vc_SetLookAtMatFromBoneCoord / Vc_UpdateLookAt-
+    PointSetAlt site in src/maps/ (the A5 D5/D6 walk: the whole 97/94/42
+    site family), each with its containing fn, the case label, the warp
+    class + the constant resolution (the SAME laws the driver sweep
+    uses — _cam_set_row/_vc_user_row/_bone_cam_row). corpus_fns (fn ->
+    [dms,...] from the room_cutscene_table driver specs) flags the
+    DMS-corpus fns — the rows the port's walk replays; the rest is the
+    non-DMS room-event scripted cutscenes (map1_s02's camera script, the
+    map0_s00 alley family, func_800EBF70's map-reading shot) the PoC
+    cannot boot (no DMS file) — the honest tail."""
+    sites = []
+    maps_root = os.path.join(decomp, "src", "maps")
+    for root, _dirs, files in os.walk(maps_root):
+        for f in sorted(files):
+            if not f.endswith(".c"):
+                continue
+            path = os.path.join(root, f)
+            rel = os.path.relpath(path, decomp)
+            text = open(path).read()
+            body = join_multiline_calls(
+                [(i + 1, ln) for i, ln in enumerate(text.splitlines())])
+            fns = _file_functions(body)
+            fn_text_locals = {}
+            for (fname, fi, fj, _fl, _ll) in fns:
+                fn_text_locals[fname] = (
+                    collect_vec_locals(body[fi:fj + 1]),
+                    collect_macro_vec3("\n".join(
+                        ln for _no, ln in body[fi:fj + 1])))
+            for idx, (lineno, line) in enumerate(body):
+                m = CAM_CENSUS_PAT.search(line)
+                if not m:
+                    continue
+                fn = None
+                for (fname, _fi, _fj, fl, ll) in fns:
+                    if fl <= lineno <= ll:
+                        fn = fname
+                        break
+                case = None
+                for pi in range(idx - 1, -1, -1):
+                    cm = re.match(
+                        r"\s*(?:case\s+([-\w]+)|default)\s*:",
+                        body[pi][1])
+                    if cm:
+                        lbl = cm.group(1) or "default"
+                        try:
+                            case = int(lbl, 0)
+                        except ValueError:
+                            case = lbl
+                        break
+                vec_locals, vec_macros = fn_text_locals.get(
+                    fn, ({}, {}))
+                call = m.group(1)
+                site = {"file": rel, "line": lineno, "fn": fn,
+                        "case": case, "call": call}
+                cite = "%s:%d (%s)" % (rel, lineno, fn)
+                if call in ("Event_CameraPositionSet",
+                            "Event_CameraLookAtSet"):
+                    am = re.search(r"\b%s\s*\((.*)\)\s*;" % call, line)
+                    args = split_args(am.group(1))
+                    kind = ("camPosSet" if call.endswith("PositionSet")
+                            else "camLookSet")
+                    row = _cam_set_row(kind, case if case is not None else
+                                       -2, args, vec_locals, cite, fn,
+                                       None)
+                    site.update({"warp": row.get("warp"),
+                                 "isConst": row.get("isConst"),
+                                 "posQ12": row.get("posQ12"),
+                                 "offRaw": row.get("offRaw")})
+                elif call in ("vcUserCamTarget", "vcUserWatchTarget"):
+                    am = re.search(r"\b%s\s*\((.*)\)\s*;" % call, line)
+                    args = split_args(am.group(1))
+                    kind = ("targetSet" if call.endswith("CamTarget")
+                            else "watchSet")
+                    row = _vc_user_row(kind, case if case is not None else
+                                       -2, args, cite, fn)
+                    site.update({"warp": row.get("warp"),
+                                 "tgt": row.get("tgt"),
+                                 "feed": row.get("feed")})
+                elif call == "Vc_SetLookAtMatFromBoneCoord":
+                    am = re.search(r"\b%s\s*\((.*)\)\s*;" % call, line)
+                    args = split_args(am.group(1))
+                    row = _bone_cam_row(
+                        case if case is not None else -2, args,
+                        vec_macros, cite, fn, None)
+                    site.update({"bone": row.get("bone"),
+                                 "rotRaw": row.get("rotRaw"),
+                                 "isConst": row.get("isConst"),
+                                 "posQ12": row.get("posQ12")})
+                # Vc_UpdateLookAtPointSetAlt: the bare call — cite only
+                if fn in corpus_fns:
+                    site["dms"] = corpus_fns[fn]
+                sites.append(site)
+    totals = {
+        "posSet": sum(1 for s in sites if s["call"] ==
+                      "Event_CameraPositionSet"),
+        "lookSet": sum(1 for s in sites if s["call"] ==
+                       "Event_CameraLookAtSet"),
+        "targetSet": sum(1 for s in sites if s["call"] ==
+                         "vcUserCamTarget"),
+        "watchSet": sum(1 for s in sites if s["call"] ==
+                        "vcUserWatchTarget"),
+        "boneCam": sum(1 for s in sites if s["call"] ==
+                       "Vc_SetLookAtMatFromBoneCoord"),
+        "lookAtPointAlt": sum(1 for s in sites if s["call"] ==
+                              "Vc_UpdateLookAtPointSetAlt"),
+    }
+    warps = {}
+    for s in sites:
+        w = s.get("warp")
+        if w is not None:
+            key = "%s:%s" % (s["call"],
+                             "true" if w == 1 else ("false" if w == 0
+                                                    else "variable"))
+            warps[key] = warps.get(key, 0) + 1
+    return {"law": ("the A5 D5/D6 census: every driver-scripted camera "
+                    "site in src/maps/ — the kinds (posSet/lookSet = the "
+                    "Event_Camera wrappers events_util.c:582-713, "
+                    "targetSet/watchSet = the direct vcUser* forms "
+                    "vc_main.c:178-220, boneCam = Vc_SetLookAtMatFrom-"
+                    "BoneCoord vc_main.c:149-162, lookAtPointAlt = "
+                    "Vc_UpdateLookAtPointSetAlt vc_util.c:80-83), the "
+                    "warp class (the vcUserCamTarget warp_cam_f — "
+                    "true = the hard-glue, false = the scripted-blend "
+                    "spring family), the case label + the Q12 constant "
+                    "resolution (isConst/posQ12 — the same parsers the "
+                    "driver sweep uses). `dms` = the site's fn is a "
+                    "corpus DMS driver (the rows the port's walk "
+                    "replays); the sites with no dms are the non-DMS "
+                    "room-event scripted cutscenes — the honest tail."),
+           "sites": sites, "totals": totals, "warpClasses": warps}
 
 
 # ------------------------------------------------------ the extraction --
@@ -563,6 +1232,38 @@ class Overlay(object):
             self.inline_arrays[name] = (
                 vals, "src/maps/%s/%s:%d (in-source u16[] literal)"
                 % (self.key.lower(), fname, start_line))
+
+    def _anm_file_table(self, fn):
+        """[(charaId, animFile)] from func_800E94C0/func_800E94F4's own
+        SET_ANIM_FILE_IDX rows (map7_s03_3.c:8102-8140 — the verbatim
+        CHARA_FILE_INFOS animFileIdx rewrites, parsed from the decomp
+        bodies, NOT hand-copied)."""
+        cache_key = "_anm_%s" % fn
+        if cache_key in self.__dict__:
+            return self.__dict__[cache_key]
+        out = []
+        for fname in ("map7_s03_3.c",):
+            text = self.src(fname)
+            if text is None:
+                continue
+            body = find_function(text, fn)
+            if not body:
+                continue
+            for _lineno, line in body:
+                m = re.search(r"SET_ANIM_FILE_IDX\(\s*&CHARA_FILE_INFOS"
+                              r"\[\s*(\w+)\s*\]\s*,\s*(\w+)\s*\)", line)
+                if m:
+                    out.append({"chara": m.group(1), "file": m.group(2)})
+        self.__dict__[cache_key] = out
+        return out
+
+    def anm_last_files(self):
+        """the *_LAST anm-swap table (func_800E94C0)."""
+        return self._anm_file_table("func_800E94C0")
+
+    def anm_base_files(self):
+        """the base-anm restore table (func_800E94F4)."""
+        return self._anm_file_table("func_800E94F4")
 
     def read_u16s(self, va, count):
         off = va - OVERLAY_BASE
@@ -641,19 +1342,40 @@ class Overlay(object):
         return va, nbytes // 2, how, cite
 
 
-def parse_target(t):
+def parse_target(t, aliases=None):
     """'PLAYER_CHARA()' -> ('PLAYER', 0); 'NPC_CHARA(3)' -> ('NPC3', 3).
     W103-A: the storage form too — `g_SysWork.npcs` IS &NPC_CHARA(0)
     (the npcs array's base, npc.h's own typedef; the driver sites use it
     un-ref'd: map7_s02_2.c:468 `g_SysWork.npcs`, map0_s01_events.c:393
     — the sweep dropped those rows whole: NURSE1's s02 twin lost its
-    NPC0 18@17, CAFE lost the Cybil NPC0 5@41)."""
+    NPC0 18@17, CAFE lost the Cybil NPC0 5@41).
+    W134-A7 (A3 RC-5): the fn-local alias forms too — `&cybilChara` /
+    `dahliaChara` / `lisaChara` / `player` resolve through the fn's own
+    `#define cybilChara NPC_CHARA(0)` (map0_s01_events.c:151, with the
+    `&` inside the macro at map4_s01_2.c:361) and the local pointer
+    assignments (`player = &PLAYER_CHARA();` map6_s04_2.c:2348) — the
+    26 SetState rows those aliases hid (CAFE 9, CHRC 5, AQSH1 5,
+    AQRM-p2 3, HSPTL6 4)."""
+    t = t.strip()
+    if t.startswith("&"):
+        t = t[1:]
+    if aliases:
+        # the macro/local alias — resolve to the chara form it names
+        for cand in (t, "&" + t):
+            if cand in aliases:
+                t = aliases[cand].lstrip("&")
+                break
     if t.startswith("PLAYER"):
         return "PLAYER", 0
     m = re.match(r"NPC_CHARA\(\s*(\d+)\s*\)", t)
     if m:
         n = int(m.group(1))
         return "NPC%d" % n, n
+    m = re.match(r"NPC_CHARA\(\s*([A-Za-z_]\w*)\s*\)", t)
+    if m:
+        # the loop-variable form — the master's despawn-ALL loop
+        # (map7_s03_3.c:5381-5384 `for (i...) func_800E9490(&NPC_CHARA(i))`)
+        return "ALL", -2
     m = re.match(r"g_SysWork\.npcs(?:\[\s*(\d*)\s*\])?$", t)
     if m:
         n = int(m.group(1)) if m.group(1) else 0
@@ -661,8 +1383,50 @@ def parse_target(t):
     return t, -1
 
 
-def sweep_driver(ov, fname, fn, enums, sfx_enum):
-    """walk one driver fn; returns (site rows, audioIdx resets, error)."""
+ALIAS_DEF = re.compile(
+    r"^\s*#define\s+(\w+)\s+\&?(PLAYER_CHARA\(\)|NPC_CHARA\(\s*\d+\s*\)|"
+    r"g_SysWork\.npcs)\s*$")
+ALIAS_ASN = re.compile(
+    r"^(\w+)\s*=\s*&?(PLAYER_CHARA\(\)|NPC_CHARA\(\s*\d+\s*\)|"
+    r"g_SysWork\.npcs(?:\[\s*\d+\s*\])?)\s*;\s*$")
+
+
+def collect_chara_aliases(body):
+    """the fn-local chara aliases: {aliasName: 'NPC_CHARA(0)'/...}.
+
+    Two decomp forms (W134-A7): the function-local #define macro
+    (`#define cybilChara NPC_CHARA(0)` map0_s01_events.c:151; the
+    ampersand can ride inside the macro — `#define cybilChara
+    &NPC_CHARA(0)` map4_s01_2.c:361) and the local pointer assignment
+    (`player = &PLAYER_CHARA();` map6_s04_2.c:2348 — re-assigned before
+    each use, same target both times). A name assigned DIFFERENT
+    targets is ambiguous — dropped (kept raw by parse_target)."""
+    aliases, bad = {}, set()
+    for _lineno, line in body:
+        line = line.strip()
+        m = ALIAS_DEF.match(line) or ALIAS_ASN.match(line)
+        if not m:
+            continue
+        name, tgt = m.group(1), m.group(2)
+        if name in aliases and aliases[name] != tgt:
+            bad.add(name)
+        aliases[name] = tgt
+    for n in bad:
+        aliases.pop(n, None)
+    return aliases
+
+
+def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
+                 sub_driver_fns=None, chain_mode=False):
+    """walk one driver fn; returns (site rows, audioIdx resets, error).
+
+    W134-A7: `state_res` re-targets the case attribution (the master-
+    chain fns switch on D_800F4805, not sysStateSteps — pass
+    (OUTER_STATE_EXPR,)); `sub_driver_fns` is the file's step-machine fn
+    universe for the sub-driver dispatch-call rows (gap 1); `chain_mode`
+    relaxes the guarded-timerSet exclusion (the master's case-8 vial-
+    guarded g_Cutscene_Timer = Q12(670)/Q12(68) boss-pose writes,
+    map7_s03_3.c:5429/:5467 — the boss spawn's DMS pose rows)."""
     text = ov.src(fname)
     if text is None:
         return None, None, "source file missing: %s" % os.path.join(
@@ -670,16 +1434,54 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum):
     body = find_function(text, fn)
     if not body:
         return None, None, "function %s not found in %s" % (fn, fname)
+    # W135-A2: the multi-line camera calls joined to single lines (the
+    # patterns see the whole call; the case walk is unaffected — the
+    # swallowed lines are pure call args, no braces/case/if tokens)
+    body = join_multiline_calls(body)
     local = dict(enums)
     local.update(parse_enums(text))      # the fn-local typedefs too
+    # W135-A1: the FN-SCOPED typedefs take the FINAL precedence — the
+    # file-wide parse above collects EVERY fn's local enums, so a
+    # same-name token (EventState_Skip) resolves to the LAST fn's value
+    # (map4_s01_2.c: SQSU's = 14 shadowing AQSH1's 43 / AQRM's 10+30;
+    # map6_s04_2.c's later typedefs shadowing PARK's = 3). The fn's own
+    # body is the engine's scope — its typedef WINS (the decomp's own
+    # C scoping law). The re-parse over the body alone is idempotent
+    # for the tokens the fn does not shadow.
+    body_enums = parse_enums("\n".join(l for _, l in body))
+    if body_enums:
+        local.update(body_enums)
+
+    # W135-A2: the fn-local VECTOR3 component assignments (the &local
+    # Event_Camera*Set form resolves through them) + the fn-local
+    # `#define NAME Q12_VECTOR3(...)` macros (UFO4's UNK_POS)
+    vec_locals = collect_vec_locals(body)
+    vec_macros = collect_macro_vec3(text)
     rows = []
     resets = {}          # audioIdx var -> the `= 0` reset cite
+    # W135-A1: THE SKIP GATE pass — the pre-switch Pad_ButtonClickedBind
+    # (skip) blocks, with the enum tokens resolved through the FN-SCOPED
+    # typedefs (the body_enums above — the file-global parse_enums picks
+    # the LAST same-name enum in the file: PARK's fn-local
+    # EventState_Skip = 3 lost to map6_s04_2.c's later = 28; the pass
+    # carries the engine's own window). The cite lands here (the overlay
+    # scope is this fn's).
+    for r in sweep_skip_gates(body, body_enums, fn):
+        r["cite"] = "src/maps/%s/%s:%d (%s, pre-switch)" % (
+            ov.key.lower(), fname, r["line"], fn)
+        rows.append(r)
+    # W134-A7: the fn-local chara aliases (cybilChara/dahliaChara/
+    # lisaChara macros + `player` pointer assignments) — the widened
+    # target patterns resolve through this map (A3 RC-5's 26 rows).
+    aliases = collect_chara_aliases(body)
     # W127: the audio-gated steps (a step with an audioGate row) — the
     # stepInc markers found in those cases are GATED increments in the
     # engine (the audio gate owns the advance); the sweep still emits
     # them (the corpus data), the flag lets the consumer suppress them.
     audio_gate_steps = set()
-    for lineno, line, case, guard in sweep_cases(body, local):
+    for lineno, line, case, guard in sweep_cases(
+            body, local,
+            state_res=state_res or (STATE_STEP_EXPR,)):
         step = step_label(case)
         if case == -1:
             stepc = "default"
@@ -739,14 +1541,17 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum):
         m = CALL_PATTERNS["setstate"].search(line)
         if m:
             tgt, state = m.group(1), m.group(2)
-            tname, _ = parse_target(tgt)
+            tname, slot = parse_target(tgt, aliases)
             try:
                 state = int(state, 0)
             except ValueError:
                 pass
-            rows.append({"kind": "charaState", "step": step,
-                         "target": tname, "state": state, "cite": cite,
-                         "fn": fn})
+            row = {"kind": "charaState", "step": step,
+                   "target": tname, "state": state, "cite": cite,
+                   "fn": fn}
+            if slot < 0:          # an unresolved target — keep it raw
+                row["targetRaw"] = tgt
+            rows.append(row)
             continue
         m = CALL_PATTERNS["spawn"].search(line)
         if m:
@@ -883,6 +1688,32 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum):
             rows.append({"kind": "crossfade", "step": step,
                          "bgm": m.group(1), "cite": cite, "fn": fn})
             continue
+        m = CALL_PATTERNS["newSong"].search(line)
+        if m:
+            # W135-A6: the Bgm_NewSongPlay row — the immediate song
+            # switch (bgm_utils.c:14-22: Sd_ActiveBgmCheck rejects the
+            # already-active target, else Sd_BgmSet loads + plays).
+            rows.append({"kind": "bgmNewSong", "step": step,
+                         "bgm": m.group(1), "cite": cite, "fn": fn})
+            continue
+        m = CALL_PATTERNS["rumble"].search(line)
+        if m:
+            # W135-A6: the pad-vibration gate — the pre-switch per-tick
+            # call under its step-window guard; the window parses from
+            # the guard text (`>= N`, `< M` — the `<` bound exclusive in
+            # the engine, stored inclusive; no upper = -2 unbounded).
+            lo, hi = -2, -2
+            if guard:
+                mlo = re.search(r">=\s*(\d+)", guard)
+                mhi = re.search(r"<\s*(\d+)", guard)
+                if mlo:
+                    lo = int(mlo.group(1))
+                if mhi:
+                    hi = int(mhi.group(1)) - 1
+            rows.append({"kind": "rumble", "step": -2, "lo": lo,
+                         "hi": hi, "guard": guard,
+                         "cite": cite, "fn": fn})
+            continue
         m = CALL_PATTERNS["stepReset"].search(line)
         if m and case is not None:
             rows.append({"kind": "stepReset", "step": step,
@@ -964,36 +1795,290 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum):
         m = CALL_PATTERNS["playtoend"].search(line)
         if m and case is not None:
             tgt, state = m.group(1), m.group(2)
-            tname, _ = parse_target(tgt)
+            tname, slot = parse_target(tgt, aliases)
             try:
                 state = int(state, 0)
             except ValueError:
                 pass
-            rows.append({"kind": "awaitAnim", "step": step,
-                         "target": tname, "state": state,
-                         "form": "playtoend",
-                         "guard": guard, "cite": cite, "fn": fn})
+            row = {"kind": "awaitAnim", "step": step,
+                   "target": tname, "state": state,
+                   "form": "playtoend",
+                   "guard": guard, "cite": cite, "fn": fn}
+            if slot < 0:
+                row["targetRaw"] = tgt
+            rows.append(row)
             continue
         # W127/F8: the bare AwaitAnimEnd cmd (events_util.c:110-133).
         m = CALL_PATTERNS["awaitAnim"].search(line)
         if m and case is not None:
             tgt = m.group(1)
-            tname, _ = parse_target(tgt)
-            rows.append({"kind": "awaitAnim", "step": step,
-                         "target": tname, "state": None, "form": "await",
-                         "guard": guard, "cite": cite, "fn": fn})
+            tname, slot = parse_target(tgt, aliases)
+            row = {"kind": "awaitAnim", "step": step,
+                   "target": tname, "state": None, "form": "await",
+                   "guard": guard, "cite": cite, "fn": fn}
+            if slot < 0:
+                row["targetRaw"] = tgt
+            rows.append(row)
             continue
         # W127/F11: the DIRECT timer write (g_Cutscene_Timer = Q12(x)) —
         # the case body's own assignment (NURSE1 case 8's 21.0f). The
-        # NO_VALUE re-assignment class stays the cap-clamp law (the
-        # W118 re-assignment comment; not extracted here).
+        # NO_VALUE re-assignment class was NOT extracted pre-W134 — it
+        # now rides timerSets too (the DMS-sampling OFF window, A1 D-10:
+        # UFO1 :1482, AMUSE2 :3014, PARK-death :2385).
+        # W135-A4: the GUARDED forms are emitted for the guard classes the
+        # compiled guard law resolves (savegame 1/2, audio 3) — the guarded
+        # body's write fires under the SAME branch the dmsLoads rows ride
+        # (AMUSE2 case 43's `g_Cutscene_Timer = NO_VALUE` sits INSIDE the
+        # `if (Sd_AudioStreamingCheck() == AudioStreamingState_None)` block
+        # with the Fs_QueueStartRead(FILE_ANIM_AMUSE2B_DMS), map6_s04_2.c:
+        # 3012-3018 — the old `(guard is None or chain_mode)` exclusion
+        # DROPPED the timer half of the swap tick, so the walk never saw the
+        # off-window between the last AMUSE2 row and AMUSE2B's first
+        # clamp-up restart). The timer/counter/anim-status guards stay
+        # EXCLUDED (the bespoke-condition family, A1 D-6's wrong-length
+        # class — the HP1F03/KITCHEN1 timer-checkpoint writes the walk's own
+        # timer rows already cap; emitting them as never-firing class-4
+        # rows would be the noisy non-law).
         m = CALL_PATTERNS["timerSet"].search(line)
-        if m and case is not None and guard is None:
+        if m and case is not None and (
+                guard is None or chain_mode or
+                (guard is not None and ("Savegame_EventFlagGet" in guard or
+                                         "Sd_AudioStreamingCheck" in guard))):
             var, lit = m.group(1), m.group(2)
             q = q12_of(float(lit.rstrip("f")))   # TO_FIXED(x,12) truncation
-            rows.append({"kind": "timerSet", "step": step, "var": var,
-                         "valueQ12": q, "valueF": float(lit),
+            row = {"kind": "timerSet", "step": step, "var": var,
+                   "valueQ12": q, "valueF": float(lit),
+                   "cite": cite, "fn": fn}
+            if guard is not None:
+                row["guard"] = guard
+            rows.append(row)
+            continue
+        m = CALL_PATTERNS["timerSetNV"].search(line)
+        if m and case is not None and (
+                guard is None or chain_mode or
+                (guard is not None and ("Savegame_EventFlagGet" in guard or
+                                         "Sd_AudioStreamingCheck" in guard))):
+            row = {"kind": "timerSet", "step": step,
+                   "var": m.group(1), "valueQ12": -1,
+                   "valueF": None, "raw": "NO_VALUE",
+                   "cite": cite, "fn": fn}
+            if guard is not None:
+                row["guard"] = guard
+            rows.append(row)
+            continue
+        # W135-A2 (A5 D5): THE SCRIPTED CAMERA ROWS — the wrappers
+        # (events_util.c:582-713), the direct vcUser* forms, the bone
+        # cameras (vc_main.c:149-162). The rows carry the Q12 constants
+        # verbatim (the &local VECTOR3s resolve through collect_vec_
+        # locals; the Q12_VECTOR3/&macro forms through the parsers); a
+        # NON-literal site records dynamic=True (the honest data — e.g.
+        # AMUSE1's steps-22-27 Math_Sin(D_800ED5B6) orbit) and is NOT
+        # replayed by the runtime.
+        m = CALL_PATTERNS["camPosSet"].search(line)
+        if m:
+            args = split_args(m.group(1))
+            row = _cam_set_row("camPosSet", step, args, vec_locals,
+                               cite, fn, guard)
+            rows.append(row)
+            continue
+        m = CALL_PATTERNS["camLookSet"].search(line)
+        if m:
+            args = split_args(m.group(1))
+            row = _cam_set_row("camLookSet", step, args, vec_locals,
+                               cite, fn, guard)
+            rows.append(row)
+            continue
+        m = CALL_PATTERNS["vcUserCam"].search(line)
+        if m:
+            args = split_args(m.group(1))
+            rows.append(_vc_user_row("targetSet", step, args, cite, fn))
+            continue
+        m = CALL_PATTERNS["vcUserWatch"].search(line)
+        if m:
+            args = split_args(m.group(1))
+            rows.append(_vc_user_row("watchSet", step, args, cite, fn))
+            continue
+        m = CALL_PATTERNS["boneCam"].search(line)
+        if m:
+            args = split_args(m.group(1))
+            rows.append(_bone_cam_row(step, args, vec_macros,
+                                      cite, fn, guard))
+            continue
+        m = CALL_PATTERNS["lookAtPointAlt"].search(line)
+        if m:
+            # the HIDDEN1 tail form (map7_s02_2.c:2082): the
+            # updateLookAtPoint family — Vc_UpdateLookAtPointSetAlt =
+            # Vc_UpdateLookAtPointSet (vc_util.c:80-83 ->
+            # vcWork.updateLookAtPoint = true, vc_main.c:227-230); the
+            # item-screen coord-ref view, a DIFFERENT branch than the 5
+            # bone cameras (the honest-tail row — the port has no entou
+            # compose yet). Post-switch (the DMS feed tail) — step -2.
+            rows.append({"kind": "lookAtPointAlt", "step": step,
                          "cite": cite, "fn": fn})
+            continue
+        m = CALL_PATTERNS["camShift"].search(line)
+        if m:
+            # the UFO3 world-shift family (A5 D4) — the
+            # g_Cutscene_Camera*Target.vx -= Q12(20.0f) writes INSIDE the
+            # post-switch DMS feed (map5_s01.c:1048-1049) + the actor
+            # twin (:1044): step -2, the feed's own timer gate.
+            tgt, axis, op, val = m.group(1), m.group(2), m.group(3), \
+                m.group(4)
+            q = q12_of(float(val.rstrip("f")))
+            rows.append({
+                "kind": "camShift", "step": step,
+                "target": ("actor" if tgt.startswith("PLAYER_CHARA")
+                           else ("camPos" if "PositionTarget" in tgt
+                                 else "camWatch")),
+                "axis": axis, "op": op + "=",
+                "deltaQ12": (-q if op == "-" else q),
+                "valueF": float(val), "cite": cite, "fn": fn})
+            continue
+        # W134-A7 (A6 root cause 2): the map7_s03 model-load family —
+        # func_800E9260(charaId, animDataIdx) = Fs_CharaAnimDataAlloc +
+        # WorldGfx_CharaLoad (map7_s03_3.c:8033-8070; the animDataIdx
+        # 4/5 forms bracket func_800E94C0/94F4 — the *_LAST anm swap,
+        # :8056-8068); func_800E9444(charaId, chara*) = the slot spawn
+        # (bzero + model.charaId, :8078-8085); func_800E94C0/94F4 = the
+        # CHARA_FILE_INFOS animFileIdx rewrite to the 4 *_LAST files and
+        # the restore (:8102-8140); func_800E9490 = the slot despawn
+        # (:8087-8090). These are the A6 E10/E11 rows — the Incubator
+        # model load + the god slot spawn the spawns[] class missed.
+        m = CALL_PATTERNS["modelLoad9260"].search(line)
+        if m:
+            adi = m.group(2)
+            try:
+                adi = int(adi, 0)
+            except ValueError:
+                pass
+            row = {"kind": "modelLoad", "step": step,
+                   "charaId": m.group(1), "animDataIdx": adi,
+                   "cite": cite, "fn": fn,
+                   "helperCite": ("src/maps/map7_s03/map7_s03_3.c:"
+                                  "8033-8070 (func_800E9260 — "
+                                  "Fs_CharaAnimDataAlloc + "
+                                  "WorldGfx_CharaLoad)")}
+            if adi in (4, 5):
+                # the helper's own cases 4/5 WRAP the load in the anm
+                # swap (func_800E94C0 before, func_800E94F4 after — the
+                # *_LAST animFileIdx table armed during the load,
+                # :8055-8068) — the A6 E12 remap rides THESE sites.
+                row["anmSwapDuring"] = {
+                    "last": ov.anm_last_files(),
+                    "base": ov.anm_base_files(),
+                    "cite": ("src/maps/map7_s03/map7_s03_3.c:8055-8068 "
+                             "(func_800E9260 cases 4/5 — func_800E94C0 "
+                             "-> load -> func_800E94F4)")}
+            rows.append(row)
+            continue
+        m = CALL_PATTERNS["slotSpawn9444"].search(line)
+        if m:
+            tname, slot = parse_target(m.group(2), aliases)
+            row = {"kind": "slotSpawn", "step": step,
+                   "charaId": m.group(1), "slot": tname,
+                   "cite": cite, "fn": fn,
+                   "helperCite": ("src/maps/map7_s03/map7_s03_3.c:8078-"
+                                  "8085 (func_800E9444 — bzero + "
+                                  "model.charaId + AnimFlag_Visible)")}
+            if slot < 0:
+                row["slotRaw"] = m.group(2)
+            rows.append(row)
+            continue
+        m = CALL_PATTERNS["anmSwap94C0"].search(line)
+        if m:
+            rows.append({"kind": "anmSwap", "step": step,
+                         "targetFiles": ov.anm_last_files(),
+                         "cite": cite, "fn": fn,
+                         "helperCite": ("src/maps/map7_s03/map7_s03_3.c:"
+                                        "8102-8120 (func_800E94C0 — the "
+                                        "CHARA_FILE_INFOS animFileIdx "
+                                        "rewrite to the *_LAST files)")})
+            continue
+        m = CALL_PATTERNS["anmRestore94F4"].search(line)
+        if m:
+            rows.append({"kind": "anmRestore", "step": step,
+                         "targetFiles": ov.anm_base_files(),
+                         "cite": cite, "fn": fn,
+                         "helperCite": ("src/maps/map7_s03/map7_s03_3.c:"
+                                        "8122-8140 (func_800E94F4 — the "
+                                        "animFileIdx restore to the base "
+                                        "files)")})
+            continue
+        m = CALL_PATTERNS["slotDespawn9490"].search(line)
+        if m:
+            tname, slot = parse_target(m.group(1), aliases)
+            row = {"kind": "slotDespawn", "step": step, "slot": tname,
+                   "cite": cite, "fn": fn,
+                   "helperCite": ("src/maps/map7_s03/map7_s03_3.c:8087-"
+                                  "8090 (func_800E9490 — model.charaId = "
+                                  "Chara_None)")}
+            if slot < 0:
+                row["slotRaw"] = m.group(1)
+            rows.append(row)
+            continue
+        # W134-A7: the DMS file load site (the container the sampler
+        # reads — A1 §1.11's buffer map; the AMUSE2->AMUSE2B swap at
+        # map6_s04_2.c:3018, the ending family's LAST3/LAST4/LAST5/
+        # ENDAA/ENDBA/ENDAB/ENDBB/ENDC loads).
+        m = CALL_PATTERNS["dmsLoad"].search(line)
+        if m:
+            rows.append({"kind": "dmsLoad", "step": step,
+                         "file": m.group(1), "buffer": m.group(2),
+                         "guard": guard, "cite": cite, "fn": fn})
+            continue
+        # W134-A7 (A6 E3): the prelude's white-noise overlay flag.
+        m = CALL_PATTERNS["fxFlag"].search(line)
+        if m:
+            rows.append({"kind": "fxFlag", "step": step,
+                         "var": m.group(1), "value": int(m.group(2)),
+                         "guard": guard, "cite": cite, "fn": fn})
+            continue
+        # W134-A7 (gap 1): THE SUB-DRIVER DISPATCH CALL — a bare
+        # `func_X();` whose callee is itself a sysStateSteps[0] state
+        # machine in the same file (the master chain's hand-offs:
+        # func_800E3390 case 1 `func_800E3F30();` map7_s03_3.c:5327).
+        # The callee universe is computed per-file in main() and
+        # injected via `sub_driver_fns` (None = the plain driver sweep
+        # still records them — honest data, the consumer filters).
+        if sub_driver_fns:
+            m = re.match(r"^(\w+)\(\)\s*;\s*$", line)
+            if m and m.group(1) in sub_driver_fns and m.group(1) != fn:
+                rows.append({"kind": "call", "step": step,
+                             "callee": m.group(1), "guard": guard,
+                             "cite": cite, "fn": fn})
+                continue
+        # W134-A7 (gap 1): the savegame flag writes — the ending
+        # sequence's event glue (576/577/583-591 at the master + the
+        # dispatchers' bodies).
+        m = re.search(r"\bSavegame_EventFlag(Set|Clear)\(\s*(\w+)\s*\)", line)
+        if m:
+            rows.append({"kind": "flagWrite", "step": step,
+                         "op": m.group(1).lower(), "flag": m.group(2),
+                         "guard": guard, "cite": cite, "fn": fn})
+            continue
+        # W134-A7: the OUTER-machine flow write (D_800F4805++ / = N /
+        # += N) — the ending dispatch's own state transition; the chain
+        # fns' rows (a driver fn never writes the machine var).
+        m = CALL_PATTERNS["machineSet"].match(line)
+        if m:
+            rows.append({"kind": "machineSet", "step": step,
+                         "write": m.group(1).strip(), "guard": guard,
+                         "cite": cite, "fn": fn})
+            continue
+        # W134-A7 (A6 E4): the LIVE-DMS SELECTOR write —
+        # D_800ED230[D_800F4806] flips the shared sampler between
+        # FS_BUFFER_20 (=0) and FS_BUFFER_18 (=1); the mid-cutscene
+        # container hand-offs (LAST12 -> LAST5 at func_800E70F0 case 0,
+        # ENDAA/ENDBA -> ENDAB at func_800E787C :7396) are THESE rows.
+        m = CALL_PATTERNS["dmsIndex"].match(line)
+        if m and case is not None:
+            tok = m.group(1)
+            try:
+                val = int(tok, 0)
+            except ValueError:
+                val = 0 if tok == "false" else None
+            rows.append({"kind": "dmsIndex", "step": step, "value": val,
+                         "valueRaw": tok, "cite": cite, "fn": fn})
             continue
         # the audioIdx reset (the driver's `VAR = 0;` write — the audio
         # walk starts at 0 for each cutscene, e.g. map7_s01_2.c:233)
@@ -1062,6 +2147,381 @@ def cstring(ov, va):
     return ov.bin[off:end].decode("latin-1")
 
 
+# ------------------------------------------- W134-A7: the dispatch law --
+# THE LAW (A1 §2.1 + D-2a): a driver fn is entered EITHER as a MAP
+# EVENT — the overlay's own g_MapEventFuncs[] table (header.c), indexed
+# by MAP_EVENTS[].eventParam (map_events.c; events_main.c:203-206 sets
+# g_MapEventSysState and SysState_Gameplay_Update dispatches the fn the
+# NEXT tick) — OR SEQUENTIALLY, called directly from another fn (the
+# ending master's D_800F4805 dispatch, map7_s03_3.c:5327 func_
+# 800E3F30(); the fn is in NO event row). PARK's four fns are FOUR
+# separate map events (A1 D-2a — the PoC's linear fn-group walk erased
+# the interleaved Cybil fight); the ending family's sub-drivers are
+# sequential (dispatched by the master + the func_800E3B6C/3C48/3D18/
+# 3E84 chain machines, themselves event rows [8]/[10]/[11]/[2]).
+
+FN_DEF = re.compile(r"^void\s+([\w]+)\s*\([^)]*\)\s*(?://.*)?$", re.M)
+STEP_SWITCH = "switch (g_SysWork.sysStateSteps[0])"
+OUTER_SWITCH = "switch (D_800F4805)"
+
+
+def fn_bodies(text):
+    """[(name, def_line, body)] for every `void NAME(...)` definition in a
+    decomp source file (the step-machine + chain-machine census universe
+    — the master/dispatchers are not corpus rows).  `def_line` is the
+    SIGNATURE line (the `void NAME(...) // 0x...` itself — the body's
+    first line is the `{` one line below)."""
+    out, seen = [], set()
+    for m in FN_DEF.finditer(text):
+        name = m.group(1)
+        if name in seen:
+            continue
+        body = find_function(text, name)
+        if not body:
+            continue
+        seen.add(name)
+        def_line = text[:m.start()].count("\n") + 1
+        out.append((name, def_line, body))
+    return out
+
+
+def file_machines(text):
+    """(step_fns, chain_fns) — the file's sysStateSteps[0] state machines
+    (the sub-driver universe) and its D_800F4805 outer machines (the
+    ending dispatch chain — map7_s03_3.c only in the corpus)."""
+    steps, chain = set(), []
+    for name, first_line, body in fn_bodies(text):
+        joined = "\n".join(ln for _, ln in body)
+        if OUTER_SWITCH in joined:
+            chain.append((name, first_line))
+        elif STEP_SWITCH in joined:
+            steps.add(name)
+    return steps, chain
+
+
+def find_callers(ov, fnames, callee):
+    """[(fname, caller_fn, lineno)] — the sites in the overlay's corpus
+    files where `callee();` is called from another fn (the sequential
+    hand-off cite; a fn in g_MapEventFuncs has none)."""
+    out = []
+    for fname in fnames:
+        text = ov.src(fname)
+        if text is None:
+            continue
+        for name, first_line, body in fn_bodies(text):
+            if name == callee:
+                continue
+            for lineno, line in body:
+                if re.match(r"^%s\(\)\s*;\s*$" % re.escape(callee),
+                           line.strip()):
+                    out.append((fname, name, lineno))
+    return out
+
+
+def parse_map_event_funcs(ov):
+    """header.c's g_MapEventFuncs[] -> {fn: (idx, cite)} — the overlay's
+    event-fn dispatch table (events_main.c:203-206: MAP_EVENTS[].
+    eventParam indexes this array)."""
+    if getattr(ov, "_map_event_funcs", None) is not None:
+        return ov._map_event_funcs
+    out = {}
+    text = ov.src("header.c")
+    if text:
+        m = re.search(r"g_MapEventFuncs\s*\[\s*\]\s*\)\s*\(\s*\)\s*=\s*"
+                      r"\{(.*?)\};", text, re.S)
+        if m:
+            start_line = text[:m.start()].count("\n") + 1
+            body = re.sub(r"//[^\n]*", "", m.group(1))
+            body = re.sub(r"/\*[^*]*\*/", "", body)
+            for idx, tok in enumerate(t.strip() for t in body.split(",")):
+                if re.match(r"^[\w]+$", tok):
+                    out[tok] = (idx, "src/maps/%s/header.c:%d "
+                                       "(g_MapEventFuncs[%d])"
+                                % (ov.key.lower(), start_line + 1, idx))
+    ov._map_event_funcs = out
+    return out
+
+
+def parse_map_events(ov):
+    """map_events.c's s_EventData MAP_EVENTS[] rows ->
+    [{field dict + cite}] (the requiredFlag/completeFlag/triggerType/
+    eventParam ground truth — A6 §4.0's [7] row is the finale master's)."""
+    if getattr(ov, "_map_events", None) is not None:
+        return ov._map_events
+    out = []
+    text = ov.src("map_events.c")
+    if text:
+        m = re.search(r"s_EventData\s+MAP_EVENTS\s*\[\s*\d*\s*\]\s*=\s*"
+                      r"\{(.*?)\n\};", text, re.S)
+        if m:
+            start_line = text[:m.start()].count("\n") + 2
+            for rm in re.finditer(r"\{([^{}]*)\}", m.group(1)):
+                body = rm.group(1)
+                first_line = start_line + m.group(1)[:rm.start()].count(
+                    "\n") + 1
+                row = {"cite": "src/maps/%s/map_events.c:%d" %
+                                  (ov.key.lower(), first_line)}
+                for fld in ("requiredFlag", "completeFlag", "triggerType",
+                            "sysState", "transitionFlags"):
+                    fm = re.search(r"\.%s\s*=\s*([\w.]+)" % fld, body)
+                    if fm:
+                        row[fld] = fm.group(1)
+                pm = re.search(r"\.eventParam\s*=\s*(\d+)", body)
+                if pm:
+                    row["eventParam"] = int(pm.group(1))
+                out.append(row)
+    ov._map_events = out
+    return out
+
+
+def event_rows_for(ov, fn):
+    """the MAP_EVENTS rows whose eventParam indexes g_MapEventFuncs[fn]
+    (the fn's own trigger rows — the entry condition of the dispatch).
+    Only SysState_EventCallback rows dispatch through
+    mapEventFuncs[eventParam] (game_sys_states.c:813 — the Fmv/other
+    states' eventParam is the FMV file idx / the message idx, NOT a
+    fn table index — game_sys_states.c:578)."""
+    mefs = parse_map_event_funcs(ov)
+    if fn not in mefs:
+        return []
+    idx = mefs[fn][0]
+    return [dict(r, eventParam=idx) for r in parse_map_events(ov)
+            if r.get("eventParam") == idx
+            and r.get("sysState") == "SysState_EventCallback"]
+
+
+def pair_flag_branches(rows, pair_field):
+    """pair the flag-guarded rows of one machine into {flag: true/false}.
+
+    The guard machinery (sweep_cases) marks the if-block rows with the
+    verbatim `Savegame_EventFlagGet(EventFlag_X)` guard and the else-
+    block rows with `else (of ...Savegame_EventFlagGet(EventFlag_X)...)`
+    — the pair is (flag, if-row, else-row). `pair_field` selects the
+    branch value ('callee' for fn-dispatch branches, 'file' for DMS
+    load branches)."""
+    FLAG_RE = re.compile(r"Savegame_EventFlagGet\(\s*(\w+)\s*\)")
+    branches = []
+    for r in rows:
+        g = r.get("guard") or ""
+        m = FLAG_RE.search(g)
+        if not m or g.startswith("else"):
+            continue
+        flag = m.group(1)
+        # the else twin: same machine fn + state + flag
+        twin = None
+        for r2 in rows:
+            g2 = r2.get("guard") or ""
+            m2 = FLAG_RE.search(g2)
+            if (r2.get("fn") == r.get("fn") and r2.get("step") ==
+                    r.get("step") and g2.startswith("else") and m2 and
+                    m2.group(1) == flag):
+                twin = r2
+                break
+        br = {"fn": r.get("fn"), "state": r.get("step"), "flag": flag,
+              "true": r.get(pair_field), "cite": r["cite"]}
+        if twin is not None:
+            br["false"] = twin.get(pair_field)
+            br["falseCite"] = twin["cite"]
+        branches.append(br)
+    return branches
+
+
+def build_chain(ov, fname, chain_fns, sub_drivers, enums, sfx_enum):
+    """the overlay's D_800F4805 ending-dispatch graph — the A1 appendix
+    + A6 §4.1 master chain, swept verbatim from the decomp.
+
+    The object carries: the master + its MAP_EVENTS row, the skip guard,
+    the sub-driver call sites, the flag branches (the fn-dispatch pairs
+    {flag, true, false} + the DMS-load pairs), the chain machines' own
+    rows (dmsLoads, spawns2-class, timerSets, flagWrites, fades,
+    crossfades, stepSets) and every dispatcher machine (func_800E3B6C/
+    3C48/3D18/3E84) with its own event row. In chain rows `step` = the
+    D_800F4805 state (the outer machine's case number), NOT the
+    sysStateSteps of the sub-drivers."""
+    machines = []
+    for fn, first_line in chain_fns:
+        rows, _res, err = sweep_driver(
+            ov, fname, fn, enums, sfx_enum,
+            state_res=(OUTER_STATE_EXPR,), sub_driver_fns=sub_drivers,
+            chain_mode=True)
+        if rows is None:
+            machines.append({"fn": fn, "error": err})
+            continue
+        machines.append({
+            "fn": fn,
+            "cite": "src/maps/%s/%s:%d (void %s — the D_800F4805 "
+                    "dispatch machine)" % (ov.key.lower(), fname,
+                                           first_line, fn),
+            "event": event_rows_for(ov, fn),
+            "rows": rows})
+    if not machines:
+        return None
+    master_name = None
+    for m in machines:
+        if not m.get("error") and m["rows"] and any(
+                r["kind"] == "dmsLoad" for r in m["rows"]):
+            master_name = m["fn"]          # the machine that LOADS a DMS
+            break
+    master = None
+    calls, branches, loadBranches = [], [], []
+    dmsLoads, spawns2, timerSets, flagWrites = [], [], [], []
+    fades, crossfades, stepSets, skips = [], [], [], []
+    newSongs, rumbles = [], []          # W135-A6: the chain's own Bgm/
+                                         # vibration rows
+    machineSets = []
+    dmsIndexWrites = []
+    for m in machines:
+        fn = m["fn"]
+        if m.get("error") or not m.get("rows"):
+            continue
+        for r in m["rows"]:
+            k = r["kind"]
+            r2 = dict(r)
+            r2["machine"] = fn
+            if k == "call":
+                calls.append({x: r2.get(x) for x in
+                              ("machine", "fn", "step", "callee", "guard",
+                               "cite")})
+            elif k == "dmsLoad":
+                dmsLoads.append({x: r2.get(x) for x in
+                                 ("machine", "fn", "step", "file", "buffer",
+                                  "guard", "cite")})
+            elif k in ("modelLoad", "slotSpawn", "anmSwap", "anmRestore",
+                       "slotDespawn"):
+                spawns2.append(r2)
+            elif k == "timerSet":
+                timerSets.append({x: r2.get(x) for x in
+                                  ("machine", "fn", "step", "var",
+                                   "valueQ12", "valueF", "raw", "guard",
+                                   "cite")})
+            elif k == "flagWrite":
+                flagWrites.append({x: r2.get(x) for x in
+                                   ("machine", "fn", "step", "op", "flag",
+                                    "guard", "cite")})
+            elif k == "fade":
+                fades.append({x: r2.get(x) for x in
+                              ("machine", "fn", "step", "cmd", "fadeOut",
+                               "fadeType", "fadeTimestepQ12",
+                               "fadeTimestepF", "incSubStep", "guard",
+                               "cite")})
+            elif k == "crossfade":
+                crossfades.append({x: r2.get(x) for x in
+                                   ("machine", "fn", "step", "bgm",
+                                    "cite")})
+            elif k == "bgmNewSong":
+                newSongs.append({x: r2.get(x) for x in
+                                 ("machine", "fn", "step", "bgm",
+                                  "cite")})
+            elif k == "rumble":
+                rumbles.append({x: r2.get(x) for x in
+                                ("machine", "fn", "lo", "hi", "guard",
+                                 "cite")})
+            elif k == "stepSet":
+                stepSets.append({x: r2.get(x) for x in
+                                 ("machine", "fn", "step", "target", "cond",
+                                  "guard", "cite")})
+            elif k == "machineSet":
+                # W134-A7: the machine's OWN D_800F4805 flow writes (the
+                # master's case-0 `++` :5322, the case-1 else `++` :5331,
+                # the skip `= 5` :5263 (also exposed as chain.skip), the
+                # no-vial `+= 2` :5361, the case-8 `= NO_VALUE` end :5480,
+                # the default `= 0` :5520; the dispatchers' own writes)
+                # — the outer machine's full flow graph, for the walk.
+                machineSets.append({x: r2.get(x) for x in
+                                    ("machine", "fn", "step", "write",
+                                     "guard", "cite")})
+            elif k == "dmsIndex":
+                # W134-A7 (A6 E4): the master's live-DMS selector writes
+                # (:5311 case 0 = 0 LAST12/BUF20, :5402/:5441 case 8 = 1
+                # LAST3/LAST5/BUF18) — which buffer the shared sampler
+                # reads for the whole chain.
+                dmsIndexWrites.append({x: r2.get(x) for x in
+                                       ("machine", "fn", "step", "value",
+                                        "valueRaw", "cite")})
+            elif k == "timer" and r2.get("guard") is None:
+                # the machine's own TimerAdvance rows (master state 6's
+                # steps[0] != 0 gate is the sysStateSteps read — kept as
+                # the guard, not a timer row class of its own)
+                pass
+        # the skip guard (the pre-switch Pad block — the machine's own
+        # `D_800F4805 = 5` write under Pad_ButtonClickedBind, the
+        # A6-E2 skip law)
+        for r in m["rows"]:
+            if (r["kind"] == "machineSet" and r.get("step") == -2 and
+                    r.get("guard") and "Pad_Button" in r["guard"]):
+                skips.append({"machine": fn, "guard": r["guard"],
+                              "write": r.get("write"),
+                              "cite": r["cite"]})
+        # the flag-branch pairs (fn dispatch + DMS loads)
+        call_rows = [r for r in m["rows"] if r["kind"] == "call"]
+        for br in pair_flag_branches(call_rows, "callee"):
+            br["machine"] = fn
+            branches.append(br)
+        load_rows = [r for r in m["rows"] if r["kind"] == "dmsLoad"]
+        for br in pair_flag_branches(load_rows, "file"):
+            br["machine"] = fn
+            br["trueLoad"] = br.pop("true")
+            if "false" in br:
+                br["falseLoad"] = br.pop("false")
+            if "falseCite" in br:
+                br["falseLoadCite"] = br.pop("falseCite")
+            loadBranches.append(br)
+        if fn == master_name:
+            master = m
+    chain = {
+        "machine": "D_800F4805",
+        "law": ("the ending-sequence dispatch (A1 appendix / A6 4.1): the "
+                "outer state machine on D_800F4805 (NOT sysStateSteps) "
+                "dispatches the sub-driver fns by savegame flag — map7_"
+                "s03_3.c:5268 switch (D_800F4805). The sub-drivers switch "
+                "on sysStateSteps[0] themselves; the chain fn rows' `step` "
+                "= the D_800F4805 state. Event rows cite map_events.c + "
+                "header.c's g_MapEventFuncs (events_main.c:203-206)."),
+    }
+    if master is not None:
+        chain["master"] = master["fn"]
+        chain["masterCite"] = master["cite"]
+        chain["event"] = master.get("event")
+        chain["dmsTable"] = ("D_800ED230[D_800F4806] — the live-DMS index "
+                             "the shared sampler Map_CutsceneObjectsUpdate "
+                             "reads (map7_s03_3.c:5187-5254; D_800F4806=0 "
+                             "-> FS_BUFFER_20, =1 -> FS_BUFFER_18)")
+    chain["machines"] = [{"fn": m["fn"], "cite": m.get("cite"),
+                          "event": m.get("event"),
+                          "error": m.get("error")} for m in machines]
+    if skips:
+        chain["skip"] = skips
+    if calls:
+        chain["calls"] = calls
+    if branches:
+        chain["branches"] = branches
+    if loadBranches:
+        chain["loadBranches"] = loadBranches
+    if dmsLoads:
+        chain["dmsLoads"] = dmsLoads
+    if spawns2:
+        chain["spawns2"] = spawns2
+    if timerSets:
+        chain["timerSets"] = timerSets
+    if flagWrites:
+        chain["flagWrites"] = flagWrites
+    if fades:
+        chain["fades"] = fades
+    if crossfades:
+        chain["crossfades"] = crossfades
+    if newSongs:
+        chain["newSongs"] = newSongs
+    if rumbles:
+        chain["rumbles"] = rumbles
+    if stepSets:
+        chain["stepSets"] = stepSets
+    if machineSets:
+        chain["machineSets"] = machineSets
+    if dmsIndexWrites:
+        chain["dmsIndexWrites"] = dmsIndexWrites
+    return chain
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--decomp", default=os.environ.get(
@@ -1076,6 +2536,7 @@ def main():
     file_enums = {}                     # fname -> {NAME: int}
     overlays = {}
     drivers = {}   # dms base -> {overlays, fns[(key,file,fn,driverSteps)]}
+    overlay_files = {}   # W134-A7: overlay key -> [corpus fnames]
     errors = []
     for key, rows in table["overlays"].items():
         for row in rows:
@@ -1116,6 +2577,38 @@ def main():
                 # cases OUTSIDE this DMS's ranges are the OTHER file's.
                 d["fns"].append((key, fname, fn, row.get("driverSteps")))
                 overlays[key].scan_inline_arrays(fname)
+                # W134-A7: the per-overlay corpus file set (the dispatch
+                # caller search + the chain-machine census)
+                overlay_files.setdefault(key, []).append(fname)
+
+    # W134-A7 (gap 1): THE MASTER-CHAIN pre-pass — the overlays whose
+    # driver fns are dispatched by an outer D_800F4805 machine (the
+    # map7_s03 ending family). The chain object (master + dispatchers +
+    # flag branches + the chain's own rows) attaches to every driver
+    # row of that overlay.
+    chains = {}
+    for key, fnames in sorted(overlay_files.items()):
+        ov = overlays[key]
+        for fname in sorted(set(fnames)):
+            text = ov.src(fname)
+            if text is None:
+                continue
+            sub_drivers, chain_fns = file_machines(text)
+            if not chain_fns:
+                continue
+            chain = build_chain(ov, fname, chain_fns, sub_drivers,
+                                file_enums.get(fname, {}), sfx_enum)
+            if chain:
+                chains[key] = chain
+
+    # W135-A2: the fn -> [dms,...] map (the corpus driver fns — the
+    # camera census's `dms` flag: the sites the port's walk replays)
+    corpus_fn_map = {}
+    for base in drivers:
+        for _okey, _fname, fn, _dsteps in drivers[base]["fns"]:
+            corpus_fn_map.setdefault(fn, [])
+            if base not in corpus_fn_map[fn]:
+                corpus_fn_map[fn].append(base)
 
     sem = {}
     census = []
@@ -1127,9 +2620,27 @@ def main():
                  "spawns": [], "waits": [], "arrays": {}, "texts": {},
                  "timerSteps": [], "stepInc": [], "fades": [],
                  "crossfades": [], "stepReset": [], "gaps": [],
+                 # W135-A6: the ending family's second Bgm row class +
+                 # the pad-vibration rows
+                 "newSongs": [], "rumbles": [],
                  "stepSet": [], "audioGates": [],
                  "dmsReads": [], "charaClears": [], "awaitAnims": [],
-                 "timerSets": [], "fnGroups": []}
+                 "timerSets": [], "fnGroups": [],
+                 # W135-A1: the pre-switch skip gates
+                 "skipGates": [],
+                 # W134-A7: the new classes
+                 "spawns2": [], "dmsLoads": [], "fxFlags": [],
+                 "machineSets": [], "flagWrites": [],
+                 "dmsIndexWrites": [],
+                 # W135-A2 (A5 D5/D6/D4): the scripted-camera rows —
+                 # camSets[] (posSet/lookSet/targetSet/watchSet — the
+                 # wrappers events_util.c:582-713 + the direct vcUser*
+                 # forms), boneCams[] (the 5 Vc_SetLookAtMatFromBoneCoord
+                 # shots, vc_main.c:149-162), camShifts[] (the UFO3 world
+                 # shift, map5_s01.c:1044-1049), lookAtPointAlts[] (the
+                 # HIDDEN1 tail form — data only)
+                 "camSets": [], "boneCams": [], "camShifts": [],
+                 "lookAtPointAlts": []}
         # W128-C: the per-DMS step ranges (the interleaved fn chains) —
         # carried verbatim into the JSON (the gate's own sweep reads it;
         # the first range's low end is the entry's START step: the engine
@@ -1172,12 +2683,20 @@ def main():
                 return (k, r["step"], r["fadeOut"], r["fadeTimestepF"])
             if k == "crossfade":
                 return (k, r["step"], r["bgm"])
+            if k == "bgmNewSong":
+                return (k, r["step"], r["bgm"])
+            if k == "rumble":
+                return (k, r["lo"], r["hi"])
             if k == "stepInc":
                 return (k, r["step"])
             if k == "stepReset":
                 return (k, r["step"])
             if k == "stepSet":
                 return (k, r["step"], r["target"], r["cond"])
+            if k == "skipGate":
+                return (k, r["step"], r["action"], r["target"],
+                        r["stepLo"], r["stepHi"],
+                        r["loStrict"], r["hiStrict"])
             if k == "audioGate":
                 return (k, r["step"], r["class"], r["cmp"], r["state"])
             if k == "dmsRead":
@@ -1188,7 +2707,43 @@ def main():
                 return (k, r["step"], r["target"], r["state"],
                         r["form"])
             if k == "timerSet":
-                return (k, r["step"], r["valueQ12"])
+                return (k, r["step"], r["valueQ12"], r.get("guard"))
+            # W134-A7: the new classes
+            if k in ("modelLoad", "slotSpawn"):
+                return (k, r["step"], r.get("charaId"), r.get("slot"))
+            if k in ("anmSwap", "anmRestore"):
+                return (k, r["step"])
+            if k == "slotDespawn":
+                return (k, r["step"], r.get("slot"))
+            if k == "dmsLoad":
+                return (k, r["step"], r.get("file"))
+            if k == "fxFlag":
+                return (k, r["step"], r.get("value"))
+            if k == "dmsIndex":
+                return (k, r["step"], r.get("value"))
+            if k == "machineSet":
+                return (k, r["step"], r.get("write"))
+            if k == "flagWrite":
+                return (k, r["step"], r.get("op"), r.get("flag"))
+            if k == "call":
+                return (k, r["step"], r.get("callee"))
+            # W135-A2: the camera rows — the twin-overlay content sigs
+            if k in ("camPosSet", "camLookSet"):
+                return (k, r["step"], bool(r.get("isConst")),
+                        r.get("warp"),
+                        tuple(r.get("posQ12") or []),
+                        tuple(r.get("offQ12") or []))
+            if k in ("targetSet", "watchSet"):
+                return (k, r["step"], r.get("tgt"), r.get("warp"),
+                        bool(r.get("feed")))
+            if k == "boneCam":
+                return (k, r["step"], r.get("bone"),
+                        tuple(r.get("posQ12") or []))
+            if k == "camShift":
+                return (k, r["step"], r.get("target"), r.get("axis"),
+                        r.get("deltaQ12"))
+            if k == "lookAtPointAlt":
+                return (k, r["step"])
             return (k, r["step"])
         fn_sigs = {}          # canonical content sig -> group idx
         fn_twin_sigs = {}     # (overlay, twin sig) -> group idx
@@ -1212,7 +2767,8 @@ def main():
                 r2 = {k: v for k, v in r.items()
                       if k not in ("cite", "fn", "overlay", "pages",
                                    "audioCmds", "audioIdxReset",
-                                   "audioAdjacent", "text", "guard")}
+                                   "audioAdjacent", "text", "guard",
+                                   "line")}
                 sig_rows.append(json.dumps(r2, sort_keys=True))
             # the CONTENT sig alone (twin overlays carry different fn/file
             # names for the SAME driver body — NURSE1's func_800D725C @
@@ -1302,10 +2858,16 @@ def main():
                     entry["fades"].append(r)
                 elif k == "crossfade":
                     entry["crossfades"].append(r)
+                elif k == "bgmNewSong":
+                    entry["newSongs"].append(r)
+                elif k == "rumble":
+                    entry["rumbles"].append(r)
                 elif k == "stepReset":
                     entry["stepReset"].append(r)
                 elif k == "stepSet":
                     entry["stepSet"].append(r)
+                elif k == "skipGate":
+                    entry["skipGates"].append(r)
                 elif k == "audioGate":
                     entry["audioGates"].append(r)
                 elif k == "dmsRead":
@@ -1316,6 +2878,101 @@ def main():
                     entry["awaitAnims"].append(r)
                 elif k == "timerSet":
                     entry["timerSets"].append(r)
+                # W134-A7: the new classes
+                elif k in ("modelLoad", "slotSpawn", "anmSwap", "anmRestore",
+                           "slotDespawn"):
+                    entry["spawns2"].append(r)
+                elif k == "dmsLoad":
+                    entry["dmsLoads"].append(r)
+                elif k == "fxFlag":
+                    entry["fxFlags"].append(r)
+                elif k == "machineSet":
+                    entry["machineSets"].append(r)
+                elif k == "flagWrite":
+                    entry["flagWrites"].append(r)
+                elif k == "dmsIndex":
+                    entry["dmsIndexWrites"].append(r)
+                # W135-A2 (A5 D5/D6/D4): the scripted-camera rows
+                elif k in ("camPosSet", "camLookSet", "targetSet", "watchSet"):
+                    entry["camSets"].append(r)
+                elif k == "boneCam":
+                    entry["boneCams"].append(r)
+                elif k == "camShift":
+                    entry["camShifts"].append(r)
+                elif k == "lookAtPointAlt":
+                    entry["lookAtPointAlts"].append(r)
+        # W134-A7 (gap 1b): THE DISPATCH FIELD per fnGroup — "event" (the
+        # fn is in the overlay's g_MapEventFuncs[] table, entered by the
+        # MAP_EVENTS scan — events_main.c:203-206) vs "sequential" (the
+        # fn is in NO event row; it is called directly from another fn —
+        # the ending master's dispatch). PARK's 4 fns are 4 separate map
+        # events (A1 D-2a); AQRM's 2 parts are 2 events; the ending
+        # family's sub-drivers are sequential. The cite is the event row
+        # (header.c + map_events.c) or the call site.
+        for g in entry["fnGroups"]:
+            okey = g["overlay"]
+            fn_short = g["fn"].split(":")[1]
+            ov = overlays[okey]
+            mefs = parse_map_event_funcs(ov)
+            if fn_short in mefs:
+                g["dispatch"] = "event"
+                g["dispatchCite"] = mefs[fn_short][1]
+                evs = event_rows_for(ov, fn_short)
+                if evs:
+                    g["events"] = evs
+            else:
+                callers = find_callers(ov, overlay_files.get(okey, ()),
+                                       fn_short)
+                if callers:
+                    g["dispatch"] = "sequential"
+                    fname_c, caller_fn, lineno_c = callers[0]
+                    g["dispatchCite"] = ("src/maps/%s/%s:%d (%s calls %s)"
+                                          % (okey.lower(), fname_c,
+                                             lineno_c, caller_fn,
+                                             fn_short))
+                    g["calledBy"] = ["%s:%s" % (f, c) for f, c, _l in
+                                     callers]
+                else:
+                    g["dispatch"] = "unattributed"
+                    entry["gaps"].append(
+                        "%s: neither a g_MapEventFuncs entry nor a called "
+                        "fn (dispatch unattributed)" % fn_short)
+        # W134-A7 (gap 1): THE MASTER-CHAIN field — every driver of an
+        # overlay with a D_800F4805 dispatch machine carries the whole
+        # ending-chain graph (the master + the dispatchers + the flag
+        # branches + the chain's own rows).
+        for okey in entry["overlays"]:
+            if okey in chains:
+                entry["chain"] = chains[okey]
+                break
+        # W134-A7 (gap 1): the per-driver DMS-load flag pairs — the
+        # sub-drivers' own guarded loads (func_800E62CC case 38's
+        # ENDAA/ENDBA by EventFlag_449, func_800E4714 case 29's
+        # LAST3/LAST5 by the vial flag, func_800E7380 case 11's ENDC
+        # only-if-449 — the ending family's in-driver container swaps).
+        if entry["dmsLoads"]:
+            entry["loadBranches"] = pair_flag_branches(
+                entry["dmsLoads"], "file")
+            for br in entry["loadBranches"]:
+                br["trueLoad"] = br.pop("true")
+                if "false" in br:
+                    br["falseLoad"] = br.pop("false")
+                if "falseCite" in br:
+                    br["falseLoadCite"] = br.pop("falseCite")
+            # merge the sub-driver pairs into the overlay's chain graph
+            # (dedupe by (fn, state, flag) — the entry's own rows)
+            for okey in entry["overlays"]:
+                if okey not in chains:
+                    continue
+                ch = chains[okey]
+                have = {(b.get("fn"), b.get("state"), b.get("flag"))
+                       for b in ch.get("loadBranches", [])}
+                for br in entry["loadBranches"]:
+                    k = (br.get("fn"), br.get("state"), br.get("flag"))
+                    if k not in have:
+                        ch.setdefault("loadBranches", []).append(br)
+                        have.add(k)
+                break
         # message texts for the referenced indices (per overlay) + the
         # FULL page lists (the message = consecutive strings until the
         # ~E page; map_msg.c's g_MapMsg_CurrentIdx++ walk, text_draw.h's
@@ -1433,45 +3090,98 @@ def main():
             "stepInc": len(entry["stepInc"]),
             "fades": len(entry["fades"]),
             "crossfades": len(entry["crossfades"]),
+            "newSongs": len(entry["newSongs"]),
+            "rumbles": len(entry["rumbles"]),
             "stepReset": len(entry["stepReset"]),
             "stepSet": len(entry["stepSet"]),
+            "skipGates": len(entry["skipGates"]),
             "audioGates": len(entry["audioGates"]),
             "dmsReads": len(entry["dmsReads"]),
             "charaClears": len(entry["charaClears"]),
             "awaitAnims": len(entry["awaitAnims"]),
             "timerSets": len(entry["timerSets"]),
             "fnGroups": len(entry["fnGroups"]),
+            # W134-A7: the new classes
+            "spawns2": len(entry["spawns2"]),
+            "dmsLoads": len(entry["dmsLoads"]),
+            "machineSets": len(entry["machineSets"]),
+            "flagWrites": len(entry["flagWrites"]),
+            "fxFlags": len(entry["fxFlags"]),
+            "dmsIndexWrites": len(entry["dmsIndexWrites"]),
+            # W135-A2: the scripted-camera rows
+            "camSets": len(entry["camSets"]),
+            "boneCams": len(entry["boneCams"]),
+            "camShifts": len(entry["camShifts"]),
+            "lookAtPointAlts": len(entry["lookAtPointAlts"]),
             "gaps": len(entry["gaps"]),
         })
+    # W134-A7 (gap 4): THE NPC SETSTATE SUMMARY — the per-driver NPC-only
+    # SetState rows (the runtime's k_dmsNpcSetStateFiles table source —
+    # src/sh1_dms.c:2196-2202 covers only NURSE1+NURSE2 today; A3 RC-5).
+    # The rows are the charaStates[] entries whose target is an NPC slot
+    # (the PLAYER rows stay in charaStates[] — the walk's own schedule).
+    npc_set_state = {}
+    for base in sorted(sem):
+        rows = [{"step": c["step"], "fnGroup": c.get("fnGroup", 0),
+                 "target": c["target"], "state": c["state"],
+                 "fn": c["fn"], "overlay": c["overlay"], "cite": c["cite"]}
+                for c in sem[base]["charaStates"]
+                if str(c.get("target", "")).startswith("NPC")]
+        npc_set_state[base] = {"count": len(rows), "rows": rows}
     doc = {
         "schema": "SH1X-DRIVERSEMANTICS",
-        "version": 2,
-        "source": ("silent-hill-decomp sweep of the 51 driver functions "
-                   "in tools/room_cutscene_table.json + the overlay BIN "
-                   "reads (audioCmds u16 arrays + MAP_MESSAGES strings at "
-                   "VA-0x800C9578, the W120 overlay-base law). Every row "
-                   "carries a cite. steps: the driver case number; -1 = "
-                   "the default clause; -2 = pre-switch. waits seconds = "
-                   "the raw Q12 int (secondsF = the float twin). Direct "
-                   "SD_Call sites are sfxCalls[] (NOT msgs[]) — msgs[] "
-                   "stays strictly the Event_DisplayMapMsgWithAudio "
-                   "sites; the emission choice is documented here and in "
-                   "tools/glb_dms_embed.py's law text. W127: stepSet[] "
-                   "= every SysWork_StateStepSet(0,N)/Event_SysStateStepSet"
-                   "(false,N) MAIN-step re-point (the JUMP law — the case "
-                   "graphs are NOT linear step+1; target -1/NO_VALUE = the "
-                   "END); `cond` classes the guard (unconditional / pad-skip "
-                   "/ savegame / audio / timer / counter) and `guard` "
-                   "carries the verbatim C condition. audioGates[] = the "
-                   "Sd_AudioStreamingCheck() steps (`class` none = advance "
-                   "when no XA line streams, playing = advance when one "
-                   "does); a stepSet/stepInc row inside such a case carries "
-                   "the gate's guard. W127/F3: fnGroups[] = the ordered "
-                   "content-deduped driver-fn groups (the sequential sub- "
-                   "drivers AQRM 2 / LAST5 2 / PARK 4 — twin overlays "
-                   "collapse); every row carries fnGroup = its group. "
-                   "W127/F5: dmsReads[] = the drivers' own "
-                   "Dms_CharacterTransformGet(&NPC_CHARA(n), ..., \"NAME\") "
+        "version": 3,
+        "source": ("silent-hill-decomp sweep of the 51 table rows / 53 "
+                   "driver functions in tools/room_cutscene_table.json "
+                   "(+ the W134-A7 master-chain machines) + the overlay "
+                   "BIN reads (audioCmds u16 arrays + MAP_MESSAGES "
+                   "strings at VA-0x800C9578, the W120 overlay-base law). "
+                   "Every row carries a cite. steps: the driver case "
+                   "number; -1 = the default clause; -2 = pre-switch. "
+                   "waits seconds = the raw Q12 int (secondsF = the "
+                   "float twin). Direct SD_Call sites are sfxCalls[] "
+                   "(NOT msgs[]) — msgs[] stays strictly the "
+                   "Event_DisplayMapMsgWithAudio sites; the emission "
+                   "choice is documented here and in tools/glb_dms_"
+                   "embed.py's law text. W127: stepSet[] = every "
+                   "SysWork_StateStepSet(0,N)/Event_SysStateStepSet(false,"
+                   "N) MAIN-step re-point (the JUMP law — the case graphs "
+                   "are NOT linear step+1; target -1/NO_VALUE = the END); "
+                   "`cond` classes the guard (unconditional / pad-skip / "
+                   "savegame / audio / timer / counter) and `guard` "
+                   "carries the verbatim C condition. W135-A1: "
+                   "skipGates[] = the pre-switch Pad_ButtonClickedBind"
+                   "(skip) blocks (31 driver fns; the A1 census §2.4): "
+                   "each row carries the engine's own step window "
+                   "[stepLo..stepHi] with the operators' strictness, the "
+                   "action (set = SysWork_StateStepSet(0,N) / reset = "
+                   "SysWork_StateStepReset() -> NO_VALUE -> the default "
+                   "clause / setraw = the raw sysStateSteps[0] = N form), "
+                   "the target, the nested step exclusions (AMUSE1's "
+                   "!= 20 && != 22), the SD_Call(19)/SD_Call(0x13) XA "
+                   "stop side, the savegame/helper/flag-var side rows, "
+                   "and OPEN's skipBool (the default clause's unfreeze"
+                   "(true) steering, map0_s00_2.c:199-215); the enum "
+                   "tokens resolve through the FN-LOCAL typedefs (the "
+                   "file-global parse would take the last same-name "
+                   "enum — PARK's EventState_Skip = 3 vs the file's "
+                   "later = 28). audioGates[] = the "
+                   "Sd_AudioStreamingCheck() steps (`class` none = "
+                   "advance when no XA line streams, playing = advance "
+                   "when one does); a stepSet/stepInc row inside such a "
+                   "case carries the gate's guard. W127/F3: fnGroups[] = "
+                   "the ordered content-deduped driver-fn groups (the "
+                   "sequential sub-drivers AQRM 2 / LAST5 2 / PARK 4 / "
+                   "LAST12 2 — twin overlays collapse); every row "
+                   "carries fnGroup = its group. W134-A7: each fnGroup "
+                   "carries `dispatch` = event (the fn is in the "
+                   "overlay's g_MapEventFuncs[] — entered by the "
+                   "MAP_EVENTS scan, events_main.c:203-206; PARK's four "
+                   "fns are FOUR separate map events) or sequential "
+                   "(called directly from another fn — the ending "
+                   "master's dispatch; the cite is the call site). "
+                   "W127/F5: dmsReads[] = the drivers' own Dms_"
+                   "CharacterTransformGet(&NPC_CHARA(n), ..., \"NAME\") "
                    "slot attributions (+ the shared Map_CutsceneObjects-"
                    "Update reads for the map7_s03 finale drivers) + "
                    "charaClears[] = the Chara_ModelCharaIdClear slot "
@@ -1481,22 +3191,97 @@ def main():
                    "audio array carries `adjacent` = the next 16 BIN "
                    "u16s past its end (the engine's u8-cursor read-past "
                    "window). W127/F11: timerSets[] = the direct "
-                   "g_Cutscene_Timer = Q12(x) case-body writes. W128-C: "
-                   "driverSteps[] = the per-DMS case ranges of the "
-                   "INTERLEAVED fn chains (one fn driving TWO DMS files "
-                   "in sequence — the D_800F4806 index flips + the "
-                   "mid-fn Dms_HeaderFixOffsets re-fixes: ENDAA/ENDAB, "
-                   "ENDBA/ENDBB, AMUSE2/AMUSE2B); startStep = the first "
-                   "range's low end (the engine never resets "
-                   "sysStateSteps[0] at a mid-fn swap — game.h:476-503 "
-                   "zeroes it only at a fn boundary)."),
+                   "g_Cutscene_Timer = Q12(x) case-body writes (+ the "
+                   "W134-A7 NO_VALUE writes — the DMS-sampling off-"
+                   "window, valueQ12 -1). W128-C: driverSteps[] = the "
+                   "per-DMS case ranges of the INTERLEAVED fn chains "
+                   "(one fn driving TWO DMS files in sequence — the "
+                   "D_800F4806 index flips + the mid-fn Dms_HeaderFix-"
+                   "Offsets re-fixes: ENDAA/ENDAB, ENDBA/ENDBB, "
+                   "AMUSE2/AMUSE2B); startStep = the first range's low "
+                   "end (the engine never resets sysStateSteps[0] at a "
+                   "mid-fn swap — game.h:476-503 zeroes it only at a fn "
+                   "boundary). W134-A7 (gap 1): `chain` = the map7_s03 "
+                   "ending dispatch graph — the master func_800E3390's "
+                   "D_800F4805 machine (map7_s03_3.c:5268) that chains "
+                   "LAST12 (func_800E3F30 + func_800E4714) -> LAST3/"
+                   "LAST5 etc., with the savegame flag branches "
+                   "({flag, true, false} + the DMS-load branches), the "
+                   "dispatcher machines (func_800E3B6C/3C48/3D18/3E84) "
+                   "with their MAP_EVENTS rows, the chain's own rows "
+                   "(calls/dmsLoads/spawns2/timerSets/flagWrites/fades/"
+                   "crossfades/stepSets/machineSets/skip); in chain "
+                   "`machineSets` = the machine's own D_800F4805 flow "
+                   "writes (`++`/`= N`/`+= N`/`= NO_VALUE`); in chain rows `step` = "
+                   "the D_800F4805 state. W134-A7 (gap 2): every "
+                   "timerSteps[] row carries the engine helper's OWN two "
+                   "bools VERBATIM (clampToEnd, autoAdvance — Event_"
+                   "CutsceneTimerAdvance.h:17-43; the startTime clamp-"
+                   "up is unconditional in the helper); 324/324 sites "
+                   "verified against the decomp (the corpus-wide call-"
+                   "site count == the timerSteps[] row count). W134-A7 "
+                   "(gap 3): "
+                   "spawns2[] = the map-local model-load family the "
+                   "Chara_* patterns miss — func_800E9260(charaId, "
+                   "animDataIdx) model loads (animDataIdx 4/5 = the "
+                   "helper's own cases 4/5 WRAP the *_LAST anm swap + "
+                   "the post-load restore around the load, func_800E9260 "
+                   ":8055-8068 — the internal calls the driver never "
+                   "makes directly), func_800E9444(charaId, "
+                   "chara*) slot spawns, func_800E94C0/94F4 the "
+                   "CHARA_FILE_INFOS animFileIdx swap/restore (the "
+                   "targetFiles parsed from the decomp definitions), "
+                   "func_800E9490 slot despawns — the A6 E10/E11 "
+                   "Incubator rows; dmsLoads[] = every Fs_QueueStartRead"
+                   "(FILE_ANIM_*_DMS) site with its buffer; fxFlags[] = "
+                   "the prelude's D_800EDA04 white-noise overlay writes; "
+                   "machineSets[] = the sub-drivers' own D_800F4805 "
+                   "hand-off writes; flagWrites[] = the drivers' "
+                   "Savegame_EventFlagSet/Clear sites; dmsIndexWrites[] "
+                   "= the D_800F4806 live-DMS selector writes (A6 E4 — "
+                   "which buffer the shared sampler reads: =0 "
+                   "FS_BUFFER_20, =1 FS_BUFFER_18). W134-A7 (gap 4): "
+                   "the npcSetState block = the per-driver NPC-only "
+                   "SetState rows (the runtime's k_dmsNpcSetStateFiles "
+                   "table source — sh1_dms.c:2196-2202 covers only "
+                   "NURSE1+NURSE2 today; the fn-local chara aliases "
+                   "cybilChara/dahliaChara/lisaChara/player resolve to "
+                   "their NPC slots)."),
         "decomp": args.decomp,
         "ripRoot": args.rip_root,
         "counts": {
             "dms": len(sem),
             "driverFns": sum(len(v["fns"]) for v in drivers.values()),
             "errors": len(errors),
+            "chainOverlays": sorted(chains.keys()),
+            "skipGateFns": sum(1 for v in sem.values()
+                                if v["skipGates"]),
+            "skipGates": sum(len(v["skipGates"]) for v in sem.values()),
+            "npcSetStateDrivers": len([v for v in npc_set_state.values()
+                                       if v["count"]]),
+            "npcSetStateRows": sum(v["count"] for v in
+                                   npc_set_state.values()),
         },
+        "npcSetState": {
+            "law": ("the per-driver NPC-only Event_CharaAnimCmdExecute("
+                    "CharaAnimCmd_SetState, &NPC_CHARA(n), state) rows — "
+                    "the source table for the runtime's k_dmsNpcSetState-"
+                    "Files (src/sh1_dms.c:2196-2202 covers only NURSE1 + "
+                    "NURSE2; A3 RC-5). The PLAYER rows stay in "
+                    "charaStates[]. The fn-local chara aliases "
+                    "(cybilChara/dahliaChara/lisaChara macros, the "
+                    "`player` pointer) resolve to their NPC slots."),
+            "drivers": npc_set_state,
+        },
+        # W135-A2 (A5 D5/D6): THE GLOBAL CAMERA CENSUS — every scripted
+        # camera site in src/maps/ (the kinds posSet/lookSet/targetSet/
+        # watchSet/boneCam/lookAtPointAlt, the warp class, the case, the
+        # Q12 constants; `dms` = the site's fn is a corpus DMS driver —
+        # the rows the walk replays; the rest = the non-DMS scripted
+        # cutscenes, the honest tail). The test gate re-sweeps the decomp
+        # with THIS file's camera_census() and pins the totals + the
+        # spot-check constants.
+        "cameraCensus": camera_census(args.decomp, corpus_fn_map),
         "drivers": sem,
     }
     json.dump(doc, open(args.out, "w"), indent=1, sort_keys=True)
@@ -1505,12 +3290,20 @@ def main():
         for e in errors[:40]:
             print("  " + e)
     tot = lambda k: sum(c[k] for c in census)
+    cam_tot = doc["cameraCensus"]["totals"]
     print("gen_driver_semantics.py: %d DMS files, %d driver fns: "
           "%d msg sites, %d audio arrays (%d cmds), %d sfxCalls, "
           "%d charaStates, %d spawns, %d waits, %d timerSteps, "
           "%d stepInc, %d fades, %d crossfades, %d stepSet, %d "
           "audioGates, %d dmsReads, %d charaClears, %d awaitAnims, "
-          "%d timerSets, %d fnGroups, %d gaps -> %s"
+          "%d timerSets, %d fnGroups, %d gaps; W134-A7: %d spawns2, "
+          "%d dmsLoads, %d machineSets, %d flagWrites, %d fxFlags, "
+          "%d dmsIndexWrites, %d NPC SetState rows, %d chain "
+          "overlay(s); W135-A1: %d skip gates in %d drivers; W135-A2: "
+          "%d camSets, %d boneCams, %d camShifts, "
+          "%d lookAtPointAlts in the drivers; the census: %d posSet / "
+          "%d lookSet / %d targetSet / %d watchSet / %d boneCam / "
+          "%d lookAtPointAlt sites in src/maps/ -> %s"
           % (len(sem), doc["counts"]["driverFns"], tot("msgs"),
              sum(c["audioArrays"] for c in census),
              tot("audioCmdsUnique"), tot("sfxCalls"), tot("charaStates"),
@@ -1518,7 +3311,17 @@ def main():
              tot("stepInc"), tot("fades"), tot("crossfades"),
              tot("stepSet"), tot("audioGates"), tot("dmsReads"),
              tot("charaClears"), tot("awaitAnims"), tot("timerSets"),
-             tot("fnGroups"), tot("gaps"), args.out))
+             tot("fnGroups"), tot("gaps"), tot("spawns2"),
+             tot("dmsLoads"), tot("machineSets"), tot("flagWrites"),
+             tot("fxFlags"), tot("dmsIndexWrites"),
+             doc["counts"]["npcSetStateRows"],
+             len(doc["counts"]["chainOverlays"]),
+             doc["counts"]["skipGates"], doc["counts"]["skipGateFns"],
+             tot("camSets"), tot("boneCams"), tot("camShifts"),
+             tot("lookAtPointAlts"),
+             cam_tot["posSet"], cam_tot["lookSet"], cam_tot["targetSet"],
+             cam_tot["watchSet"], cam_tot["boneCam"],
+             cam_tot["lookAtPointAlt"], args.out))
     return 0 if not errors else 1
 
 

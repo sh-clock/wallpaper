@@ -4822,6 +4822,46 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
     sh1_perf_enter(SH1_PERF_CUT_UI);   /* W128-F: border + fade + mapmsg */
     sh1_cutscene_ui_draw(fb, R->dither);   /* B7-1: the border's DTE gate; the fade TILE never dithers */
     sh1_perf_exit();
+    /* W134-W2b: THE LIGHTNING/STATIC FAMILY'S RENDER BRIDGE — the engine's
+     * func_800E9874 fx hook runs on the game frame, AFTER the 3D OT and
+     * UNDER the fade tile/border/text (the bolts ride the world's own OT
+     * layers; the PoC's post-scene paint = the same stacking). The bridge
+     * is a NO-OP unless the walk armed the family (sh1_lightning_active,
+     * map7_s03-only) — every other room pays one branch. The ctx: the
+     * gte view registers (the same G the per-item compose uses), the live
+     * actor positions (the god NPC4 / Dahlia NPC1 — the AnmChara inst
+     * list by e_CharaId), and Harry's 18 bone worlds (the static family's
+     * node walk). */
+    if (sh1_lightning_active()) {
+        Sh1LightningCtx lnCtx;
+        static int32_t lnPos[8][3];       /* the inst list's Q12 worlds */
+        static int32_t lnHero[18][3];     /* HarryBone_Count == 18 */
+        int lnIds[8];
+        int lnN = sh1_chara_inst_list(8, lnPos, lnIds);
+        const int32_t (*god)[3] = NULL, (*dah)[3] = NULL;
+        for (int i = 0; i < lnN; i++) {
+            /* e_CharaId (chara.h:98-117): Incubator=36 / MonsterIncubator=23
+             * (the god — NPC_CHARA(4)'s spawned row) and EndingDahlia=31
+             * (NPC_CHARA(1)) */
+            if (!god && (lnIds[i] == 36 || lnIds[i] == 23)) god = &lnPos[i];
+            if (!dah && lnIds[i] == 31) dah = &lnPos[i];
+        }
+        int32_t heroR[9], heroT[3];
+        for (int b = 0; b < 18; b++)
+            if (sh1_anm_player_bone_world(b, heroR, heroT))
+                memcpy(lnHero[b], heroT, sizeof(heroT));
+        memset(&lnCtx, 0, sizeof(lnCtx));
+        lnCtx.rgb = fb->rgb;  lnCtx.w = fb->w;  lnCtx.h = fb->h;
+        memcpy(lnCtx.rt, gteView.rt, sizeof(lnCtx.rt));
+        memcpy(lnCtx.camQ8, gteView.camQ8, sizeof(lnCtx.camQ8));
+        lnCtx.viewH = gteView.h;
+        lnCtx.dither = R->dither;
+        lnCtx.ps1 = R->opts.ps1;
+        lnCtx.godPos = god;
+        lnCtx.dahliaPos = dah;
+        lnCtx.heroBones = (const int (*)[3])lnHero;
+        sh1_lightning_tick(0.0f, &lnCtx);   /* dt: the walk's stored clock */
+    }
     /* ---- W80 (MapDataRun): the SH1X.mapData debug overlay ----------------
      * ON TOP of everything (a debug layer — the trigger rects / speed
      * zones / map points / spawn instances at the decomp world positions;
