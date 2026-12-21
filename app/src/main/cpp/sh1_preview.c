@@ -170,6 +170,18 @@ static CamPose playback_current_pose(const Playback *P, const CamTrack *tr,
         /* V51 C-F1: the engine's own chain (was the float quat_from_lookat) */
         cp.q = clk_engine_lookat_quat(ovr->eye, ovr->target);
         cp.fovDeg = ovr->fovDeg;
+        /* W134-A6/D1 — THE RENDER PATH'S PROJECTION SOURCE: a cutscene's
+         * fov comes from the LIVE vc_work.geom_screen_dist (the value the
+         * tick's DMS lerp wrote and the border's no-flag 224->377 zoom
+         * override — cutscene_border.c:179-182 — may have replaced), the
+         * same carrier the engine's SetGeomScreen(vcWork.geom_screen_dist)
+         * renders with (vc_main.c:314). ovr->fovDeg is the last tick's
+         * compose; this read makes the pose/fov source THE CARRIER itself
+         * (held between ticks exactly like the engine holds the GTE
+         * projection between ticks). --cam/--fixcam (no cut pointer) keep
+         * the override's own fovDeg untouched. */
+        if (ovr->cut)
+            cp.fovDeg = sh1_vcam_cutscene_projection_fov();
     } else {
         TrackEv ev = camtrack_eval(tr, P->t);
         cp.ev = ev;

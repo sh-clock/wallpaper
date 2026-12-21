@@ -116,6 +116,18 @@ typedef struct {
 
 static LensFlareWork g_flaresys;
 static int g_fxLightPos[3];   /* v26: the engine-anchored FX light pos (Q12, glTF) */
+
+/* W135-A4: LensFlare_LensFlareEnable — lens_flare.c:41-44 VERBATIM
+ * (`g_LensFlareWork.flare_inhibit_f = false`). The drivers' END restore
+ * stack runs it (AMUSE2's own default, map6_s04_2.c:3164; NURSE2's
+ * map7_s01_2.c:539; the class list A1 §2.5 #5) after the case-0 boot's
+ * LensFlare_LensFlareDisable (:2767) held the flare off for the whole
+ * cutscene. Public for the walk's sem_end chain (the unity TU's
+ * sh1_dms.c rides before this file). */
+void sh1_lens_flare_enable(void)
+{
+    g_flaresys.flareInhibit = 0;
+}
 /* v45 (N1-F1): the tick-fired easing gate. The ENGINE eases the rate
  * once per 30 Hz MainLoop iteration (shLensFlareDraw inside the single
  * while(true) body, game_main.c:222 — one iteration = one displayed
