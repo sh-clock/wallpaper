@@ -617,24 +617,40 @@ void sh1_bgm_tick(double dt) {
             g_bgmLayerVol[s] = v;
         }
     }
-    /* one monotone pass: fire every event whose time <= clock */
-    while (g_bgmCursor < g_bgmEventCount &&
-           g_bgmEvents[g_bgmCursor].time <= g_bgmClock) {
-        bgm_fire(&g_bgmEvents[g_bgmCursor]);
-        g_bgmCursor++;
-        g_bgmStatFired++;
-    }
-    /* the loop wrap (the NRPN jump, smf_mid.c:931-973): at the end
-     * marker's time the clock jumps to the start marker's time and the
-     * cursor rewinds to the first event at/after the loop start — the
-     * song head before the start never replays; the wrap is infinite
-     * (loop_count 127, smf_mid.c:939-953).                              */
-    if (g_bgmHaveLoop && g_bgmClock >= g_bgmLoopEndTime) {
-        g_bgmClock = g_bgmLoopStartTime;
+    /* one monotone pass: fire every event whose time <= clock, bounded by
+     * the loop end. The loop body is (startTick, endTick] on every track:
+     * the marker tick's events play ONCE (0x63/0x14 is the RETURN point
+     * saved at the END of its tick — smf_mid.c:443-446 -> :937-945), the
+     * end tick's events play, and nothing past the end tick does. The old
+     * form fired the whole frame (including events past loopEnd) before
+     * wrapping and rewound with `<` (replaying the marker tick every
+     * loop); the frame remainder past the end marker was dropped. The
+     * loop keeps the remainder and runs the pass again, exactly as the
+     * engine's tick at the end marker jumps at the END of that tick
+     * (smf_mid.c:471-476 -> :946-960). */
+    for (;;) {
+        double limit = g_bgmClock;
+        if (g_bgmHaveLoop && limit > g_bgmLoopEndTime)
+            limit = g_bgmLoopEndTime;
+        while (g_bgmCursor < g_bgmEventCount &&
+               g_bgmEvents[g_bgmCursor].time <= limit) {
+            bgm_fire(&g_bgmEvents[g_bgmCursor]);
+            g_bgmCursor++;
+            g_bgmStatFired++;
+        }
+        if (!g_bgmHaveLoop || g_bgmClock <= g_bgmLoopEndTime)
+            break;
+        /* the frame remainder past the end marker rides into the new
+         * pass; an empty/inverted loop would spin — refuse it.        */
+        if (!(g_bgmLoopEndTime > g_bgmLoopStartTime))
+            break;
+        g_bgmClock = g_bgmLoopStartTime + (g_bgmClock - g_bgmLoopEndTime);
         g_bgmLoops++;
         g_bgmCursor = 0;
+        /* the loop body starts STRICTLY after the start marker's tick:
+         * skip events at/before loopStart (the old `<` replayed them). */
         while (g_bgmCursor < g_bgmEventCount &&
-               g_bgmEvents[g_bgmCursor].time < g_bgmLoopStartTime)
+               g_bgmEvents[g_bgmCursor].time <= g_bgmLoopStartTime)
             g_bgmCursor++;
     }
     /* the no-loop exhaustion: all events fired and nothing sounding */

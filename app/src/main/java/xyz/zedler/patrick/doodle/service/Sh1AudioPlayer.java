@@ -914,14 +914,16 @@ final class Sh1AudioPlayer {
         Log.i(TAG, "bgm: '" + kdt + "' carries no playable tone — silent");
         return;
       }
-      /* the loop head: the first event at/after the loop start (the
-       * engine's own wrap-rewind index, sh1_bgm_tick's cursor reset); a
-       * degenerate loop with NOTHING at/after its start plays once (the
+      /* the loop head: the first event STRICTLY after the loop start
+       * (the engine's own wrap-rewind index, sh1_bgm_tick's cursor reset);
+       * the marker tick's events play once — 0x63/0x14 is the RETURN
+       * point saved at the END of that tick (smf_mid.c:937-945). A
+       * degenerate loop with NOTHING past its start plays once (the
        * hostile-GLB class — the engine would spin its wrap silently) */
       if (loopStart >= 0.0) {
         int head = 0;
         while (head < song.events.size()
-            && song.events.get(head).time < loopStart) {
+            && song.events.get(head).time <= loopStart) {
           head++;
         }
         if (head >= song.events.size()) {
