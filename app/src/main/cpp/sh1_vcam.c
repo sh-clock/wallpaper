@@ -969,7 +969,7 @@ static int32_t vc_ret_self_view_effect_rate(int32_t cur_cam_mv_type, int32_t far
     if (w_p->nearest_enemy_xz_dist > VC_Q12F(4.0f)) mul_rate = VC_Q12F(1.0f);
     else if (w_p->nearest_enemy_xz_dist < VC_Q12F(2.0f)) mul_rate = 0;
     else mul_rate = (w_p->nearest_enemy_xz_dist - VC_Q12F(2.0f)) / 2;
-    max_rate = vc_q12_mult_precise(max_rate, mul_rate);
+    max_rate = vc_q12_mult(max_rate, mul_rate);
     ret_eff_rate = cam_max_rate;
     if (max_rate >= 0) { if (max_rate <= ret_eff_rate) ret_eff_rate = max_rate; }
     else ret_eff_rate = 0;
@@ -1220,9 +1220,9 @@ static void vc_make_ideal_cam_pos_use_vc_road_data(int32_t ideal_pos[3], VcWork 
     else                                        default_cam_dist = VC_Q12F(2.5f);
 
     near_road_data = &w_p->cur_near_road;
-    ideal_pos[0] = w_p->chara_pos.vx + vc_q12_mult_precise(default_cam_dist, vc_sin(w_p->cam_chara2ideal_ang_y));
+    ideal_pos[0] = w_p->chara_pos.vx + vc_q12_mult(default_cam_dist, vc_sin(w_p->cam_chara2ideal_ang_y));
     ideal_pos[1] = w_p->chara_top_y - VC_Q12F(0.4f);
-    ideal_pos[2] = w_p->chara_pos.vz + vc_q12_mult_precise(default_cam_dist, vc_cos(w_p->cam_chara2ideal_ang_y));
+    ideal_pos[2] = w_p->chara_pos.vz + vc_q12_mult(default_cam_dist, vc_cos(w_p->cam_chara2ideal_ang_y));
 
     cam_pos_y   = w_p->cam_pos.vy;
     chara_pos_y = w_p->chara_pos.vy;
@@ -1275,14 +1275,14 @@ static void vc_make_ideal_cam_pos_for_fix_ang_cam(int32_t ideal_pos[3], VcWork *
     offset_dist = (max_dist_to_lim_area >> 1) + VC_Q12F(1.5f);
     chara_to_cam_dist = vc_ret_3d_length(w_p->chara_pos.vx - w_p->cam_pos.vx, 0, w_p->chara_pos.vz - w_p->cam_pos.vz);
     if (chara_to_cam_dist >= VC_Q12F(7.0f))       cam_offset_forward = 0;
-    else if (chara_to_cam_dist > VC_Q12F(1.5f))   cam_offset_forward = vc_q12_mult_precise((int32_t)((int64_t)(chara_to_cam_dist - VC_Q12F(7.0f)) * 4096 / VC_Q12F(-5.5f)), VC_Q12F(0.7f));
+    else if (chara_to_cam_dist > VC_Q12F(1.5f))   cam_offset_forward = vc_q12_mult((int32_t)((int64_t)(chara_to_cam_dist - VC_Q12F(7.0f)) * 4096 / VC_Q12F(-5.5f)), VC_Q12F(0.7f));
     else                                          cam_offset_forward = VC_Q12F(0.7f);
     ideal_pos[0] = w_p->chara_pos.vx +
-                   vc_q12_mult_precise(cam_offset_forward, vc_sin(w_p->chara_eye_ang_y)) +
-                   vc_q12_mult_precise(offset_dist, vc_sin(cam_angle_vec_y + VC_ANGF(180.0f)));
+                   vc_q12_mult(cam_offset_forward, vc_sin(w_p->chara_eye_ang_y)) +
+                   vc_q12_mult(offset_dist, vc_sin(cam_angle_vec_y + VC_ANGF(180.0f)));
     ideal_pos[2] = w_p->chara_pos.vz +
-                   vc_q12_mult_precise(cam_offset_forward, vc_cos(w_p->chara_eye_ang_y)) +
-                   vc_q12_mult_precise(offset_dist, vc_cos(cam_angle_vec_y + VC_ANGF(180.0f)));
+                   vc_q12_mult(cam_offset_forward, vc_cos(w_p->chara_eye_ang_y)) +
+                   vc_q12_mult(offset_dist, vc_cos(cam_angle_vec_y + VC_ANGF(180.0f)));
     ideal_pos[1] = w_p->chara_pos.vy;
     /* the C passes lim_rd (unused param), then clamps into the NEAR ROAD's rd */
     vc_adjust_xz_in_lim_area(&ideal_pos[0], &ideal_pos[2], &w_p->cur_near_road.rd);
@@ -1335,14 +1335,14 @@ static void vc_make_ideal_cam_pos_for_through_door_cam(int32_t ideal_pos[3], VcW
                 cs_arg = (cs_arg * 16) >> 16;
                 offset_forward = offset_forward + vc_q12_mult(-offset_lateral, vc_cos(cs_arg));
             }
-            offset_lateral = vc_q12_mult_precise(-offset_scale, vc_sin(w_p->chara_eye_ang_y - through_door_param->rail_ang_y));
+            offset_lateral = vc_q12_mult(-offset_scale, vc_sin(w_p->chara_eye_ang_y - through_door_param->rail_ang_y));
         }
         ideal_pos[0] = through_door_param->rail_sta_pos[0] +
-                       vc_q12_mult_precise(offset_forward, vc_sin(through_door_param->rail_ang_y)) +
-                       vc_q12_mult_precise(offset_lateral, vc_cos(through_door_param->rail_ang_y));
+                       vc_q12_mult(offset_forward, vc_sin(through_door_param->rail_ang_y)) +
+                       vc_q12_mult(offset_lateral, vc_cos(through_door_param->rail_ang_y));
         ideal_pos[2] = through_door_param->rail_sta_pos[2] +
-                       vc_q12_mult_precise(offset_forward, vc_cos(through_door_param->rail_ang_y)) +
-                       vc_q12_mult_precise(offset_lateral, -vc_sin(through_door_param->rail_ang_y));
+                       vc_q12_mult(offset_forward, vc_cos(through_door_param->rail_ang_y)) +
+                       vc_q12_mult(offset_lateral, -vc_sin(through_door_param->rail_ang_y));
         ideal_pos[1] = through_door_param->rail_sta_pos[1];
     }
 }
@@ -1367,8 +1367,8 @@ static void vc_make_ideal_cam_pos_by_head_pos(int32_t ideal_pos[3], VcWork *w_p)
         chara2cam_ang_y = w_p->chara_eye_ang_y + VC_ANGF(170.0f);
         ideal_pos[1]    = w_p->chara_head_pos.vy + VC_Q12F(0.1f);
     }
-    ideal_pos[0] = w_p->chara_head_pos.vx + vc_q12_mult_precise(vc_sin(chara2cam_ang_y), VC_ANGF(64.8f));
-    ideal_pos[2] = w_p->chara_head_pos.vz + vc_q12_mult_precise(vc_cos(chara2cam_ang_y), VC_ANGF(64.8f));
+    ideal_pos[0] = w_p->chara_head_pos.vx + vc_q12_mult(vc_sin(chara2cam_ang_y), VC_ANGF(64.8f));
+    ideal_pos[2] = w_p->chara_head_pos.vz + vc_q12_mult(vc_cos(chara2cam_ang_y), VC_ANGF(64.8f));
 }
 
 /* vcRetMaxTgtMvXzLen (vc_main.c:1910-1923, 0x8008395C) */
@@ -1392,8 +1392,8 @@ static void vc_make_basic_cam_tgt_mv_vec(int32_t tgt_mv_vec[3], const int32_t id
         tgt_mv_vec[0] = ideal_pos[0] - w_p->cam_tgt_pos.vx;
         tgt_mv_vec[2] = ideal_pos[2] - w_p->cam_tgt_pos.vz;
     } else {
-        tgt_mv_vec[0] = vc_q12_mult_precise(max_tgt_mv_xz_len, vc_sin(now2ideal_tgt_ang_y));
-        tgt_mv_vec[2] = vc_q12_mult_precise(max_tgt_mv_xz_len, vc_cos(now2ideal_tgt_ang_y));
+        tgt_mv_vec[0] = vc_q12_mult(max_tgt_mv_xz_len, vc_sin(now2ideal_tgt_ang_y));
+        tgt_mv_vec[2] = vc_q12_mult(max_tgt_mv_xz_len, vc_cos(now2ideal_tgt_ang_y));
     }
     if (g_vc_delta_time == 0 && !(vc_work.flags & VC_WARP_CAM_TGT_F)) tgt_mv_vec[1] = 0;
     else                                                                tgt_mv_vec[1] = ideal_pos[1] - w_p->cam_tgt_pos.vy;
@@ -1495,8 +1495,8 @@ static void vc_cam_tgt_mv_vec_is_fliped_from_chara_front(int32_t tgt_mv_vec[3], 
             int32_t max_x = VC_Q4_TO_Q12(use_nearest_p->rd.max_hx) - VC_MIN_IN_ROAD_DIST;
             int32_t min_z = VC_Q4_TO_Q12(use_nearest_p->rd.min_hz) + VC_MIN_IN_ROAD_DIST;
             int32_t max_z = VC_Q4_TO_Q12(use_nearest_p->rd.max_hz) - VC_MIN_IN_ROAD_DIST;
-            post_tgt_pos[0] = pre_tgt_pos[0] + vc_q12_mult_precise(flip_dist, vc_sin(flip_ang_y));
-            post_tgt_pos[1] = pre_tgt_pos[2] + vc_q12_mult_precise(flip_dist, vc_cos(flip_ang_y));
+            post_tgt_pos[0] = pre_tgt_pos[0] + vc_q12_mult(flip_dist, vc_sin(flip_ang_y));
+            post_tgt_pos[1] = pre_tgt_pos[2] + vc_q12_mult(flip_dist, vc_cos(flip_ang_y));
             if (max_x < min_x) { min_x = vc_div_fast(min_x + max_x, 2); max_x = min_x; }
             if (max_z < min_z) { min_z = vc_div_fast(min_z + max_z, 2); max_z = min_z; }
             post_tgt_pos[0] = VC_CLAMP(post_tgt_pos[0], min_x, max_x);
@@ -1669,9 +1669,9 @@ static void vc_make_far_watch_tgt_pos(int32_t watch_tgt_pos[3], VcWork *w_p, int
         lim_y = (w_p->nearest_enemy_xz_dist >> 1) - VC_Q12F(0.5f);
         if ((w_p->chara_pos.vy + lim_y) < watch_y) watch_y = w_p->chara_pos.vy + lim_y;
     }
-    watch_tgt_pos[0] = w_p->chara_pos.vx + vc_q12_mult_precise(use_dist, vc_sin(w_p->chara_eye_ang_y));
+    watch_tgt_pos[0] = w_p->chara_pos.vx + vc_q12_mult(use_dist, vc_sin(w_p->chara_eye_ang_y));
     watch_tgt_pos[1] = watch_y;
-    watch_tgt_pos[2] = w_p->chara_pos.vz + vc_q12_mult_precise(use_dist, vc_cos(w_p->chara_eye_ang_y));
+    watch_tgt_pos[2] = w_p->chara_pos.vz + vc_q12_mult(use_dist, vc_cos(w_p->chara_eye_ang_y));
 }
 /* vcMixSelfViewEffectToWatchTgtPos (vc_main.c:1490-1693, 0x80082DF8): the
  * effect-rate mix toward the head-look target. With rate 0 (every CHASE /
@@ -1905,9 +1905,9 @@ static void vc_auto_renewal_watch_tgt_pos_and_ang_z(VcWork *w_p, int32_t cam_mv_
     if (cam_mv_type != VC_MV_SELF_VIEW) {
         vc_make_normal_watch_tgt_pos((int32_t *)&w_p->watch_tgt_pos, &w_p->watch_tgt_ang_z, w_p, cam_mv_type, cur_rd_area_size);
         if (far_watch_rate != 0) {
-            w_p->watch_tgt_pos.vx += vc_q12_mult_precise(far_watch_rate, far_watch_pos[0] - w_p->watch_tgt_pos.vx);
-            w_p->watch_tgt_pos.vy += vc_q12_mult_precise(far_watch_rate, far_watch_pos[1] - w_p->watch_tgt_pos.vy);
-            w_p->watch_tgt_pos.vz += vc_q12_mult_precise(far_watch_rate, far_watch_pos[2] - w_p->watch_tgt_pos.vz);
+            w_p->watch_tgt_pos.vx += vc_q12_mult(far_watch_rate, far_watch_pos[0] - w_p->watch_tgt_pos.vx);
+            w_p->watch_tgt_pos.vy += vc_q12_mult(far_watch_rate, far_watch_pos[1] - w_p->watch_tgt_pos.vy);
+            w_p->watch_tgt_pos.vz += vc_q12_mult(far_watch_rate, far_watch_pos[2] - w_p->watch_tgt_pos.vz);
         }
     } else {
         w_p->watch_tgt_pos.vx = far_watch_pos[0]; w_p->watch_tgt_pos.vy = far_watch_pos[1]; w_p->watch_tgt_pos.vz = far_watch_pos[2];
@@ -2176,7 +2176,7 @@ static int32_t vc_ret_smooth_cam_mv_f(const int32_t *old_pos, const int32_t *now
     rot_y = VC_ABS(vc_angle_normalize(now_ang->vy - old_ang->vy)) * 4096 / intrpt;
     rot_x = ((now_ang->vx - old_ang->vx) >= 0) ? now_ang->vx : old_ang->vx;   /* regalloc line (vc_main.c:435) */
     (void)rot_x;
-    rot_y = vc_q12_mult_precise(rot_y, vc_cos(now_ang->vx));
+    rot_y = vc_q12_mult(rot_y, vc_cos(now_ang->vx));
     return (rot_y <= ROT_Y_ANGLE_MAX) ? VC_MV_SETTLE : VC_MV_CHASE;
 #undef MOVE_DIST_MAX
 #undef ROT_X_ANGLE_MAX
@@ -2459,9 +2459,9 @@ void vcam_boot(Sh1Vcam *V, const VcRoadData *roads, const v3 *harryGlb, const v3
     int32_t px = VC_Q12F(harryGlb->x), py = VC_Q12F(-harryGlb->y), pz = VC_Q12F(-harryGlb->z);
     int32_t yaw = vc_ratan2(VC_Q12F(fwdGlb->x), VC_Q12F(-fwdGlb->z));
     int32_t cam_pos[3];
-    cam_pos[0] = px - vc_q12_mult_precise(vc_sin(yaw), VC_Q12F(1.5f));
+    cam_pos[0] = px - vc_q12_mult(vc_sin(yaw), VC_Q12F(1.5f));
     cam_pos[1] = py - VC_Q12F(1.7f);
-    cam_pos[2] = pz - vc_q12_mult_precise(vc_cos(yaw), VC_Q12F(1.5f));
+    cam_pos[2] = pz - vc_q12_mult(vc_cos(yaw), VC_Q12F(1.5f));
     vc_set_first_cam_work(cam_pos, yaw, use_through_door_cam_f);
     V->doorRail = use_through_door_cam_f;
     V->doorFwd = *fwdGlb;
