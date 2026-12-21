@@ -1284,7 +1284,16 @@ static void vc_make_ideal_cam_pos_for_fix_ang_cam(int32_t ideal_pos[3], VcWork *
                    vc_q12_mult(cam_offset_forward, vc_cos(w_p->chara_eye_ang_y)) +
                    vc_q12_mult(offset_dist, vc_cos(cam_angle_vec_y + VC_ANGF(180.0f)));
     ideal_pos[1] = w_p->chara_pos.vy;
-    /* the C passes lim_rd (unused param), then clamps into the NEAR ROAD's rd */
+    /* the engine clamps with the ROAD's OWN lim_rd — limit_area =
+     * &w_p->cur_near_road.road_p->lim_rd (vc_main.c:1971), consumed by
+     * vcAdjustXzInLimAreaUsingMIN_IN_ROAD_DIST (:2023 — the pointer IS
+     * the clamp bounds, not an unused param). The PoC substitutes the
+     * near-road COPY cur_near_road.rd: bit-identical for every road
+     * built through vcSetNearRoadAryByCharaPos (the copy is the exact
+     * Q4 -> Q12 -> Q4 round trip of lim_rd, ((x<<8)>>8)==x); the one
+     * struct where they differ (vcNullNearRoad's rd vs
+     * vcNullRoadArray[0].lim_rd) carries cam_mv_type CHASE, so this
+     * FIX_ANG path is unreachable for it                          */
     vc_adjust_xz_in_lim_area(&ideal_pos[0], &ideal_pos[2], &w_p->cur_near_road.rd);
 }
 
