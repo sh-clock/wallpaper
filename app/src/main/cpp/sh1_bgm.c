@@ -220,6 +220,10 @@ typedef struct {
     int idx;            /* the file-order index (the stable sort key)     */
     int track, tick;
     int channel, note, vel;
+    int cc7;            /* W137: a stream CC7 (ctrl 0x07) event's value,
+                         * masked to 0x7F; -1 = not a CC7 (the tracker's
+                         * fire-time input, control_change case 0x7,
+                         * smf_io.c:1548-1552)                           */
     int firstVoice;     /* into g_bgmEventVoices[]                       */
     int nVoices;
 } BgmEvent;
@@ -356,6 +360,30 @@ static char g_bgmFirst[3][112];      /* the dump's first 3 events        */
 /* full gain — the fuller arrangement the game only plays once its     */
 /* event flags arm layers 2+ (the later "next cutscene" music the       */
 /* owner recognized).                                                  */
+/*                                                                      */
+/* W137 — THE UNMANAGED-CHANNEL STREAM CC7. The engine's channel volume */
+/* is the mvol_3 PRODUCT (smf_io.c:310: l_vol = vab mvol * midi_master_ */
+/* vol * express_5 * mvol_3 >> 14) and mvol_3 is the channel's OWN CC7: */
+/* the KDT stream's control_change case 0x7 writes it (smf_io.c:1548-   */
+/* 1552, re-voluming sounding voices :1783-1793). On a MANAGED channel */
+/* the layer's per-frame Sd_MidiChannelsVolumeSet overwrites it         */
+/* (bgm_update.c:337-343, run every Bgm_Update frame) — the layer factor*/
+/* above IS the CC7 law there. On an UNMANAGED channel (a 0 slot in the */
+/* row) the layer never writes CC7, so the STREAM's own head CC7 is the */
+/* channel volume. The corpus census (all 40 KDTs, the ripper's walk): */
+/* 13 songs (C, D2, E, E2, H, H2, K, L, P, R, T, T2, X — every one on  */
+/* an all-zero row) send ctrl=0x07 value=0x6E at t=0 on EVERY note-     */
+/* carrying channel, never changed later — they play at 110/127 (~-1.25 */
+/* dB; the old player was 127/110 = 15.45% loud on them). The other   */
+/* 27 songs' stream CC7s (0x00, or 0x6E on I ch2 / K2 ch1 / Q ch1-4 /  */
+/* Z ch1) all land on MANAGED channels where the per-frame layer write */
+/* supersedes. The tracker consumes the stream's CC7 at NOTE FIRE (the */
+/* engine bakes the voice volume at key-on, volume_calc smf_io.c:1148):*/
+/* every corpus CC7 event PRECEDES every note (all at t=0), so a fire-  */
+/* time factor is exact for the corpus; a later CC7 would re-volume    */
+/* sounding voices in the engine (:1783-1793) — not modeled, the corpus */
+/* carries none. CC11 (express_5, the same product term) stays out of  */
+/* scope this wave.                                                    */
 /* ==================================================================== */
 #define BGM_LAYER_SLOTS 8        /* layerVols[0..7] — the Q12 flags     */
 static double g_bgmLayerVol[BGM_LAYER_SLOTS];   /* Q12-in-1.0 domain:     */
@@ -364,6 +392,15 @@ static double g_bgmFadeSpeed = 0.1;  /* Q12(0.1)/s — bgm_THR.c:21 (the     */
                                      /* MAP0_S00 healthy-player fade)     */
 static int    g_bgmLayerCh[16];      /* the song row: SEQ ch -> slot     */
 static int    g_bgmHaveLayerLaw = 0; /* an emitted layerChannels row     */
+static int    g_bgmHaveLayerCh = 0;  /* W137: the ROW parsed (the static
+                                      * table data is knowable even when
+                                      * the fresh-boot FLAGS are not —
+                                      * the flags gate the FACTORS, the
+                                      * row gates the stream-CC7 law)   */
+static int    g_bgmCc7[16];         /* W137: the stream's own CC7 per
+                                      * MIDI channel (the engine's
+                                      * mvol_3 — seeded 127, written by
+                                      * the stream's ctrl-0x07 events)  */
 
 /* the layer lookup at mix time: slot 0/unmanaged -> 1.0; slot s>=1 ->  */
 /* layerVol[s] (the linear CC7 law — bgmChannelVols[s] within the       */
@@ -379,6 +416,20 @@ static double bgm_layer_factor(int channel) {
 /* sd_call.c:804; the seq mvol multiplies EVERY note, smf_io.c:351)     */
 static double bgm_master_factor(void) {
     return g_bgmHaveLayerLaw ? g_bgmLayerVol[0] : 1.0;
+}
+/* W137: the stream's OWN CC7 for a channel the layer never writes — the
+ * engine's mvol_3 law (smf_io.c:310's product term; seeded 127 at
+ * smf_io.c:700, written by the stream's control_change case 0x7). A
+ * MANAGED slot keeps 1.0 here: the layer's per-frame CC7 write owns the
+ * channel (the bgm_layer_factor product above is that law). No row
+ * parsed at all (a legacy block without layerChannels) keeps the
+ * documented all-audible legacy form.                             */
+static double bgm_stream_cc7_factor(int channel) {
+    if (!g_bgmHaveLayerCh) return 1.0;         /* legacy: no row emitted */
+    int slot = g_bgmLayerCh[channel & 15];
+    if (slot > 0 && slot < BGM_LAYER_SLOTS)
+        return 1.0;                            /* managed: the layer's   */
+    return (double)g_bgmCc7[channel & 15] / 127.0;  /* unmanaged: mvol_3 */
 }
 /* the defined double->int element read (the sh1_json.c jd2i law — the  */
 /* unity carries the static; a local re-implementation keeps this file  */
@@ -594,7 +645,13 @@ static void bgm_fire(const BgmEvent *ev) {
              * counter reset (spu.cpp:975: counter.bits = 0)           */
             v->pitch = (evv->pitch > 0x3FFF) ? 0x3FFFu
                           : (evv->pitch < 0 ? 0u : (unsigned)evv->pitch);
-            v->gain = evv->gain;
+            /* W137: the unmanaged-channel stream CC7 rides the voice's
+             * key-on gain — the engine bakes volume_calc's mvol_3 term
+             * (smf_io.c:310) into the voice AT KEY-ON (smf_io.c:1148);
+             * every corpus CC7 precedes every note, so consuming the
+             * tracker at fire time is exact for the corpus (a later CC7
+             * would re-volume sounding voices, smf_io.c:1783-1793). */
+            v->gain = evv->gain * bgm_stream_cc7_factor(ev->channel);
             v->counter = 0;
             /* W111: the key-on writes the tone's own ADSR pair (the
              * key_on law, smf_io.c:1064-1073) — the envelope starts its
@@ -611,9 +668,16 @@ static void bgm_fire(const BgmEvent *ev) {
         }
     } else if (ev->type == BGMEV_NOTEOFF || ev->type == BGMEV_KEYOFF) {
         bgm_release(ev->channel, ev->note);
+    } else if (ev->type == BGMEV_OTHER && ev->cc7 >= 0) {
+        /* W137: the stream's own CC7 event — the tracker update (the
+         * engine's control_change case 0x7, smf_io.c:1548-1552). Only
+         * UNMANAGED channels consume it (at note fire, above); a managed
+         * channel's next per-frame layer write supersedes it. */
+        g_bgmCc7[ev->channel & 15] = ev->cc7;
     }
-    /* the data-only kinds (ctrl/tempo/programChange/...) ride the stream
-     * for the consumers — the player has nothing to fire for them      */
+    /* the remaining data-only kinds (tempo/programChange/pitchBend/...)
+     * ride the stream for the consumers — the player has nothing to
+     * fire for them                                                      */
 }
 
 void sh1_bgm_tick(double dt) {
@@ -924,6 +988,10 @@ typedef struct {
     double         layerTarget[BGM_LAYER_SLOTS];
     double         fadeSpeed;
     int            haveLayerLaw;
+    int            haveLayerCh;      /* W137: the row parsed (the
+                                    * stream-CC7 law's gate) */
+    int            cc7[16];         /* W137: the stream's own CC7
+                                    * (mvol_3) mid-session state */
     /* the LIVE session state (the pending-parse round trip must not
      * disturb the armed song's playback: clock/cursor/session/loops +
      * the layer fade state travel with the song) */
@@ -966,6 +1034,8 @@ static void bgm_stash_save(BgmSongStash *s) {
     memcpy(s->layerTarget, g_bgmLayerTarget, sizeof(s->layerTarget));
     s->fadeSpeed = g_bgmFadeSpeed;
     s->haveLayerLaw = g_bgmHaveLayerLaw;
+    s->haveLayerCh = g_bgmHaveLayerCh;
+    memcpy(s->cc7, g_bgmCc7, sizeof(s->cc7));
     s->playing = g_bgmPlaying;
     s->clock = g_bgmClock;
     s->session = g_bgmSession;
@@ -992,6 +1062,10 @@ static void bgm_stash_save(BgmSongStash *s) {
     memset(g_bgmLayerTarget, 0, sizeof(g_bgmLayerTarget));
     g_bgmFadeSpeed = 0.1;
     g_bgmHaveLayerLaw = 0;
+    g_bgmHaveLayerCh = 0;
+    /* W137: the fresh-slot CC7 seed (the sound_seq_off default,
+     * smf_io.c:700 — the moved-out session keeps its own in the stash) */
+    for (int c = 0; c < 16; c++) g_bgmCc7[c] = 127;
     /* the playback state resets with the swap-out (the voices note-off;
      * the session state travels WITH the stash — a stashed-out song
      * resumes from its own clock/cursor on the restore) */
@@ -1039,6 +1113,8 @@ static void bgm_stash_restore(const BgmSongStash *s) {
     memcpy(g_bgmLayerTarget, s->layerTarget, sizeof(g_bgmLayerTarget));
     g_bgmFadeSpeed = s->fadeSpeed;
     g_bgmHaveLayerLaw = s->haveLayerLaw;
+    g_bgmHaveLayerCh = s->haveLayerCh;
+    memcpy(g_bgmCc7, s->cc7, sizeof(g_bgmCc7));
     g_bgmPlaying = s->playing;
     g_bgmClock = s->clock;
     g_bgmSession = s->session;
@@ -1154,7 +1230,9 @@ void sh1_bgm_mix(int *acc, int nOut) {
      * Sd_MidiChannelsVolumeSet route, sd_call.c:795-820). Both are
      * evaluated per mix call so the fade tracks the clock live (the
      * engine re-runs Bgm_LayersUpdate per frame and the SEQ's CC7
-     * updates apply to the sounding voices). */
+     * updates apply to the sounding voices). W137: the UNMANAGED
+     * channel's stream CC7 rides v->gain instead (baked at the key-on
+     * fire — see bgm_stream_cc7_factor), not this per-mix product. */
     /* W2-D: while the stop task is armed it OWNS the master (the engine's
      * volumeBgm = volumeBgmToSet per update) — the ramping absolute volume
      * replaces the layer master until the hard stop.                  */
@@ -1226,7 +1304,13 @@ int sh1_bgm_parse(const JValue *aud) {
      * W109-F audit finding: a hostile/degraded block with events but no
      * src must not inherit the PREVIOUS song's row/flags) */
     g_bgmHaveLayerLaw = 0;
+    g_bgmHaveLayerCh = 0;
     for (int c = 0; c < 16; c++) g_bgmLayerCh[c] = 0;
+    /* W137: the stream's own CC7 re-seeds at the parse — the fresh-song
+     * default mvol_3 = 127 (sound_seq_off, smf_io.c:700; every game song
+     * change runs the stop/off path first — the parse is that fresh
+     * session). The stream's head CC7 events overwrite it at fire. */
+    for (int c = 0; c < 16; c++) g_bgmCc7[c] = 127;
     for (int s = 0; s < BGM_LAYER_SLOTS; s++) {
         g_bgmLayerVol[s] = 0.0;
         g_bgmLayerTarget[s] = 0.0;
@@ -1250,11 +1334,14 @@ int sh1_bgm_parse(const JValue *aud) {
         /* W109: the LAYER LAW inputs — the emitted song row (the verbatim
          * g_Sd_SongLayerChannels[41][16] row for this song's channel-set
          * task, sd_dat.c:39-81) + the fresh-boot layer flags + the fade
-         * speed. The law arms ONLY when BOTH the row and the flags are
+         * speed. The FACTORS arm ONLY when BOTH the row and the flags are
          * present: the per-room data-table overlays (the W109-A null
          * rows — the fresh flag value lives in the unmigrated .data)
          * emit the row WITHOUT flags, and the player keeps the legacy
          * all-audible form (never under-muting what the game plays).
+         * W137: the ROW alone (static table data — always knowable) still
+         * parses without the flags: the unmanaged-channel stream-CC7 law
+         * (bgm_stream_cc7_factor) needs only the row, never the flags.
          * The element reads are the sh1_camdat.c:436-439 value-node rule
          * (the unity compiles this TU after sh1_json.c — the struct is
          * complete). */
@@ -1262,12 +1349,15 @@ int sh1_bgm_parse(const JValue *aud) {
         const JValue *lc = jarr(src, "layerChannels");
         const JValue *lf = jarr(src, "layerFlags");
         int nlc = jcount(lc), nlf = jcount(lf);
-        if (nlc > 0 && lf) {
+        if (nlc > 0) {
             for (int c = 0; c < 16; c++) {
                 const JValue *el = c < nlc ? jat(lc, c) : NULL;
                 g_bgmLayerCh[c] = (el && el->type == JV_NUM) ?
                     bgm_jd2i(el->num) : 0;
             }
+            g_bgmHaveLayerCh = 1;
+        }
+        if (g_bgmHaveLayerCh && lf) {
             for (int s = 0; s < BGM_LAYER_SLOTS; s++)
                 g_bgmLayerTarget[s] = 0.0;
             /* an EMPTY flags array is a KNOWN hard-mute (e.g. MAP0_S01's
@@ -1373,6 +1463,11 @@ int sh1_bgm_parse(const JValue *aud) {
         d->channel = jint(ev, "channel", 0);
         d->note = jint(ev, "note", 0);
         d->vel = jint(ev, "vel", 0);
+        /* W137: the stream CC7 capture (control_change ctrl 0x07 — the
+         * emitted "ctrl"/"value" fields; masked to the engine's 7-bit c2
+         * domain); -1 = not a CC7 event (the tracker ignores those) */
+        d->cc7 = (jint(ev, "ctrl", -1) == 0x07) ?
+            (jint(ev, "value", 0) & 0x7F) : -1;
         d->firstVoice = nextVoice;
         d->nVoices = 0;
         if (!strcmp(ty, "noteOn")) {
@@ -1521,6 +1616,11 @@ void sh1_bgm_free(void) {
     g_bgmTask = 0;
     g_bgmDivision = g_bgmTracks = 0;
     g_bgmLoopStartTick = g_bgmLoopEndTick = -1;
+    g_bgmHaveLayerCh = 0;
+    /* W137: the CC7 tracker re-seeds with the teardown — the engine's
+     * sound_seq_off mvol_3 = 127 (smf_io.c:700; every song change runs
+     * the stop/off path). The next parse re-seeds identically. */
+    for (int c = 0; c < 16; c++) g_bgmCc7[c] = 127;
     g_bgmStatFired = g_bgmStatNoteOns = g_bgmStatKeyoffs =
     g_bgmStatStarts = g_bgmStatRekeys = g_bgmStatSteals =
     g_bgmStatStops = g_bgmStatDrops = 0;
