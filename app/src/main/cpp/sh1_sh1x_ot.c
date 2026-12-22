@@ -3,7 +3,7 @@
 /* come from the GLB's scenes[0].extras.SH1X (the verbatim IPD payload   */
 /* emitted by tools/ipd2gltf.py v14+; docs/SH1X_EXTRAS_SCHEMA.md).        */
 /*                                                                      */
-/* func_80057090 (bodyprog_80056D8C.c:126-162): every model's quads are  */
+/* func_80057090 (bodyprog_80056D8C.c:129-165): every model's quads are  */
 /* addPrim'd through `otTag = &arg1->org[func_800571D0(modelHdr->       */
 /* field_B_1)]` — i.e. the OT bucket index is  BASE + (zQ8 >> 3), with   */
 /* the per-model BASE from the s_ModelHeader::field_B_1 bits of the     */
