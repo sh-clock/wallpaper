@@ -258,8 +258,19 @@ static void poly_param_at(const PolyLUT *lut, double d, int *segOut, double *fOu
 static v3 poly_pos_at(const PolyLUT *lut, double d) {
     int seg; double f;
     poly_param_at(lut, d, &seg, &f);
-    return v3_add(v3_scale(lut->P[seg], (float)(1.0 - f)),
-                  v3_scale(lut->P[seg + 1], (float)f));
+    /* W139: the lerp3 form verbatim (a + (b - a) * f) in double, cast
+     * once at the store — the JS's polyPosAt (camtrack.html:7900-7904)
+     * lerps the float64 table in float64; the old v3_scale/v3_add chain
+     * ran the float32 form a*(1-f)+b*f (the same class as the line
+     * branch above). The waypoints stay the loader's float32 stores. */
+    v3 out;
+    out.x = (float)((double)lut->P[seg].x +
+                    ((double)lut->P[seg + 1].x - (double)lut->P[seg].x) * f);
+    out.y = (float)((double)lut->P[seg].y +
+                    ((double)lut->P[seg + 1].y - (double)lut->P[seg].y) * f);
+    out.z = (float)((double)lut->P[seg].z +
+                    ((double)lut->P[seg + 1].z - (double)lut->P[seg].z) * f);
+    return out;
 }
 /* polyTangentAt: segment direction, skipping zero-length segments forward,
    then backward (degenerate anchors); fallback [0,0,-1] */
@@ -328,7 +339,24 @@ static TrackEv camtrack_eval(const CamTrack *tr, double time) {
         double L = v3_dist(tr->start, tr->end);
         double T = L / (tr->speedMS > 1e-6 ? tr->speedMS : 1e-6);
         double s = cam_phase01(time, T, tr->loopMode);
-        ev.pos = v3_add(v3_scale(tr->start, (float)(1.0 - s)), v3_scale(tr->end, (float)s));
+        /* W139: the lerp3 form verbatim — a + (b - a) * s computed in double
+         * (the JS's own op order, camtrack.html:7454 `lerp3`, used at :7970)
+         * and cast ONCE at the ev.pos store. The old form
+         * v3_scale(start,(float)(1-s)) + v3_scale(end,(float)s) ran the
+         * multiply-add chain in float32 AND with a formula the reference
+         * never uses (a*(1-s)+b*s vs a+(b-a)*s): on the authored grid
+         * ~40% of (a,b,s) samples store a different float32 pos and ~0.29%
+         * flip the engine Q12 trunc (e.g. start.x=50.2268, end.x=52.7923,
+         * s=0.913375298: old C 52.570068359375 -> Q12 215327, the JS
+         * 52.570064544677734 -> Q12 215326 — one 4096-grid step). Same
+         * class as the W132 circle/figure-8 fix (the double-then-cast
+         * law; the anchors stay the loader's float32 stores). */
+        ev.pos.x = (float)((double)tr->start.x +
+                           ((double)tr->end.x - (double)tr->start.x) * s);
+        ev.pos.y = (float)((double)tr->start.y +
+                           ((double)tr->end.y - (double)tr->start.y) * s);
+        ev.pos.z = (float)((double)tr->start.z +
+                           ((double)tr->end.z - (double)tr->start.z) * s);
         if (tr->lookMode == LOOK_PATH || tr->lookMode == LOOK_LAZY) {
             double u = T > 0 ? time / T : 0;
             int returning = tr->loopMode == LOOP_PINGPONG &&
