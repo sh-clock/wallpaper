@@ -4357,8 +4357,11 @@ static void sh1_dms_sem_walk(Sh1DmsPlayer *p, double dt) {
          * MAIN step) */
         const Sh1DmsSemWait *w = sem_wait_at(p, step);
         if (w) {
-            p->semWaitAcc += dt;
-            if (p->semWaitAcc > w->seconds) {
+            /* W137: in the engine's own units — sysStateStepData[1] +=
+             * g_DeltaTimeRaw (136 a tick), `delay < elapsed` against the
+             * truncated Q12 delay. Seconds ran every hold a tick short. */
+            p->semWaitAcc += (double)DMS_DT_Q12(dt);
+            if (p->semWaitAcc > floor(w->seconds * 4096.0 + 1e-3)) {
                 p->semStep = step + 1;
                 p->semWaitAcc = 0.0; p->semFadeAcc = p->semHoldAcc = 0.0;
                 continue;
