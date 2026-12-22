@@ -367,6 +367,7 @@ static void cutscene_xa_voices_register(const char *glbPath) {
             ok = sh1_audio_xa_register_raw(sfxId, xab64);
         else
             ok = sh1_audio_xa_register(sfxId, b64);
+        if (ok) sh1_audio_xa_set_length(sfxId, jint(v, "engineTicks", 0));
         if (ok)
             printf("[audio] chara voiceline registered from %s: sfxId %d "
                    "(%s, %s, %.1f s)%s\n", glbPath, sfxId,

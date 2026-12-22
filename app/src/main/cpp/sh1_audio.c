@@ -409,6 +409,12 @@ typedef struct {
 
 static Sh1AudioVoice g_voices[SH1_AUDIO_VOICE_POOL];
 static int g_voiceCount = 0;
+/* W137: THE XA STREAM CLOCK — the VBlanks the current line still streams.
+ * The engine ends a line by the clock, not by its output: xaAudioLength =
+ * gSDXATable[idx].audioLength + 32 (sd_call.c:935), and the stop task is
+ * added once VSync(SyncMode_Count) - vSyncTimeSinceBoot passes it (:1732-
+ * 1736, :1785-1796). < 0 = no line. */
+static double g_dlgStreamLeft = -1.0;
 static Sh1AudioBedRow g_bed[SH1_AUDIO_MAX_BED];
 static int g_bedCount = 0;
 static int g_muted = 0;
@@ -2125,6 +2131,7 @@ void sh1_audio_free(void) {
         g_voices[i].pcm = NULL;
     }
     g_voiceCount = 0;
+    g_dlgStreamLeft = -1.0;
     g_bedCount = 0;
     g_active = 0;
     g_vabName[0] = 0;
@@ -2377,6 +2384,8 @@ typedef struct {
     int    frames;
     int    rate;           /* the WAV rate (44100 = the zigzag form) */
     char   speaker[24];    /* the voice table's speaker (diagnostics) */
+    int   audioLength;   /* W137: gSDXATable[].audioLength, VBlanks (the
+                          * voice row's engineTicks); 0 = not carried */
 } Sh1AudioXaVoice;
 
 static Sh1AudioXaVoice g_xa[SH1_AUDIO_MAX_XA];
@@ -2617,6 +2626,7 @@ int sh1_audio_xa_register_raw(int sfxId, const char *xaB64) {
     x->pcm = pcm;
     x->frames = frames;
     x->rate = 44100;              /* the zigzag output-stage form */
+    x->audioLength = 0;
     x->speaker[0] = 0;
     return 1;
 }
@@ -2651,8 +2661,15 @@ int sh1_audio_xa_register(int sfxId, const char *wavB64) {
     x->pcm = pcm;
     x->frames = frames;
     x->rate = rate;
+    x->audioLength = 0;
     x->speaker[0] = 0;
     return 1;
+}
+
+/* W137: the line's own gSDXATable[].audioLength, off the same voice row */
+void sh1_audio_xa_set_length(int sfxId, int audioLength) {
+    for (int i = 0; i < g_xaCount; i++)
+        if (g_xa[i].sfxId == sfxId) g_xa[i].audioLength = audioLength;
 }
 
 /* the registry census (the caller's diagnostics + the test surface) */
@@ -2900,6 +2917,7 @@ static void cs_xa_corpus_register(const char *path) {
         else
             ok = sh1_audio_xa_register(sfxId, b64);
         sh1_perf_exit();
+        if (ok) sh1_audio_xa_set_length(sfxId, jint(v, "engineTicks", 0));
         if (ok)
             printf("[audio] chara voiceline registered from %s: sfxId %d "
                    "(%s, %s, %.1f s) [the corpus scan — the driver stages "
@@ -3687,6 +3705,14 @@ int sh1_audio_dialogue_xa_fire(int sfxId) {
     v->playing = 1;                             /* (spu.cpp:975)         */
     sh1_adsr_key_on(&v->adsr);                  /* Attack from 0 (:986) */
     g_active = 1;
+    {
+        int len = 0;
+        for (int i = 0; i < g_xaCount; i++)
+            if (g_xa[i].sfxId == sfxId) len = g_xa[i].audioLength;
+        if (len <= 0)     /* a voice row without the field: the payload */
+            len = (int)(60.0 * (double)v->frames / (double)v->rate + 0.5);
+        g_dlgStreamLeft = (double)(len + 32);
+    }
     printf("[audio] dialogue XA fires: sfxId %d (%.2f s line, gain %.3f)\n",
            sfxId, (double)v->frames / (double)v->rate, (double)v->gain);
     return vi;
@@ -3695,6 +3721,7 @@ int sh1_audio_dialogue_xa_fire(int sfxId) {
 /* the page-advance STOP — SD_Call(19) (map_msg.c:236/:178): the XA stop
  * task releases the CURRENT dialogue line before the next fires        */
 void sh1_audio_dialogue_xa_stop(void) {
+    g_dlgStreamLeft = -1.0;
     for (int i = 0; i < g_dlgBindCount; i++) {
         int vi = g_dlgBind[i].voiceIdx;
         if (vi < 0 || vi >= g_voiceCount) continue;
@@ -3714,17 +3741,17 @@ void sh1_audio_dialogue_xa_stop(void) {
  * `if (Sd_AudioStreamingCheck() != AudioStreamingState_None) break;`).
  * The engine's states: None (idle) / XaLoadPending / XaPlaying; the PoC
  * fires lines synchronously (no CD latency), so "a dialogue line is
- * streaming" == any bound voice still playing — the mixer's serial-XA
- * stream-end clears v->playing (sh1_audio.c's `the serial stream's own
- * end`), so the query tracks the line's real playback length. */
+ * streaming" == the stream clock still runs. W137: the clock, not the
+ * voice — v->playing is cleared by the mixer, which does not run while
+ * muted, without an audio device, or in a --shot render, and every hold on
+ * the stream's end then never released. */
 int sh1_audio_dialogue_xa_active(void) {
-    if (g_disabled) return 0;
-    for (int i = 0; i < g_dlgBindCount; i++) {
-        int vi = g_dlgBind[i].voiceIdx;
-        if (vi < 0 || vi >= g_voiceCount) continue;
-        if (g_voices[vi].playing) return 1;
-    }
-    return 0;
+    return !g_disabled && g_dlgStreamLeft >= 0.0;
+}
+
+/* one game tick of the stream clock (the walk's own dt) */
+void sh1_audio_dialogue_xa_clock(double dt) {
+    if (g_dlgStreamLeft >= 0.0) g_dlgStreamLeft -= dt * 60.0;
 }
 
 void sh1_audio_cutscene_tick(double t) {
