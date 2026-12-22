@@ -139,6 +139,14 @@ typedef struct Sh1MapMsg {
     int         audioType;   /* g_MapMsg_AudioType (0 = None)           */
     int         displayLength; /* the rollout glyph budget              */
     int         rolloutDone;  /* the prior tick's walk completed        */
+    int         dGlyphs;      /* W141-V1b F3: -1 = no ~D; else the glyph
+                               * count BEFORE the first ~D — the ~D floods
+                               * only the walk-LOCAL displayLength
+                               * (text_draw.c:866-868); the static keeps
+                               * its +2 (map_msg.c:154/157), so the rollout
+                               * completes when the static covers the pre-
+                               * ~D glyphs (all shipped ~D rows are head-
+                               * positioned: dGlyphs 0, identical)    */
     int         posIdx;       /* W117: g_MapMsg_ActiveLine.positionIdx —
                                * 1 at Gfx_MapMsg_Reset (text_draw.c:992-
                                * 997, called ONLY at init — map_msg.c:93,
@@ -216,6 +224,7 @@ static int mapmsg_walk(Sh1MapMsg *m, char linebuf[][MAPMSG_LINE_MAX],
 
     const char *s = m->text;
     m->endForm = 0;           /* V54: set to 1 if the walk ends at '\0'    */
+    m->dGlyphs = -1;          /* W141-V1b F3: re-derived per walk (no ~D)  */
     while (*s) {
         unsigned char c = (unsigned char)*s;
         if (c == '\t' || c == ' ') {
@@ -307,8 +316,16 @@ static int mapmsg_walk(Sh1MapMsg *m, char linebuf[][MAPMSG_LINE_MAX],
                 s += 3;
                 break;
             }
-            case 'D':                          /* display-all: budget to 400 */
-                m->displayLength = MAPMSG_DISPLAY_ALL_LENGTH;
+            case 'D':                          /* display-all: the walk-LOCAL
+                                                 * budget floods to 400 (the
+                                                 * engine's displayLength
+                                                 * PARAMETER, text_draw.c:866-
+                                                 * 868 — NOT the static:
+                                                 * map_msg.c:154/157 keeps the
+                                                 * +2 progression; the draw
+                                                 * side floods from dGlyphs on
+                                                 * — see sh1_mapmsg_draw_fb)  */
+                if (m->dGlyphs < 0) m->dGlyphs = glyphs;
                 s += 3;
                 break;
             case 'C': {                      /* color switch (id 0..7) — the
@@ -429,6 +446,7 @@ void sh1_mapmsg_start(Sh1MapMsg *m, const char *text)
     m->active = 1;
     m->finished = 0;
     m->endForm = 0;
+    m->dGlyphs = -1;        /* W141-V1b F3: no ~D until a walk sees one  */
     m->chainN = 0;
     m->chainIdx = 0;
     m->posIdx = 1;           /* Gfx_MapMsg_Reset's positionIdx = 1     */
@@ -512,7 +530,14 @@ int sh1_mapmsg_tick(Sh1MapMsg *m, double dt)
      * so the ~E/'\0' returnCode (-> rolloutState = NO_VALUE) fires only
      * when the budget survives the LAST glyph with a unit to spare.
      * The old >= form latched one budget unit (1/15 s) early.           */
-    if (m->displayLength > glyphs) m->rolloutDone = 1;   /* rolloutState = NO_VALUE */
+    /* W141-V1b F3: the ~D gates the latch on the glyphs BEFORE the first
+     * ~D (dGlyphs) — the engine's ~D floods only the walk-LOCAL
+     * displayLength (text_draw.c:866-868); the static keeps its +2
+     * (map_msg.c:154/157), so the rollout completes when the static
+     * covers the pre-~D glyphs. */
+    const int latchGate = (m->dGlyphs >= 0) ? m->dGlyphs : glyphs;
+    if (m->displayLength > latchGate)
+        m->rolloutDone = 1;             /* rolloutState = NO_VALUE */
     (void)nlines; (void)color;
 
     /* the FINISH (map_msg.c:163-184): rolloutState == NO_VALUE (set by
@@ -684,6 +709,7 @@ void sh1_mapmsg_draw_fb(int w, int h, unsigned char *rgb)
         default: posY = 160; break;    /* the caller's own vy (48+112) */
     }
     int budget = m->displayLength;
+    int drawnGlyphs = 0;   /* W141-V1b F3: the ~D flood gate */
     for (int i = 0; i < nlines; i++) {
         /* Draw contiguous same-color runs directly with STRING_COLORS[id]
          * (Gfx_MapMsg_StringDraw, text_draw.c:861-863), keeping
@@ -693,6 +719,10 @@ void sh1_mapmsg_draw_fb(int w, int h, unsigned char *rgb)
         int lineY = posY + i * MAPMSG_LINE_PITCH;
         int pos = 0;
         while (lines[i][pos] && budget > 0) {
+            /* W141-V1b F3: at/past the ~D position the budget is the
+             * walk-LOCAL 400 flood (text_draw.c:866-868) */
+            if (m->dGlyphs >= 0 && drawnGlyphs >= m->dGlyphs)
+                budget = MAPMSG_DISPLAY_ALL_LENGTH;
             int runColor = linecol[i][pos];
             char run[MAPMSG_LINE_MAX];
             int rlen = 0, runGlyphs = 0;
@@ -708,6 +738,7 @@ void sh1_mapmsg_draw_fb(int w, int h, unsigned char *rgb)
             for (int k = 0; k < rlen; k++)
                 runX += sh1_glyph_char_advance((unsigned char)run[k]);
             budget -= runGlyphs;
+            drawnGlyphs += runGlyphs;
         }
         if (budget <= 0) break;
     }
