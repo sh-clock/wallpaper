@@ -2531,6 +2531,13 @@ static void sh1_chara_tick(double dt, const Sh1DmsPlayer *cut) {
             int32_t pos[3], rot[3];
             dms_character_transform_get_by_idx(pos, rot, inst->dmsIdx,
                                                cut->timerQ12, &cut->dms);
+            /* W137: every driver reads its actors inside `if
+             * (g_Cutscene_Timer >= Q12(0.0f))` (map0_s00_2.c:226-229):
+             * while the timer is NO_VALUE — the off-window, and after the
+             * END — the actor stays where the last read left it. The
+             * negative timer sampled the FIRST frame instead, so the
+             * actors jumped back to their opening marks at the END. */
+            if (cut->timerQ12 >= 0)
             for (int k = 0; k < 3; k++) {
                 inst->posQ12[k] = pos[k];
                 inst->rotQ312[k] = rot[k];
