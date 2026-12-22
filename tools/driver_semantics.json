@@ -6041,6 +6041,7 @@
      "target": "PLAYER"
     },
     {
+     "atExit": true,
      "cite": "src/maps/map6_s04/map6_s04_2.c:2599 (func_800E3244, case 18)",
      "fn": "func_800E3244",
      "fnGroup": 0,
@@ -8216,6 +8217,7 @@
    "rumbles": [],
    "sfxCalls": [
     {
+     "atExit": true,
      "cite": "src/maps/map6_s04/map6_s04_2.c:3007 (func_800E3EF4, case 42)",
      "fn": "func_800E3EF4",
      "fnGroup": 0,
@@ -39207,6 +39209,7 @@
    "rumbles": [],
    "sfxCalls": [
     {
+     "atExit": true,
      "cite": "src/maps/map7_s03/map7_s03_3.c:5963 (func_800E4714, case 15)",
      "fn": "func_800E4714",
      "fnGroup": 1,
@@ -41039,6 +41042,7 @@
      "target": "NPC5"
     },
     {
+     "atExit": true,
      "cite": "src/maps/map7_s03/map7_s03_3.c:6374 (func_800E514C, case 37)",
      "fn": "func_800E514C",
      "fnGroup": 0,
@@ -44114,6 +44118,7 @@
      "step": 36
     },
     {
+     "atExit": true,
      "cite": "src/maps/map7_s03/map7_s03_3.c:6887 (func_800E62CC, case 37)",
      "fn": "func_800E62CC",
      "fnGroup": 0,
@@ -46546,6 +46551,7 @@
      "step": 0
     },
     {
+     "atExit": true,
      "cite": "src/maps/map7_s03/map7_s03_3.c:7120 (func_800E7380, case 2)",
      "fn": "func_800E7380",
      "fnGroup": 1,
