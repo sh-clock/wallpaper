@@ -158,11 +158,16 @@ typedef struct Sh1MapMsg {
     int         active;       /* isMsgStringSet                          */
     int         finished;     /* the FINISH latch                        */
     int         endForm;      /* V54: how the LAST walk ended — 0 = ~E
-                               * (END, text_draw.c:878-880) or the 9-line
-                               * cap; 1 = '\0' (Terminate, text_draw.c:
-                               * 887-889 — map_msg.c:229-283 CHAINS these
-                               * to the next overlay message on timer
-                               * expiry instead of finishing)             */
+                               * (END, text_draw.c:870-873) or a
+                               * budget-cut walk; 1 = '\0' (Terminate,
+                               * text_draw.c:889-892 — map_msg.c:229-283
+                               * CHAINS these on timer expiry instead
+                               * of finishing); 2 = the 9-~N cap (W141-
+                               * V1b F2: returnCode stays None so map_
+                               * msg.c:294-300 never latches — the
+                               * message never auto-completes; the
+                               * anchor still uses WidthIdx = lines+1,
+                               * text_draw.c:530-533)             */
     const char *chain[MAPMSG_CHAIN_MAX];  /* V54 + W134-A9: the engine's
                                * g_MapMsg_CurrentIdx+1 successors (the
                                * overlay table's next rows) — consumed one
@@ -311,6 +316,13 @@ static int mapmsg_walk(Sh1MapMsg *m, char linebuf[][MAPMSG_LINE_MAX],
                      * text_draw.c:251-253, and ~C0 is unrepresentable as a
                      * C-string byte). */
                 } else {
+                    /* W141-V1b F2: the 9-~N cap — the engine's draw
+                     * walk exits its for-loop with returnCode still
+                     * None (text_draw.c:735 + :772-794), which map_msg.c
+                     * :294-300 does NOT latch: endForm 2 suppresses the
+                     * rollout latch (the engine's own dead end); the
+                     * anchor uses WidthIdx = lines+1 (:530-533). */
+                    m->endForm = 2;
                     goto done;   /* the 9-line cap: the walk ends here    */
                 }
                 s += 3;
@@ -530,13 +542,14 @@ int sh1_mapmsg_tick(Sh1MapMsg *m, double dt)
      * so the ~E/'\0' returnCode (-> rolloutState = NO_VALUE) fires only
      * when the budget survives the LAST glyph with a unit to spare.
      * The old >= form latched one budget unit (1/15 s) early.           */
-    /* W141-V1b F3: the ~D gates the latch on the glyphs BEFORE the first
-     * ~D (dGlyphs) — the engine's ~D floods only the walk-LOCAL
-     * displayLength (text_draw.c:866-868); the static keeps its +2
-     * (map_msg.c:154/157), so the rollout completes when the static
-     * covers the pre-~D glyphs. */
+    /* W141-V1b F2/F3: the latch = the engine's `returnCode != None &&
+     * returnCode < YesOrNo -> rolloutState = NO_VALUE` (map_msg.c:294-
+     * 300). The cap form (endForm 2) returns None — NEVER latched. A ~D
+     * page gates on the glyphs BEFORE the ~D (the ~D floods only the
+     * walk-LOCAL displayLength, text_draw.c:866-868; the static keeps
+     * its +2, map_msg.c:154/157). */
     const int latchGate = (m->dGlyphs >= 0) ? m->dGlyphs : glyphs;
-    if (m->displayLength > latchGate)
+    if (m->endForm != 2 && m->displayLength > latchGate)
         m->rolloutDone = 1;             /* rolloutState = NO_VALUE */
     (void)nlines; (void)color;
 
@@ -699,13 +712,18 @@ void sh1_mapmsg_draw_fb(int w, int h, unsigned char *rgb)
         if (wpx > longestW) longestW = wpx;
     }
     const int posX = 160 - (longestW >> 1);
+    /* W141-V1b F2: the engine anchors on g_MapMsg_WidthIdx (the widths
+     * pass's line count, :367/:530-533) — at the cap it still counted
+     * the 9th ~N (WidthIdx = lines+1): one line-pitch (cases 1/3) / one
+     * 8px step (case 4) beyond the drawn-line count alone. */
+    const int n = (m->endForm == 2) ? nlines + 1 : nlines;
     int posY;                            /* text_draw.c:697-718, the    */
     switch (posIdx) {                    /* center-relative vy + 112     */
         case 0: posY = 112 - 92; break;
-        case 1: posY = 112 + 76 - (nlines - 1) * MAPMSG_LINE_PITCH; break;
+        case 1: posY = 112 + 76 - (n - 1) * MAPMSG_LINE_PITCH; break;
         case 2: posY = 112 - 60; break;
-        case 3: posY = 112 + 44 - (nlines - 1) * MAPMSG_LINE_PITCH; break;
-        case 4: posY = 112 + (MAPMSG_MAX_LINES - nlines) * 8 - 76; break;
+        case 3: posY = 112 + 44 - (n - 1) * MAPMSG_LINE_PITCH; break;
+        case 4: posY = 112 + (MAPMSG_MAX_LINES - n) * 8 - 76; break;
         default: posY = 160; break;    /* the caller's own vy (48+112) */
     }
     int budget = m->displayLength;
