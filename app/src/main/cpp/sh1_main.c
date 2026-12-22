@@ -733,6 +733,7 @@ static void live_cutscene_disarm(LiveApp *A) {
      * loads its own; the player init resets the timer state) */
     if (g_cutPlayer.dms.buf)
         sh1_dms_free(&g_cutPlayer.dms);
+    sh1_dms_free(&g_cutPlayer.semDmsIdle);
     /* W106: the ROOM's own audio program returns — the engine's
      * SysState_Gameplay form (Sd_SfxStop of the cutscene loops + the
      * map's own song + the ambient bed re-armed at the BOOT weather:
