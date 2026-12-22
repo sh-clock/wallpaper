@@ -896,7 +896,9 @@ static int32_t r2_idle_yaw_correct(int32_t delta) {
     return corrected;
 }
 
-/* vwRetNewVelocityToTargetVal 0x8004914C (verbatim fixed point).
+/* vwRetNewVelocityToTargetVal, verbatim fixed point (vw_calc.c:128 —
+ * NO address tag in the decomp; 0x8004914C is vwLimitOverLimVector's,
+ * vw_calc.c:80 — don't chase the wrong function).
  * v43 (E18-1): the deceleration cap is MIN(spd_lim, new_spd) on the
  * positive branch / MAX(-spd_lim, new_spd) on the negative — the engine
  * keeps new_spd only when spd_lim >= new_spd (vw_calc.c:151-168); the
