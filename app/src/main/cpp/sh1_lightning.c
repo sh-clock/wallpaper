@@ -2308,12 +2308,17 @@ void sh1_lightning_state_set(int state) {
 }
 
 /* sh1_lightning_static_on — the static-on-Harry family's driver surface:
- * func_800E70F0 case 4's arm block (:7043-7045 — func_800E1788(5) +
+ * func_800E70F0 case 4's arm block (:7045-7047 — func_800E1788(5) +
  * func_800DAD54 + func_800DB288) and the steps 5-7 walk (func_800DB154,
- * :7070-7073). on=1: the clear + the 17-sprite arm; on=0: the clear. */
+ * :7072-7075). W139: on=1 clears FIRST then arms — the engine's own
+ * order (DAD54 zeroes all 400 slots and re-writes the (64,0,-64) world
+ * anchor BEFORE DB288 arms the 17 bone sprites); the old port armed
+ * without the clear, so a re-arm while slots were live accumulated up
+ * to 34 active sprites where the engine restarts from 17. on=0: the
+ * clear alone (the family's shutdown path). */
 void sh1_lightning_static_on(int on) {
     g_lnStaticOn = (on != 0);
-    if (on) ln_static_arm();
+    if (on) { ln_static_clear(); ln_static_arm(); }
     else    ln_static_clear();
 }
 
