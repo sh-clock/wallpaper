@@ -1048,6 +1048,13 @@ typedef struct Sh1DmsPlayer {
      * FS_BUFFER_14); the latch is the belt against a self-referencing
      * pair of compiled entries looping the terminal hand-off. */
     int                 semSwapDone;
+    /* W137: THE TWO DMS BUFFERS — the finale keeps two DMS files resident
+     * and samples D_800ED230[D_800F4806] (Map_CutsceneObjectsUpdate,
+     * map7_s03_3.c:5187-5253). `dms` is the file being sampled and
+     * semDmsBuf the FS_BUFFER it sits in; semDmsIdle/semDmsIdleBuf are the
+     * other file and its buffer. 0 = no row has named the buffer yet. */
+    Sh1Dms              semDmsIdle;
+    int                 semDmsBuf, semDmsIdleBuf;
     /* W135-A2 (A5 D5/D6/D4): THE SCRIPTED-CAMERA STATE — the camSet rows
      * latch their constants here (the engine's vcWork.cam_tgt_pos/
      * watch_tgt_pos after the case body's Event_CameraPositionSet/
@@ -1127,6 +1134,10 @@ static void sh1_dms_player_init(Sh1DmsPlayer *p, double rate) {
     p->semSeg = 0;
     p->semDmsOff = 0;
     p->semSwapDone = 0;
+    /* W137: the idle DMS buffer (a chain segment's sem_reset must not touch
+     * it — the finale preloads across segments) */
+    sh1_dms_free(&p->semDmsIdle);
+    p->semDmsBuf = p->semDmsIdleBuf = 0;
     /* W135-A2: the scripted-camera state (the arm resets it — a fresh
      * cutscene has no latched camera; the PRE-DMS boot pose falls back
      * to the DMS keyframe exactly like the engine's map-load boot) */
@@ -2441,19 +2452,23 @@ static void sh1_dms_sem_load_skipgates(Sh1DmsPlayer *p,
 }
 
 /* W134-W2a/1: THE DMS CONTAINER RE-ARM — the dmsLoads row's Fs_Queue-
- * StartRead(FILE_ANIM_*_DMS) + Dms_HeaderFixOffsets (the mid-cutscene
- * DMS DATA swap, D-1: map6_s04_2.c:3018/:3034 AMUSE2->AMUSE2B; the
- * finale's LAST12 case-29 LAST5 read, map7_s03_3.c:6089; ENDC's 449-
- * gated :7179). The PoC's ONE Sh1Dms container is re-armed through the
+ * StartRead(FILE_ANIM_*_DMS, buf). W137: the read fills `buf` only. When
+ * that is the buffer being sampled the file is replaced in place
+ * (map6_s04_2.c:3018/:3034 AMUSE2->AMUSE2B, both FS_BUFFER_14); otherwise
+ * it is a preload and the current file keeps playing until a D_800F4806
+ * write selects the other one (map7_s03_3.c:6084/:6089, :6533, :6899/
+ * :6903, :7179, :7289, :7690). The file comes through the
  * SAME loader the boot uses (the room GLB's embed FIRST — the label
  * carries the room half of the W114-R2 law — then the loose file beside
  * the current container's own directory). The scratch-first form (the
  * B1-F1 law) keeps the CURRENT container on a refusal (the loud reject,
  * the walk continues on the old data). 1 = re-armed, 0 = refused. */
-static int sh1_dms_container_rearm(Sh1DmsPlayer *p, const char *stem) {
+static int sh1_dms_container_rearm(Sh1DmsPlayer *p, const char *stem,
+                                   int buf) {
     char base[64];
     dms_base_name(p->dms.path, base, sizeof(base));
     if (!strcmp(base, stem)) {
+        p->semDmsBuf = buf;
         printf("[cutscene] Fs_QueueStartRead(FILE_ANIM_%s_DMS) — the "
                "container already armed (%s) — no re-read\n", stem,
                p->dms.path);
@@ -2480,6 +2495,14 @@ static int sh1_dms_container_rearm(Sh1DmsPlayer *p, const char *stem) {
             return 0;
         }
     }
+    if (buf != p->semDmsBuf) {
+        sh1_dms_free(&p->semDmsIdle);
+        p->semDmsIdle = dtmp;
+        p->semDmsIdleBuf = buf;
+        printf("[cutscene] Fs_QueueStartRead(FILE_ANIM_%s_DMS, FS_BUFFER_%d) "
+               "— the other buffer; %s keeps playing\n", stem, buf, base);
+        return 1;
+    }
     sh1_dms_free(&p->dms);
     p->dms = dtmp;
     sh1_chara_bind_dms(&p->dms);   /* the new roster's pair re-bind (the
@@ -2490,6 +2513,25 @@ static int sh1_dms_container_rearm(Sh1DmsPlayer *p, const char *stem) {
            "— Fs_QueueStartRead + Dms_HeaderFixOffsets, the mid-walk "
            "container swap law)\n", base, stem);
     return 1;
+}
+
+/* W137: the D_800F4806 write — which buffer Map_CutsceneObjectsUpdate
+ * samples from this tick on: 0 = FS_BUFFER_20, 1 = FS_BUFFER_18 (every
+ * write sits next to that buffer's own Dms_HeaderFixOffsets, e.g.
+ * map7_s03_3.c:5309/:5311 and :7281/:7283). */
+static void sh1_dms_container_select(Sh1DmsPlayer *p, int idx) {
+    int buf = idx ? 18 : 20;
+    if (p->semDmsIdle.buf && p->semDmsIdleBuf == buf) {
+        Sh1Dms t = p->dms;
+        p->dms = p->semDmsIdle;
+        p->semDmsIdle = t;
+        p->semDmsIdleBuf = p->semDmsBuf;
+        sh1_chara_bind_dms(&p->dms);
+        dms_base_name(p->dms.path, p->semSegDms, sizeof(p->semSegDms));
+        printf("[cutscene] D_800F4806 = %d: FS_BUFFER_%d (%s) is sampled "
+               "now\n", idx, buf, p->semSegDms);
+    }
+    p->semDmsBuf = buf;
 }
 
 /* the A7 guard classes: 0 none; 1 the savegame TRUE branch; 2 the FALSE
@@ -2520,7 +2562,7 @@ static void sem_chain_row_fire(Sh1DmsPlayer *p, const Sh1SemCChainRow *r) {
     }
     switch (r->kind) {
     case 0:   /* the dmsLoad — the container re-arm */
-        sh1_dms_container_rearm(p, r->s);
+        sh1_dms_container_rearm(p, r->s, r->a);
         break;
     case 1:   /* the timerSet — g_Cutscene_Timer = Q12(x) / NO_VALUE */
         if (r->a < 0) {
@@ -2541,6 +2583,7 @@ static void sem_chain_row_fire(Sh1DmsPlayer *p, const Sh1SemCChainRow *r) {
                "sampler selector — D_800ED230[%d], the shared "
                "Map_CutsceneObjectsUpdate read, map7_s03_3.c:5193-5244)\n",
                r->step, r->a, r->a);
+        sh1_dms_container_select(p, r->a);
         break;
     case 12: case 13: case 14: case 15: case 16: {
         /* the machineSet — the master's own D_800F4805 write. The kinds:
@@ -3368,7 +3411,7 @@ static void sem_enter_step(Sh1DmsPlayer *p) {
                        step, r->file, r->guard);
                 continue;
             }
-            sh1_dms_container_rearm(p, r->file);
+            sh1_dms_container_rearm(p, r->file, r->buf);
         }
         for (int i = 0; cd && i < cd->nSpawns2; i++) {
             const Sh1SemCSpawn2 *s = &cd->spawns2[i];
@@ -3446,6 +3489,7 @@ static void sem_enter_step(Sh1DmsPlayer *p) {
                    "sampler selector — the shared "
                    "Map_CutsceneObjectsUpdate read, map7_s03_3.c:5193-"
                    "5244)\n", step, r->value);
+            sh1_dms_container_select(p, r->value);
         }
         for (int i = 0; cd && i < cd->nMachines; i++) {
             const Sh1SemCMachine *r = &cd->machines[i];
