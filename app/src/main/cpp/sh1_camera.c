@@ -502,9 +502,28 @@ static TrackEv camtrack_eval(const CamTrack *tr, double time) {
             double dth = dir * sweep * CAM_DEG;
             double dr = tr->radiusEnd - tr->radiusStart;
             double dy = tr->yEnd - tr->yStart;
-            v3 tan = v3_norm((v3){ (float)(dr * cos(th) - r * sin(th) * dth),
-                                   (float)dy,
-                                   (float)(dr * sin(th) + r * cos(th) * dth) });
+            /* W139: normalize the double tangent, cast ONCE at the store —
+             * the JS normalizes the float64 components (normSafe,
+             * camtrack.html:8067-8068 `normSafe([dr * Math.cos(th) -
+             * r * Math.sin(th) * dth, dy, ...])`, Math.hypot). The old form
+             * cast each component to float32 BEFORE v3_norm — three
+             * roundings the reference never performs: on the camtest
+             * spiral corpus the tangent v3 store matched the JS's fround
+             * value on only 35.1% of samples; the double form restores it
+             * to 66.6% (the floor = the loader's float32 param stores for
+             * radiusStart/radiusEnd/yStart/yEnd/turns/speedDegS — the
+             * documented 'float32 storage vs float64 ground truth' class).
+             * Same law as the spiral pos directly above (the W132
+             * double-then-cast rule) and the circle/figure-8 tangent
+             * branches (the sqrt-vs-Math.hypot last-ulp form is the
+             * file's documented W132 tangent idiom). */
+            double ttx = dr * cos(th) - r * sin(th) * dth;
+            double tty = dy;
+            double ttz = dr * sin(th) + r * cos(th) * dth;
+            double ttL = sqrt(ttx * ttx + tty * tty + ttz * ttz);
+            v3 tan = ttL > 1e-9
+                ? (v3){ (float)(ttx / ttL), (float)(tty / ttL), (float)(ttz / ttL) }
+                : (v3){ 0.0f, 0.0f, -1.0f };   /* normSafe default */
             if (returning) tan = v3_scale(tan, -1.0f);
             if (tr->lookMode == LOOK_PATH || tr->lookMode == LOOK_LAZY) {
                 ev.lookAt = v3_add(ev.pos, tan);
