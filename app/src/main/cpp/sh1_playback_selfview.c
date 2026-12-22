@@ -348,15 +348,20 @@ static CamPose playback_step(Playback *P, const CamTrack *tr, double dt,
         P->t += dt * P->speed;
         P->sessionT += dt * P->speed;   /* v10: monotonic — never wraps */
         if (isfinite(T) && T > 0) {
-            /* v40 audit (B-B1): camtrack.html tickPlayback (:7315-7317)
-             * — `once` tracks STOP at the end pose and the player holds
-             * (setPlaying(false)); only loop/pingPong wrap. The old code
-             * wrapped `once` unconditionally, so every finite once-track
-             * replayed in an endless loop in the engine/wallpaper while
-             * the editor previewed a single pass — the format doc:
-             * "loopMode: loop wraps, pingPong mirrors at ends, once
-             * stops at end". Held at T, cam_phase01(once, u>=1) = 1 —
-             * the end pose, exactly the editor's hold. */
+            /* v40 audit (B-B1) + the v45 editor law (F-5): camtrack.html
+             * tickPlayback (:13209+) — `once` clamps state.t at T, the
+             * end pose HOLDS (NO setPlaying(false) since v45 F-5 — the
+             * C's playback_step never pauses, only the user does);
+             * loop/pingPong wrap; a static track (duration 0) takes
+             * NEITHER branch (the isfinite(T) && T>0 gate; an unbounded
+             * once circle is T=INFINITY, sh1_camera.c:633). The old
+             * code wrapped `once` unconditionally, so every finite
+             * once-track replayed in an endless loop in the engine/
+             * wallpaper while the editor previewed a single pass —
+             * the format doc: "loopMode: loop wraps, pingPong mirrors
+             * at ends, once stops at end". Held at T, cam_phase01
+             * (once, u>=1) = 1 — the end pose, exactly the editor's
+             * hold. */
             if (tr && tr->loopMode == LOOP_ONCE) {
                 if (P->t >= T) P->t = T;      /* once: stop at the end */
             } else if (P->t >= T) {
