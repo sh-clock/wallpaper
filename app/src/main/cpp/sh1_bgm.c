@@ -1075,11 +1075,15 @@ int sh1_bgm_pending_is(const char *track) {
     return strcmp(g_bgmPending.cmd, track) == 0;
 }
 
-/* the SWAP: the current song's ownership freed, the pending moved in */
+/* the SWAP: the current song's ownership freed, the pending moved in.
+ * W137 (the pointer trace): the free is RESTORE's own first step
+ * ("free the CURRENT globals' ownership + move a stash in") — the old
+ * caller-side frees here double-freed the same un-NULLed pointers
+ * (ASan: double-free in bgm_stash_restore <- bgm_pending_swap <- the
+ * tick's completion branch, on every completed crossfade with a
+ * payload-carrying armed bed). swap stays the ONLY swapper — the
+ * PrevCmd capture must precede the restore's cmd overwrite.        */
 static void bgm_pending_swap(void) {
-    for (int i = 0; i < g_bgmCacheCount; i++) free(g_bgmCache[i].pcm);
-    free(g_bgmEvents);
-    free(g_bgmEventVoices);
     snprintf(g_bgmPrevCmd, sizeof(g_bgmPrevCmd), "%s", g_bgmCmd);
     bgm_stash_restore(&g_bgmPending);
     g_bgmHavePendingSlot = 0;
@@ -1489,6 +1493,27 @@ void sh1_bgm_free(void) {
     for (int i = 0; i < g_bgmCacheCount; i++) {
         free(g_bgmCache[i].pcm);
         g_bgmCache[i].pcm = NULL;
+    }
+    /* W137 (Finding 5 — the pending-slot lifecycle): a staged-but-
+     * never-swapped pending song owns pcm/events/voices that only
+     * bgm_pending_swap ever released — the next sh1_bgm_parse called
+     * THIS free first and leaked the stash, leaving a stale armed slot
+     * (sh1_bgm_pending_is matching the OLD target; a later crossfade
+     * swapping in the previous scene's song). Freed HERE under the slot
+     * flag ONLY: after a completed swap the stash still carries the
+     * moved-in pointers as inert copies (bgm_pending_swap stays the
+     * only swapper) and must never be freed twice; the memset zeroes
+     * the whole stash so no stale pointer survives. The crossfade-in-
+     * flight latch dies with its slot. No decomp counterpart — a
+     * PoC-internal lifecycle, defensively gated. */
+    if (g_bgmHavePendingSlot) {
+        for (int i = 0; i < g_bgmPending.cacheCount; i++)
+            free(g_bgmPending.cache[i].pcm);
+        free(g_bgmPending.events);
+        free(g_bgmPending.voices);
+        memset(&g_bgmPending, 0, sizeof g_bgmPending);
+        g_bgmHavePendingSlot = 0;
+        g_bgmCrossPending = 0;
     }
     g_bgmCacheCount = 0;
     free(g_bgmEvents);
