@@ -1416,6 +1416,24 @@ def collect_chara_aliases(body):
     return aliases
 
 
+EXIT_GUARD = re.compile(
+    r"^if \(g_SysWork\.sysStateSteps\[0\] != (\w+)\) \{?$")
+
+
+def at_exit(guard, case, enums):
+    """W137: does the call sit in the case's own `if (g_SysWork.
+    sysStateSteps[0] != N) { ... }` tail?  The body has just advanced the
+    step, so the call runs on the tick the case is LEFT, not when it is
+    entered (LAST4 case 37's SD_Call(19) after the 976->1058 timer row,
+    map7_s03_3.c:6885-6888)."""
+    m = EXIT_GUARD.match(guard or "")
+    if not m or case is None:
+        return False
+    tok = m.group(1)
+    n = int(tok, 0) if tok[0].isdigit() else (enums or {}).get(tok)
+    return n == case
+
+
 def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                  sub_driver_fns=None, chain_mode=False):
     """walk one driver fn; returns (site rows, audioIdx resets, error).
@@ -1551,6 +1569,8 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                    "fn": fn}
             if slot < 0:          # an unresolved target — keep it raw
                 row["targetRaw"] = tgt
+            if at_exit(guard, case, enums):
+                row["atExit"] = True
             rows.append(row)
             continue
         m = CALL_PATTERNS["spawn"].search(line)
@@ -1615,8 +1635,11 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                     sfx = int(tok, 0)
                 except ValueError:
                     sfx = tok
-            rows.append({"kind": "sfxCall", "step": step, "sfxId": sfx,
-                         "sfxEnum": enum, "cite": cite, "fn": fn})
+            row = {"kind": "sfxCall", "step": step, "sfxId": sfx,
+                   "sfxEnum": enum, "cite": cite, "fn": fn}
+            if at_exit(guard, case, enums):
+                row["atExit"] = True
+            rows.append(row)
             continue
         # W122-A4: the timer row — Event_CutsceneTimerAdvance(&timer,
         # rate, from, cap, clampToEnd, autoAdvance) with the verbatim

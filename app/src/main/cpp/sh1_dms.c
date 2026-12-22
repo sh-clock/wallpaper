@@ -1013,6 +1013,9 @@ typedef struct Sh1DmsPlayer {
     char            semSlots[SH1_DMS_SEM_SLOTS][24];
     int             semSlotSeeded[SH1_DMS_SEM_SLOTS];
     int             semStep;
+    int             semAtStep;   /* W137: the step whose case body ran last
+                                  * (-1 = none): the step-exit calls fire
+                                  * once semStep has moved off it */
     unsigned char   semEntered[SH1_DMS_SEM_STEPS];
     int             semMsgIdx;
     int             semAudioIdx;
@@ -1105,6 +1108,7 @@ static void sh1_dms_player_init(Sh1DmsPlayer *p, double rate) {
      * sh1_dms_driver_attach reloads it per arm; this init only resets the
      * WALK cursors) */
     p->semStep = 0;
+    p->semAtStep = -1;
     memset(p->semEntered, 0, sizeof(p->semEntered));
     p->semMsgIdx = -1;
     p->semAudioIdx = 0;
@@ -2130,6 +2134,7 @@ static void sh1_dms_sem_reset(Sh1DmsPlayer *p) {
     p->semDmsReadsN = p->semClearsN = 0;
     p->semAwaitsN = p->semTimerSetsN = 0;
     p->semSkipGatesN = 0;
+    p->semAtStep = -1;
     memset(p->semMaxStep, 0, sizeof(p->semMaxStep));
     memset(p->semSlots, 0, sizeof(p->semSlots));
     memset(p->semSlotSeeded, 0, sizeof(p->semSlotSeeded));
@@ -3269,6 +3274,43 @@ static void sem_setstate_apply(Sh1DmsPlayer *p, int step, const char *target,
     }
 }
 
+/* W137: THE STEP-EXIT CALLS (k_semCExits) — is this step row one of the
+ * calls the case makes when it LEAVES the step? The compiled entry names
+ * them on every boot route (the room-GLB embed carries the bare rows). */
+static int sem_exit_call(const Sh1DmsPlayer *p, int step, int kind, int id,
+                         const char *target) {
+    const Sh1SemCDriver *cd = sem_cdrv(p);
+    for (int i = 0; cd && k_semCExits[i].name; i++) {
+        const Sh1SemCExit *x = &k_semCExits[i];
+        if (x->fnGroup == p->semFnIdx && x->step == step &&
+            x->kind == kind && x->id == id && !strcmp(x->target, target) &&
+            !strcmp(x->name, cd->name))
+            return 1;
+    }
+    return 0;
+}
+
+/* fire them once semStep has moved off the step whose body ran last:
+ * `if (g_SysWork.sysStateSteps[0] != N) { ... }` at the end of case N */
+static void sem_leave_step(Sh1DmsPlayer *p) {
+    int from = p->semAtStep;
+    if (from < 0 || from == p->semStep) return;
+    p->semAtStep = p->semStep;
+    const Sh1SemCDriver *cd = sem_cdrv(p);
+    for (int i = 0; cd && k_semCExits[i].name; i++) {
+        const Sh1SemCExit *x = &k_semCExits[i];
+        if (x->fnGroup != p->semFnIdx || x->step != from ||
+            strcmp(x->name, cd->name))
+            continue;
+        if (x->kind == 0) {
+            printf("[cutscene] step %d left: SD_Call(%d)\n", from, x->id);
+            sh1_audio_sd_call(x->id);
+        } else {
+            sem_setstate_apply(p, from, x->target, x->id);
+        }
+    }
+}
+
 /* the step's one-shot rows — fired ONCE per step visit (the entered
  * latch); the scrub-back re-arms (a replay re-fires, the PoC's viewer
  * semantics — the engine is linear) */
@@ -3300,6 +3342,7 @@ static const Sh1SemLnHook k_semLnHooks[] = {
 };
 static void sem_enter_step(Sh1DmsPlayer *p) {
     int step = p->semStep;
+    p->semAtStep = step;   /* W137: this case's body runs now */
     if (step < 0 || step >= SH1_DMS_SEM_STEPS) return;
     if (p->semEntered[step]) return;
     p->semEntered[step] = 1;
@@ -3506,6 +3549,7 @@ static void sem_enter_step(Sh1DmsPlayer *p) {
     for (int i = 0; i < p->semStatesN; i++) {
         const Sh1DmsSemState *s = &p->semStates[i];
         if (s->fnGroup != fn || s->step != step) continue;
+        if (sem_exit_call(p, step, 1, s->state, s->target)) continue;
         sem_setstate_apply(p, step, s->target, s->state);
     }
     /* W127/F8: the playtoend form's SetState (Event_CharaAnimPlayToEnd's
@@ -3599,6 +3643,7 @@ static void sem_enter_step(Sh1DmsPlayer *p) {
     for (int i = 0; i < p->semSfxN; i++) {
         const Sh1DmsSemSfx *s = &p->semSfx[i];
         if (s->fnGroup != fn || s->step != step) continue;
+        if (sem_exit_call(p, step, 0, s->sfxId, "")) continue;
         printf("[cutscene] step %d: SD_Call(%d)\n", step, s->sfxId);
         /* W134-A9: the task map's own twin (sd_call.c:105-149 — the XA
          * stop 19 / XA play [4096,5887] / the SFX play [1280,1791] /
@@ -3983,6 +4028,7 @@ static void sh1_dms_sem_walk(Sh1DmsPlayer *p, double dt) {
      * the stored dt */
     sh1_lightning_set_dt(dt);
     while (guard++ < 64) {
+        sem_leave_step(p);   /* W137: the last case's own tail */
         /* W135-A1: THE PRE-SWITCH SKIP GATE — the engine's own block
          * order: BEFORE the switch, every tick (map7_s01_2.c:223-227
          * precedes the switch). The port's fall-through model (the
@@ -4547,6 +4593,8 @@ static void sh1_dms_player_step(Sh1DmsPlayer *p, double dt) {
                    p->semStatesN > 0);
     if (semWalk) {
         sh1_dms_sem_walk(p, dt);
+        if (!p->ended)
+            sem_leave_step(p);   /* a body that broke after advancing */
         /* W128-C: THE GLB ROW CURSOR under the semantics walk — the walk
          * owns the timer law now, but the [TIM] audit trace's glbRow
          * (the dms_timer_law gate's row lens) must still name the row the
