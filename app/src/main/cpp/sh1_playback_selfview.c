@@ -706,9 +706,11 @@ static CamPose playback_step(Playback *P, const CamTrack *tr, double dt,
 /*      standing IDLE branch is used — no double compensation. All       */
 /*      constants verbatim.]                                             */
 /*  - HEAD PAN BOUNDS from the ripped HB_BASE.ANM (DATA, not invented):  */
-/*      HarryAnim_LookAround kf 248..320 head sweep = yaw [-81.81deg,    */
-/*      +18.86deg] (magnitude bound 82deg), pitch [-7.7deg, +7.7deg]     */
-/*      (scripts/anm_head_bounds.py). Input beyond the bound CLAMPS.     */
+/*      HarryAnim_LookAround kf 248..320, head-bone LOCAL matrices       */
+/*      (int8<<5 Q12) -> vwMatrixToAngleYXZ (vw_calc.c:239-262): yaw     */
+/*      [-81.81deg, +18.86deg] (magnitude bound 82deg), pitch [-7.7deg,  */
+/*      +7.7deg]; q3_12 yaw [-930, +214], pitch [-87, +87]               */
+/*      (tools/anm_head_bounds.py). Input beyond the bound CLAMPS.       */
 /*  - Input pan rate: g_VBlanks * V_BLANKS_MULT(11) = 22 q3_12/tick      */
 /*      (~58deg/s) — the engine's own held-button camera-angle pan       */
 /*      (vcSetRefPosAndSysRef2CamParam, vc_util.c:216).                  */
@@ -783,8 +785,12 @@ static CamPose playback_step(Playback *P, const CamTrack *tr, double dt,
 #define R2_CAM_DEC_Y      12288   /* accel_y*1.0 (Q12)                        */
 #define R2_CAM_DEC_SIDE   49152   /* Q12(12.0f) deceleration side accel       */
 /* head-pan bounds from HB_BASE.ANM (HarryAnim_LookAround kf 248..320) */
-#define R2_HEAD_YAW_MAX   932     /* 81.81deg -> 932 q3_12 (data magnitude)   */
-#define R2_HEAD_PITCH_MAX 88      /* 7.7deg   -> 88 q3_12                     */
+#define R2_HEAD_YAW_MAX   932     /* 82deg magnitude bound -> trunc(q3_12)
+                                     * = 932; the measured max |yaw| 81.81deg
+                                     * is 930 q3_12 (the raw data extreme)  */
+#define R2_HEAD_PITCH_MAX 88      /* the measured +/-7.7deg = 87.59 q3_12,
+                                     * round-up 88 (the trunc value is 87,
+                                     * the raw data grid extreme)           */
 /* self_view_watch_mv_prm / deflt_watch_mv_prm (vc_main.c:31-44) */
 #define R2_WA_X_SV        6881    /* Q12(1.68) ang_accel_x */
 #define R2_WA_Y_SV        12615   /* Q12(3.08) ang_accel_y */
