@@ -2671,6 +2671,11 @@ void sh1_dms_driver_attach(Sh1DmsPlayer *p) {
     dms_base_name(p->dms.path, base, sizeof(base));
     if (!strcmp(base, "OPEN")) {
         p->driver = &s_openDriver;
+        /* W137: MapEvent_CutsceneOpening carries the post-switch DMS feed
+         * like every other driver (map0_s00_2.c:226-233). It has no
+         * compiled entry whose camera rows could mark it, so mark it here
+         * — else sh1_dms_camera_targets never samples the OPEN camera. */
+        p->semFeedFn[0] = 1;
         return;
     }
     /* W134-W2a/1: THE CHAIN — the armed driver is one of the master's
