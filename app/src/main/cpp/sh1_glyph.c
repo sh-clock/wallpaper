@@ -651,19 +651,29 @@ int sh1_glyph_char_width(void)
  * engine's draw walk uses (the '!'/'&' mapping at text_draw.c:737-746
  * precedes the table lookup; posX += widths[idx] per drawn glyph,
  * text_draw.c:270-276; '_' advances 6 with no glyph, :241-243).
- * W103-C: bytes 1..7 — Gfx_StringDraw's in-line STRING_COLORS switch
- * (text_draw.c:318-321) — advance the pen ZERO (the color branch never
- * touches posX); sh1_mapmsg's walk now emits them into walked lines as
- * the ~C markers, so they reach this lookup (previously 'never hit by
- * walked lines'; the old 12px cell return would have shifted every
- * ~C-carrying line's centering). */
+ * W103-C (W139-corrected): byte 0x01 is the START-OF-HEADER pen step —
+ * Gfx_StringDraw's '\x01' branch runs posX-- (text_draw.c:251-253, the
+ * same branch this file's own draw walk ports at :577-578); bytes 2..7
+ * are the in-line STRING_COLORS switch (text_draw.c:318-321) and advance
+ * the pen ZERO (the color branch never touches posX). sh1_mapmsg's walk
+ * carries the ~C colors via linecol[][]/colorId and never emits raw
+ * 0x01..0x07 bytes into walked lines (sh1_mapmsg.c:299-303), so this
+ * lookup is the public API's own contract — byte 0x01 must predict its
+ * own sibling draw walk: -1, the engine's pen step. */
 int sh1_glyph_char_advance(int c)
 {
     unsigned char ch = (unsigned char)c;
     if (ch == '_') return FONT_12X16_SPACE_SIZE; /* 6 — the message space */
-    if (ch >= 1u && ch <= 7u)
-        return 0;   /* the in-line color bytes: no pen move, no glyph
-                     * (text_draw.c:318-321 — posX untouched)            */
+    if (ch == '\v')
+        return WIDE_SPACE_SIZE; /* 10 — the wide-space pen step
+                                 * (text_draw.c:245-248; the sibling
+                                 * sh1_glyph_string_draw's sx += 10) */
+    if (ch == 1u)
+        return -1;    /* the start-of-header pen step (text_draw.c:251-253:
+                       * posX--; the sibling sh1_glyph_string_draw's sx--) */
+    if (ch >= 2u && ch <= 7u)
+        return 0;    /* the in-line color bytes: no pen move, no glyph
+                      * (text_draw.c:318-321 — posX untouched)            */
     if (ch == '!') ch = '\\';   /* the engine's own atlas mapping  */
     else if (ch == '&') ch = '^';
     if (ch < GLYPH_TABLE_ASCII_OFFSET ||
