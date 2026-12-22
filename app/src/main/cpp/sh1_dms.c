@@ -2045,6 +2045,57 @@ static int sh1_dms_sem_min_step(const Sh1SemCDriver *d) {
     return mn;
 }
 
+/* W137: does the compiled entry carry a row at `step`? (the same row kinds
+ * as sh1_dms_sem_min_step) */
+static int sh1_dms_sem_has_step(const Sh1SemCDriver *d, int step) {
+    #define SEM_HAS(arr, n) do { \
+        for (int i = 0; i < (n); i++) \
+            if ((arr)[i].step == step) return 1; \
+    } while (0)
+    SEM_HAS(d->msgs, d->nMsgs);
+    SEM_HAS(d->states, d->nStates);
+    SEM_HAS(d->spawns, d->nSpawns);
+    SEM_HAS(d->waits, d->nWaits);
+    SEM_HAS(d->sfx, d->nSfx);
+    SEM_HAS(d->timers, d->nTimers);
+    SEM_HAS(d->fades, d->nFades);
+    SEM_HAS(d->stepInc, d->nStepInc);
+    SEM_HAS(d->agates, d->nAGates);
+    SEM_HAS(d->awaits, d->nAwaits);
+    SEM_HAS(d->timerSets, d->nTimerSets);
+    #undef SEM_HAS
+    return 0;
+}
+
+/* the state the ONE machine carries from one half of a split schedule into
+ * the other: the timer (with its NO_VALUE sentinel — AMUSE2's case-43
+ * write), the NPC slot table + its seeded latch, the audioIdx cursor (the
+ * engine's ONE &D_800ED5AC runs both of AMUSE2's halves' msgs,
+ * map6_s04_2.c:2751/:3002/:3051), the segment base name */
+static void sh1_dms_split_enter(Sh1DmsPlayer *p, const Sh1SemCDriver *to,
+                                int step) {
+    int32_t timerQ12 = p->timerQ12;
+    int dmsOff = p->semDmsOff;
+    int audioIdx = p->semAudioIdx, msgIdx = p->semMsgIdx;
+    char slots[SH1_DMS_SEM_SLOTS][24];
+    int seeded[SH1_DMS_SEM_SLOTS];
+    memcpy(slots, p->semSlots, sizeof(slots));
+    memcpy(seeded, p->semSlotSeeded, sizeof(seeded));
+    sh1_dms_sem_load_compiled(p, to);
+    p->timerQ12 = timerQ12;
+    p->semDmsOff = dmsOff;
+    p->semAudioIdx = audioIdx;
+    p->semMsgIdx = msgIdx;
+    memcpy(p->semSlots, slots, sizeof(slots));
+    memcpy(p->semSlotSeeded, seeded, sizeof(seeded));
+    snprintf(p->semSegDms, sizeof(p->semSegDms), "%s", to->name);
+    p->semStep = step;
+    memset(p->semEntered, 0, sizeof(p->semEntered));
+    p->semWaitAcc = p->semFadeAcc = p->semCrossAcc = 0.0;
+    p->semHoldAcc = 0.0;
+    p->semSwapDone = 1;
+}
+
 /* W135-A4: THE CONTAINER-SWAP HAND-OFF (A1 §6 D-1) — the walk's terminal
  * form for the ONE engine fn that plays TWO DMS files. The engine's
  * func_800E3EF4 (map6_s04_2.c:2719) is ONE state machine over
@@ -2076,31 +2127,8 @@ static int sh1_dms_swap_handoff(Sh1DmsPlayer *p, int step) {
         if (!succ || succ == cd) continue;
         int succStep = sh1_dms_sem_min_step(succ);
         if (succStep <= r->step) continue;   /* not a continuation split */
-        /* the state the ONE machine carries across the swap: the timer
-         * (with its NO_VALUE sentinel — the case-43 write), the NPC slot
-         * table + its seeded latch, the audioIdx cursor (the engine's ONE
-         * &D_800ED5AC runs both halves' msgs, map6_s04_2.c:2751/:3002/
-         * :3051), the segment base name (the re-arm set it at step 43) */
-        int32_t timerQ12 = p->timerQ12;
         int dmsOff = p->semDmsOff;
-        int audioIdx = p->semAudioIdx, msgIdx = p->semMsgIdx;
-        char slots[SH1_DMS_SEM_SLOTS][24];
-        int seeded[SH1_DMS_SEM_SLOTS];
-        memcpy(slots, p->semSlots, sizeof(slots));
-        memcpy(seeded, p->semSlotSeeded, sizeof(seeded));
-        sh1_dms_sem_load_compiled(p, succ);
-        p->timerQ12 = timerQ12;
-        p->semDmsOff = dmsOff;
-        p->semAudioIdx = audioIdx;
-        p->semMsgIdx = msgIdx;
-        memcpy(p->semSlots, slots, sizeof(slots));
-        memcpy(p->semSlotSeeded, seeded, sizeof(seeded));
-        snprintf(p->semSegDms, sizeof(p->semSegDms), "%s", r->file);
-        p->semStep = succStep;
-        memset(p->semEntered, 0, sizeof(p->semEntered));
-        p->semWaitAcc = p->semFadeAcc = p->semCrossAcc = 0.0;
-        p->semHoldAcc = 0.0;
-        p->semSwapDone = 1;
+        sh1_dms_split_enter(p, succ, succStep);
         printf("[cutscene] the container-swap hand-off: %s -> %s rows at "
                "step %d (the dmsLoads row @%d — the engine's ONE fn "
                "func_800E3EF4 walking on into the swapped FS_BUFFER_14, "
@@ -2110,6 +2138,41 @@ static int sh1_dms_swap_handoff(Sh1DmsPlayer *p, int step) {
                dmsOff ? "= NO_VALUE (the off-window)" :
                         "carries");
         return 1;
+    }
+    return 0;
+}
+
+/* W137: THE INTERLEAVED SPLIT — the endings are one state machine over two
+ * resident DMS files too, but they switch back and forth instead of once:
+ *   func_800E787C (map7_s03_3.c:7253): ENDAA 1-16, ENDAB 17-19, ENDAA
+ *     20-22, ENDAB 23-30, ENDAA 31-35 (the D_800F4806 writes :7283, :7396,
+ *     :7438, :7483, :7538);
+ *   func_800E86BC (:7660): ENDBA 1-3, ENDBB 4-7, ENDBA 8-11 (:7692, :7721,
+ *     :7760).
+ * The extractor files each case's rows under the DMS it samples, so a step
+ * without rows in the active half may have them in the other: continue
+ * there at that step. "The other half" is the hand-off's own split rule
+ * above; the way back is open only once the walk has crossed over. */
+static int sh1_dms_split_follow(Sh1DmsPlayer *p, int step) {
+    const Sh1SemCDriver *cd = sem_cdrv(p);
+    if (!cd || step <= 0 || sh1_dms_sem_has_step(cd, step)) return 0;
+    for (int k = 0; k_semCDrivers[k].name; k++) {
+        const Sh1SemCDriver *a = &k_semCDrivers[k];
+        if (a != cd && !p->semSwapDone) continue;
+        for (int i = 0; i < a->nDmsLoads; i++) {
+            const Sh1SemCDmsLoad *r = &a->dmsLoads[i];
+            const Sh1SemCDriver *b = sh1_dms_semc_find(r->file);
+            if (r->step <= 0 || !b || b == a ||
+                sh1_dms_sem_min_step(b) <= r->step)
+                continue;
+            const Sh1SemCDriver *to = a == cd ? b : b == cd ? a : NULL;
+            if (!to || !sh1_dms_sem_has_step(to, step)) continue;
+            printf("[cutscene] step %d: one state machine, two DMS files — "
+                   "%s -> %s rows (map7_s03_3.c:7253/:7660)\n", step,
+                   cd->name, to->name);
+            sh1_dms_split_enter(p, to, step);
+            return 1;
+        }
     }
     return 0;
 }
@@ -3997,6 +4060,8 @@ static void sh1_dms_sem_walk(Sh1DmsPlayer *p, double dt) {
          * debounced Pad clicked flag). */
         sem_skip_gate(p);
         int step = p->semStep;
+        if (sh1_dms_split_follow(p, step))
+            continue;
         /* W134-W2b: the storyboard's IN-STEP timer checkpoints — the
          * engine's case-22 sub-branches (func_800E4714, map7_s03_3.c:
          * 6017-6039: t > 230 -> func_800E1788(2); t > 285 -> (3))
