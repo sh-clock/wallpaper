@@ -95,9 +95,12 @@ static void glb_walk_node(Glb *g, const JValue *nodes, int nodeIdx, mat4 parent,
     const JValue *mesh = jat(meshes, meshIdx);
     const char *nodeName = jstr(node, "name", "");
     int nodeOtBase = sh_node_ot_base(node);   /* v24: extras ot_base     */
-    /* v24: the node extras also tag WHICH model buffer + engine add-slot
-     * this instance belongs to (converter emits SH1X.buffer/add_seq on
-     * every instance node) — used by the WorldMap_Draw window at render */
+    /* v24: the node extras also tag WHICH model buffer this instance
+     * belongs to (converter emits SH1X.buffer on every instance node) —
+     * used by the WorldMap_Draw window at render. add_seq was DROPPED
+     * v48 RIP-8 (D4-5) (ipd2gltf.py:9417); the tolerant -1 parse stays
+     * for old GLBs (never read) — the draw order is the emission order
+     * (sh1x["render"]["addOrder"]).                                     */
     const JValue *ex = jget(node, "extras");
     const JValue *sx = ex ? jget(ex, "SH1X") : NULL;
     int nodeBuffer = sx ? jint(sx, "buffer", -1) : -1;
