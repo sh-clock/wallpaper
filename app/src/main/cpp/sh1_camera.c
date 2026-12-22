@@ -1,10 +1,13 @@
 /* ==================================================================== */
-/* CAMERA — verbatim port of camdat.html (the CamTrack Editor reference)  */
+/* CAMERA — verbatim port of tools/camtrack.html (the CamTrack Editor     */
+/* reference).                                                             */
 /*                                                                        */
 /* evalTrack / phase01 / tri01 / angleAt / catmullRom(+Tangent) /         */
 /* curveLUT / curveParamAt / curvePosAt / curveTangentAt /                */
-/* normalFromTangent / evTargetQuat / updateTrackCam / turnStepLimited /  */
-/* tickPlayback — every function below mirrors its JS counterpart 1:1.    */
+/* normalFromTangent / evTargetQuat / updateTrackCam / turnStepLimited —  */
+/* every function below mirrors its JS counterpart 1:1 (tickPlayback    */
+/* lives in the playback twin: playback_step,                          */
+/* sh1_playback_selfview.c:342).                                          */
 /* ==================================================================== */
 #define CAM_DEG (M_PI / 180.0)
 
@@ -41,7 +44,7 @@ static double cam_angle_at(double t, double a0, double w, double dir,
     /* pingPong */
     double k = floor(x / span);
     double r = x - k * span;
-    /* W89-C: the twin's parity test is the NUMBER k % 2 (camtrack.html:6698
+    /* W89-C: the twin's parity test is the NUMBER k % 2 (camtrack.html:7730
      * `((k % 2) + 2) % 2 === 0` — JS % on a number = fmod, no narrowing).
      * The old (long long)k cast is UB for |k| >= 2^63 (C11 6.3.1.4 — a
      * hostile bounded track: yawSpeedDegS 1e30 over a 1e-7-deg span puts
@@ -618,10 +621,10 @@ static double camtrack_cycle_duration(const CamTrack *tr) {
     if (tr->type == TRK_CIRCLE) {
         double w = fabs(tr->speedDegS);
         /* dead guard, twin divergence (V45 B-5): the editor twin uses
-         * `Math.abs(tr.speedDegS) || 1e-6` (camtrack.html:5898); BOTH
+         * `Math.abs(tr.speedDegS) || 1e-6` (camtrack.html:8203); BOTH
          * fallbacks are unreachable — the parse clamps circle speedDegS
          * >= 0.001 (the v41 B-1 clamp in camdat_load_track) and
-         * sanitizeTrack floors it at 0.001 (camtrack.html:6172). 1e-9
+         * sanitizeTrack floors it at 0.001 (camtrack.html:8568). 1e-9
          * vs 1e-6 only changes the absurd zero-speed cycleDuration
          * display value. */
         if (w < 1e-9) w = 1e-9;
@@ -703,17 +706,17 @@ static double camtrack_cycle_duration(const CamTrack *tr) {
 /*   offset feeds it Q8 ints (vcMakeOfsCamTgtAng, vc_main.c:2764-2775 —  */
 /*   V51 C-F3: the decomp's actual name; the Q8 feed is real)           */
 /*   2765-2775: offset = Q12_TO_Q8(watch_tgt - cam_pos)). The PoC's      */
-/*   verbatim ports are sh1_vcam.c:414-431 (vw_angle_to_vector /         */
-/*   vw_vector_to_angle) + vc_ratan2 (:157) — the latter two live AFTER   */
+/*   verbatim ports are sh1_vcam.c:421-441 (vw_angle_to_vector /         */
+/*   vw_vector_to_angle) + vc_ratan2 (:169-174) — the latter two live AFTER  */
 /*   this file in the unity TU (fog_poc.c include order: sh1_camera.c is  */
-/*   #38, sh1_vcam.c #93, sh1_render.c #72 — the vc_ statics are NOT     */
+/*   #43, sh1_render.c #93, sh1_vcam.c #114 — the vc_ statics are NOT    */
 /*   visible here), so the three-line law + the ratan2/sqrt/LUT          */
 /*   primitives are re-implemented locally, prefixed clk_ to avoid the   */
 /*   redefinition a unity build would otherwise hit.                     */
 /*                                                                       */
 /* THE ANGLE GRID: ratan2 truncates atan2 onto the 4096/turn circle     */
-/* (1 q3_12 = 0.088 deg; the PoC policy — vc_ratan2, sh1_vcam.c:133-157, */
-/* and r2_ratan2, sh1_playback_selfview.c:533-546: the signed [-2048,    */
+/* (1 q3_12 = 0.088 deg; the PoC policy — vc_ratan2, sh1_vcam.c:169-174, */
+/* and r2_ratan2, sh1_playback_selfview.c:810-817: the signed [-2048,    */
 /* 2047] wrap). The GTE RotMatrix consumes exactly these s16 angles, so */
 /* the rendered camera differs from the old three.js float form          */
 /* (removed V51 C-F1) by at most ~one grid step                          */
@@ -722,13 +725,13 @@ static double camtrack_cycle_duration(const CamTrack *tr) {
 /*                                                                       */
 /* THE FRAME MAP: the camtrack works in glTF space; the engine frame is  */
 /* glTF (x,y,z) -> engine (x,-y,-z) — the ripper's axis map, the SAME     */
-/* flip every vcam/camdat/r2view site uses (sh1_vcam.c:2370 `VC_Q12F(-   */
-/* harryGlb->y)`, :2394 "glTF map S = diag(1,-1,-1) (the ripper's (x,-y,*/
+/* flip every vcam/camdat/r2view site uses (sh1_vcam.c:2568 `VC_Q12F(-   */
+/* harryGlb->y)`, :2592 "glTF map S = diag(1,-1,-1) (the ripper's (x,-y,*/
 /* -z))"). The rotation comes back as the glTF camera MODEL quaternion   */
-/* exactly like vcam_pose_from_matrix (sh1_vcam.c:2388-2433): the engine */
+/* exactly like vcam_pose_from_matrix (sh1_vcam.c:2586-2642): the engine */
 /* camera world matrix columns are X (right), Y (DOWN), Z (forward), and  */
 /* the glTF camera axes are right = S*X, up = -(S*Y), back = -(S*Z) —     */
-/* Shepperd (quat_from_basis, sh1_math.c:138-157) + quat_norm.           */
+/* Shepperd (quat_from_basis, sh1_math.c:114-146) + quat_norm.           */
 /*                                                                       */
 /* The JS twin (the authoring ground truth) is tools/camtrack.html's     */
 /* engineLookAtQuat() — the SAME integer law (the JS builds the          */
@@ -739,14 +742,15 @@ static double camtrack_cycle_duration(const CamTrack *tr) {
 
 /* Q12_ANGLE_NORM_S (fixed_point.h:489) — the signed 12-bit wrap; the
  * unsigned-shift idiom keeps the exact bit pattern on every host (the
- * R2_ANGNORM rule, sh1_playback_selfview.c:165). */
+ * R2_ANGNORM rule, sh1_playback_selfview.c:748). */
 static inline int32_t clk_ang_norm_s(int32_t a) {
     return (int32_t)((uint32_t)a << 20) >> 20;
 }
 /* ratan2 — the libgte primitive the decomp links in but ships no source
- * for (libgte.h:266-295): the 12-bit angle of the direction (x, y) on the
- * 4096 circle. The PoC policy (vc_ratan2, sh1_vcam.c:133-157; r2_ratan2,
- * sh1_playback_selfview.c:533-546): atan2f computed on the integer
+ * for (libgte.h:446 `extern long ratan2(long, long)`; SquareRoot0 is
+ * libgte.h:429): the 12-bit angle of the direction (x, y) on the
+ * 4096 circle. The PoC policy (vc_ratan2, sh1_vcam.c:169-174; r2_ratan2,
+ * sh1_playback_selfview.c:810-817): atan2f computed on the integer
  * inputs, truncated toward zero onto the grid, returned SIGNED. */
 static int32_t clk_ratan2(int64_t y, int64_t x) {
     if (x == 0 && y == 0) return 0;
@@ -783,7 +787,7 @@ static int32_t clk_q12(float v) {
  * register-exact vs ZxyNeg, the function Vw_SetLookAtMatrix actually    *
  * calls (vw_main.c:39-63); ZxyNegGte is a different routine at :490-511.*
  * The port follows the PoC's verified sh1x_rot_matrix_zxy_neg,          *
- * sh1_render.c:2505-2539, which builds Ry(vy)*Rx(vx)*Rz(vz) row-major   *
+ * sh1_render.c:2626-2660, which builds Ry(vy)*Rx(vx)*Rz(vz) row-major   *
  * from the verbatim g_SineTable lookups; re-implemented here because    *
  * sh1_render.c is included AFTER this file in the unity TU). The        *
  * kSineTable is the one extracted from the decomp's libkmath.s          *
@@ -828,16 +832,18 @@ static void clk_rot_matrix_zxy_neg(const int rotQ12[3], int m9[9]) {
  * The steps, exactly as the engine runs them:
  *   1. pos/lookAt to the ENGINE frame on the Q12 grid (TO_FIXED trunc):
  *        engine = (x, -y, -z) of the glTF metres (the vcam boot's own
- *        conversion, sh1_vcam.c:2370).
+ *        conversion, sh1_vcam.c:2568).
  *   2. delta = Q12_TO_Q8(target - eye)  (>>4, the Vw_SetLookAtMatrix
  *      feed) — the s32 wrap idiom keeps the engine's bit pattern defined.
  *   3. vwVectorToAngle: vx = ratan2(-dy, sqrt0(dx^2+dz^2)),
  *      vy = ratan2(dx, dz), vz = 0.
- *   4. Math_RotMatrixZxyNegGte -> the camera world matrix (Q12 entries,
- *      s16 stores like the engine's MATRIX).
+ *   4. Math_RotMatrixZxyNeg -> the camera world matrix (Q12 entries,
+ *      s16 stores like the engine's MATRIX) — the function
+ *      Vw_SetLookAtMatrix actually calls (vw_main.c:58; ZxyNegGte is a
+ *      different routine, vw_main.c:85 — see the V51 C-F4 note above).
  *   5. the glTF camera model quat: columns right|up|back =
  *      (S*X | -(S*Y) | -(S*Z))/4096 -> Shepperd -> quat_norm (the
- *      vcam_pose_from_matrix route, sh1_vcam.c:2388-2433).            */
+ *      vcam_pose_from_matrix route, sh1_vcam.c:2586-2642).            */
 static Quat clk_engine_lookat_quat(v3 pos, v3 lookAt) {
     int32_t pQ12[3] = { clk_q12(pos.x),    clk_q12(-pos.y),    clk_q12(-pos.z) };
     int32_t tQ12[3] = { clk_q12(lookAt.x), clk_q12(-lookAt.y), clk_q12(-lookAt.z) };
@@ -862,7 +868,7 @@ static Quat clk_engine_lookat_quat(v3 pos, v3 lookAt) {
     clk_rot_matrix_zxy_neg(rotQ12, m9);
     for (int i = 0; i < 9; i++) m9[i] = (int16_t)m9[i];   /* the MATRIX s16 stores */
     /* the camera world matrix columns X|Y|Z (row-major m9) -> the glTF
-     * camera axes right|up|back (vcam_pose_from_matrix:2404-2412). */
+     * camera axes right|up|back (vcam_pose_from_matrix:2600-2608). */
     v3 ax, ay, az;
     ax.x =  (float) ( m9[0] / 4096.0);  ax.y = (float)(-m9[3] / 4096.0);  ax.z = (float)(-m9[6] / 4096.0);
     ay.x = (float) (-m9[1] / 4096.0);   ay.y = (float) ( m9[4] / 4096.0); ay.z = (float) ( m9[7] / 4096.0);
@@ -888,7 +894,7 @@ static Quat cam_ev_target_quat(const TrackEv *ev, v3 pos) {
                                (float)(ev->yaw * CAM_DEG), 0.0f);
 }
 
-/* ---- the turn filter (camdat.html "turn" state) ----------------------- */
+/* ---- the turn filter (tools/camtrack.html "turn" state) ---------------- */
 typedef struct {
     int enabled;
     double rateDegS;         /* camdat: 160 */
