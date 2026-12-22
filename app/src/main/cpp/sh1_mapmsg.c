@@ -587,8 +587,11 @@ int sh1_mapmsg_tick(Sh1MapMsg *m, double dt)
          * MapMsgState_Finish = -1 — NO driver advance, the next overlay
          * message displays with its own ~J. isMsgStringSet stays TRUE
          * (no re-init — the two-tick lead does NOT re-apply); the
-         * audioType is NOT reset (the engine doesn't — the next ~J
-         * re-arms the timer and re-sets audioType = arg+1). The old
+         * audioType IS reset to None — the chain advance calls
+         * Gfx_MapMsg_WidthsCompute (map_msg.c:248), whose head sets
+         * g_MapMsg_AudioType = MapMsgAudioType_None (text_draw.c:368);
+         * the next ~J re-arms the timer and re-sets audioType = arg+1
+         * (W141-V1b F4 — the old claim was FALSE). The old
          * code finished BOTH forms: a '\0'-chained message ended the
          * driver state early and the successors never displayed (the
          * OPEN cutscene showed only msg 16 "It's strange..." for 1.5 s
@@ -597,6 +600,11 @@ int sh1_mapmsg_tick(Sh1MapMsg *m, double dt)
         if (m->endForm == 1 && m->chainIdx < m->chainN) {
             m->text = m->chain[m->chainIdx++];
             m->timerQ12  = MAPMSG_NO_VALUE;
+            m->audioType = 0;   /* W141-V1b F4: the engine's chain advance
+                                 * calls Gfx_MapMsg_WidthsCompute
+                                 * (map_msg.c:248), whose head resets
+                                 * g_MapMsg_AudioType = None (text_draw.c:
+                                 * 368) */
             m->displayLength = 0;
             m->rolloutDone   = 0;  /* rolloutState = 0 (map_msg.c:269) —
                                     * the successor's head-latch reads it
@@ -646,6 +654,10 @@ int sh1_mapmsg_input_advance(Sh1MapMsg *m)
     if (m->endForm == 1 && m->chainIdx < m->chainN) {
         m->text         = m->chain[m->chainIdx++];
         m->timerQ12     = MAPMSG_NO_VALUE;
+        m->audioType    = 0;   /* W141-V1b F4: the skip branch shares the
+                                * chain body (map_msg.c:239-283) —
+                                * WidthsCompute (:248) resets the
+                                * audioType (text_draw.c:368)          */
         m->displayLength = 0;
         m->rolloutDone   = 0;
         m->freshText = 1;    /* W141-V1b F7: the skip-chain tick draws
