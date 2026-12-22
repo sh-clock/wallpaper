@@ -59057,15 +59057,6 @@
      "kind": "stepInc",
      "overlay": "MAP1_S03",
      "step": 3
-    },
-    {
-     "cite": "src/maps/map1_s03/map1_s03.c:1550 (func_800DCDDC, case 9)",
-     "fn": "func_800DCDDC",
-     "fnGroup": 0,
-     "guard": "if (g_SysWork.sysStateStepData[0] > Q12(6.0f)) {",
-     "kind": "stepInc",
-     "overlay": "MAP1_S03",
-     "step": 9
     }
    ],
    "stepReset": [],
@@ -59146,6 +59137,18 @@
      "seconds": 10240,
      "secondsF": 2.5,
      "step": 8
+    },
+    {
+     "cite": "src/maps/map1_s03/map1_s03.c:1550 (func_800DCDDC, case 9)",
+     "fn": "func_800DCDDC",
+     "fnGroup": 0,
+     "incSubStep": false,
+     "kind": "wait",
+     "overlay": "MAP1_S03",
+     "raw": "g_SysWork.sysStateStepData[0] > 24576",
+     "seconds": 24576,
+     "secondsF": 6.0,
+     "step": 9
     },
     {
      "cite": "src/maps/map1_s03/map1_s03.c:1555 (func_800DCDDC, case 10)",
@@ -59443,15 +59446,6 @@
      "kind": "stepInc",
      "overlay": "MAP4_S05",
      "step": 3
-    },
-    {
-     "cite": "src/maps/map4_s05/map4_s05.c:456 (func_800D6BC0, case 9)",
-     "fn": "func_800D6BC0",
-     "fnGroup": 0,
-     "guard": "if (g_SysWork.sysStateStepData[0] > Q12(6.0f)) {",
-     "kind": "stepInc",
-     "overlay": "MAP4_S05",
-     "step": 9
     }
    ],
    "stepReset": [],
@@ -59532,6 +59526,18 @@
      "seconds": 10240,
      "secondsF": 2.5,
      "step": 8
+    },
+    {
+     "cite": "src/maps/map4_s05/map4_s05.c:456 (func_800D6BC0, case 9)",
+     "fn": "func_800D6BC0",
+     "fnGroup": 0,
+     "incSubStep": false,
+     "kind": "wait",
+     "overlay": "MAP4_S05",
+     "raw": "g_SysWork.sysStateStepData[0] > 24576",
+     "seconds": 24576,
+     "secondsF": 6.0,
+     "step": 9
     },
     {
      "cite": "src/maps/map4_s05/map4_s05.c:461 (func_800D6BC0, case 10)",
@@ -59869,15 +59875,6 @@
      "kind": "stepInc",
      "overlay": "MAP5_S01",
      "step": 3
-    },
-    {
-     "cite": "src/maps/map5_s01/map5_s01.c:1008 (func_800EC42C, case 9)",
-     "fn": "func_800EC42C",
-     "fnGroup": 0,
-     "guard": null,
-     "kind": "stepInc",
-     "overlay": "MAP5_S01",
-     "step": 9
     }
    ],
    "stepReset": [],
@@ -59947,6 +59944,18 @@
      "seconds": 10240,
      "secondsF": 2.5,
      "step": 8
+    },
+    {
+     "cite": "src/maps/map5_s01/map5_s01.c:1008 (func_800EC42C, case 9)",
+     "fn": "func_800EC42C",
+     "fnGroup": 0,
+     "incSubStep": false,
+     "kind": "wait",
+     "overlay": "MAP5_S01",
+     "raw": "g_SysWork.sysStateStepData[0] > 24539",
+     "seconds": 24539,
+     "secondsF": 5.990966796875,
+     "step": 9
     },
     {
      "cite": "src/maps/map5_s01/map5_s01.c:1019 (func_800EC42C, case 10)",
@@ -60244,15 +60253,6 @@
      "kind": "stepInc",
      "overlay": "MAP6_S01",
      "step": 3
-    },
-    {
-     "cite": "src/maps/map6_s01/map6_s01_2.c:829 (func_800D2658, case 9)",
-     "fn": "func_800D2658",
-     "fnGroup": 0,
-     "guard": "if (g_SysWork.sysStateStepData[0] > Q12(1.8f)) {",
-     "kind": "stepInc",
-     "overlay": "MAP6_S01",
-     "step": 9
     }
    ],
    "stepReset": [],
@@ -60333,6 +60333,18 @@
      "seconds": 10240,
      "secondsF": 2.5,
      "step": 8
+    },
+    {
+     "cite": "src/maps/map6_s01/map6_s01_2.c:829 (func_800D2658, case 9)",
+     "fn": "func_800D2658",
+     "fnGroup": 0,
+     "incSubStep": false,
+     "kind": "wait",
+     "overlay": "MAP6_S01",
+     "raw": "g_SysWork.sysStateStepData[0] > 7372",
+     "seconds": 7372,
+     "secondsF": 1.7998046875,
+     "step": 9
     },
     {
      "cite": "src/maps/map6_s01/map6_s01_2.c:834 (func_800D2658, case 10)",

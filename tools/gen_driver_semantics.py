@@ -733,6 +733,48 @@ def sweep_cases(body, enums=None, state_res=(STATE_STEP_EXPR,)):
     return out
 
 
+STEP_DATA = r"g_SysWork\.sysStateStepData\[0\]"
+STEP_DATA_GUARD = re.compile(r"^if \(%s > (Q12\([^()]*\))\) \{?$" % STEP_DATA)
+STEP_DATA_SWITCH = re.compile(r"^switch \(%s / (Q12\([^()]*\))\)" % STEP_DATA)
+
+
+def step_data_wait(body, lineno, guard):
+    """W137: a case that adds g_DeltaTime to sysStateStepData[0] itself and
+    leaves once it has counted enough — Event_WaitTimer's own rule (events_
+    util.c: `delay < elapsed`), written out.  Returns that delay in Q12, or
+    None when the increment at `lineno` is not of this form.
+
+      `if (g_SysWork.sysStateStepData[0] > Q12(6.0f))` — UFO1 (map1_s03.c:
+      1548), UFO2 (map4_s05.c:454), UFO4 (1.8f, map6_s01_2.c:827);
+      `switch (g_SysWork.sysStateStepData[0] / Q12(0.1f))` with the
+      increment in its default clause — UFO3 (map5_s01.c:894-1009): cases
+      0..59 are listed, so it leaves at 60 * Q12(0.1f)."""
+    m = STEP_DATA_GUARD.match(guard or "")
+    if m:
+        return parse_lit(m.group(1))[1]
+    labels, in_default = set(), False
+    for no, line in reversed(body):
+        if no >= lineno:
+            continue
+        t = line.strip()
+        if t.startswith("default:"):
+            in_default = True
+        elif t.startswith("case ") and in_default:
+            labels.add(int(re.match(r"case (\d+)", t).group(1))
+                       if re.match(r"case \d+", t) else -1)
+        elif t.startswith("case ") or t.startswith("SysWork_StateStep"):
+            return None
+        elif STEP_DATA_SWITCH.match(t):
+            n = len(labels)
+            if not in_default or labels != set(range(n)):
+                return None
+            q = parse_lit(STEP_DATA_SWITCH.match(t).group(1))[1]
+            return n * q - 1            # leaves AT n * q; the rule is `>`
+        elif t.startswith("switch"):
+            return None
+    return None
+
+
 def step_label(case_val):
     if case_val is None:
         return -2                    # before the switch (init block)
@@ -1640,6 +1682,17 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
             continue
         m = CALL_PATTERNS["inc"].search(line)
         if m and case is not None:
+            # W137: ... unless the case counts its own time first — the
+            # hand-written Event_WaitTimer (UFO1/2/4 case 9, UFO3 case 9)
+            delay = step_data_wait(body, lineno, guard)
+            if delay is not None:
+                rows.append({"kind": "wait", "step": step,
+                             "seconds": delay, "secondsF": delay / 4096.0,
+                             "incSubStep": False,
+                             "raw": "g_SysWork.sysStateStepData[0] > %d"
+                                    % delay,
+                             "cite": cite, "fn": fn})
+                continue
             # the immediate fall-through marker (SysWork_StateStep_
             # Increment(0) — the case ends with the increment and the
             # switch falls into the next case within the same tick).
