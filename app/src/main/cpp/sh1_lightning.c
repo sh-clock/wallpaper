@@ -2156,7 +2156,11 @@ static void ln_world_draw_flat(LnWorld *w) {
  * 2, the 0.7 s timer resets, the node pick), the D9114 decay, the draws.
  * The 5-spark landing splash (func_800D997C x5, D9DF8:2287-2291) and the
  * noise-grid paint (func_800D7D08 behind the D_800F4838 gate) are the
- * documented open items. */
+ * documented open items — with the D9C20 case-1 tick's own sub-spawn
+ * pair: the terminator riser (func_800D9AA0, D9DF8:2307-2310's node-walk
+ * D_800EC34C return gates D9C20:2220-2223) and the 1/32768 upward riser
+ * (func_800D9B90, D9C20:2225-2228 — the tick's Rng_Rand16() consumption
+ * IS ported, the spawn it gates is not). */
 /* one slot's pass: the update sub-walk (D9DF8/D9C20), the D9114 decay
  * (loop 1 only — the engine's promotion loop has no D9114 call), the
  * timer tail, the draw. Shared by D917C's two loops. */
@@ -2211,6 +2215,21 @@ static void ln_world_one(LnWorld *w, int decay) {
                 w->substate++;
                 /* fall through */
             case 1:
+                /* W139: the engine consumes ONE Rng_Rand16() per landed
+                 * flicker per tick here (func_800D9C20 case 1,
+                 * map7_s03_3.c:2225-2228 `if (Rng_Rand16() == 0)
+                 * func_800D9B90(arg0);`) — the global stream's own law,
+                 * consumed regardless of the 1/32768 draw. The old port
+                 * consumed none, desynchronizing the module's one global
+                 * RNG stream (which this file reproduces 1:1) from the
+                 * engine's on the first landed-flicker tick — every
+                 * later family draw (strike gates, spawn rings, node
+                 * picks, flash spreads) walked a different stream. The
+                 * D9B90 riser sub-spawn itself (p = 1/32768/tick) and
+                 * the terminator-gated D9AA0 riser (:2220-2223, the
+                 * D88E8 walk's D_800EC34C return) remain the documented
+                 * open items below. */
+                (void)ln_rng16();
                 if (w->timer < 0) {
                     w->timer = LN_Q12(0.7f);
                     w->substate++;
