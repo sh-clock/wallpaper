@@ -391,14 +391,17 @@ static int mapmsg_walk(Sh1MapMsg *m, char linebuf[][MAPMSG_LINE_MAX],
         }
         s++;
     }
+    /* V54 (W141-V1b F1): the check lives BEFORE the done: label so the
+     * ~E goto (:286-287) and the 9-line cap goto (:304-306) SKIP it —
+     * the natural while-loop exit is the ONLY Terminate form
+     * (text_draw.c:889-892 returns MapMsgReturnCode_Terminate = 1 ->
+     * map_msg.c's CHAIN branch). The old post-label `if (!*s)` read the
+     * byte AFTER a string-final "~E": a walk ending at ~E (the END form,
+     * text_draw.c:870-873 returns NO_VALUE regardless of what follows)
+     * was misclassified as Terminate and chained instead of finishing. */
+    if (!*s) m->endForm = 1;
 done:
     *out = 0;
-    /* V54: the walk ended at the string's '\0' (the while condition
-     * failed) = the Terminate form (text_draw.c:887-889 returns
-     * MapMsgReturnCode_Terminate = 1 -> map_msg.c's CHAIN branch);
-     * reaching here via ~E (:213, goto done) or the 9-line cap leaves
-     * endForm 0 (the ~E/END form, text_draw.c:878-880).              */
-    if (!*s) m->endForm = 1;
     if (glyphCountOut) *glyphCountOut = glyphs;
     if (colorIdOut)    *colorIdOut = color;
     m->posIdx = posIdx;          /* the ~L writes persist (W117)      */
