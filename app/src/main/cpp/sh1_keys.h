@@ -15,11 +15,16 @@ typedef enum {
     /* v23: the R2 (self) view — the view button + the feature toggle */
     K_VIEW, K_R2TOGGLE,
     /* v49 (task 3): the runtime USER LIGHT — camera-like movement + aim
-     * (W89-i2 sync: this copy had missed the v49 tail — the entries are
+     * (W89-i2 sync: this copy had missed the v49 tail; the W140 audit
+     * found the same class again on the W95 tail — the entries are
      * APPEND-ONLY so no existing value ever shifted; zero behavior drift,
      * pure copy hygiene — the header's own 'kept in sync manually' rule) */
     K_LFWD, K_LBACK, K_LLEFT, K_LRIGHT, K_LUP, K_LDOWN,
-    K_LPITUP, K_LPITDN, K_LYAWL, K_LYAWR
+    K_LPITUP, K_LPITDN, K_LYAWL, K_LYAWR,
+    K_X,          /* W95: the ambient bed audio mute toggle */
+    K_Z           /* W95-P4b: the cutscene mode toggle (Z arms/disarms the
+                   * DMS cutscene player on the current room — the same arm
+                   * path as --cutscene; C is taken by K_LDOWN) */
 } LiveKey;
 
 #endif /* SH1_KEYS_H */
