@@ -573,6 +573,10 @@ static CamPose playback_step(Playback *P, const CamTrack *tr, double dt,
                 int32_t camTgt[3], watchTgt[3];
                 dms_camera_targets_get(camTgt, watchTgt,
                                        ovr->cut->timerQ12, &ovr->cut->dms);
+                if (getenv("FOGPOC_POSEDUMP"))
+                    fprintf(stderr, "[tgt] tQ12=%d cam=(%d,%d,%d) watch=(%d,%d,%d)\n",
+                            ovr->cut->timerQ12, camTgt[0], camTgt[1], camTgt[2],
+                            watchTgt[0], watchTgt[1], watchTgt[2]);
                 if (!vcam_cutscene_booted())
                     vcam_cutscene_boot(camTgt);
                 CamPose cp;
