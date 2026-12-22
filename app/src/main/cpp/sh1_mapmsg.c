@@ -156,6 +156,16 @@ typedef struct Sh1MapMsg {
                                * the predecessor's anchor; the old per-
                                * walk reset-to-1 diverged)              */
     int         active;       /* isMsgStringSet                          */
+    int         freshText;    /* W141-V1b F7: 1 = the text changed (start/
+                               * chain/input-advance) and NO tick has
+                               * walked it yet — the engine's init tick
+                               * (map_msg.c:120) and chain tick (:283)
+                               * return BEFORE the :295 draw: nothing is
+                               * drawn and NO ~J is armed on that frame
+                               * (a draw-side ~D flood drew the text one
+                               * frame early; a draw-side ~J arm started
+                               * the countdown one tick early); the
+                               * first display tick's walk clears it    */
     int         finished;     /* the FINISH latch                        */
     int         endForm;      /* V54: how the LAST walk ended — 0 = ~E
                                * (END, text_draw.c:870-873) or a
@@ -459,6 +469,7 @@ void sh1_mapmsg_start(Sh1MapMsg *m, const char *text)
     m->finished = 0;
     m->endForm = 0;
     m->dGlyphs = -1;        /* W141-V1b F3: no ~D until a walk sees one  */
+    m->freshText = 1;       /* W141-V1b F7: no tick has walked it yet    */
     m->chainN = 0;
     m->chainIdx = 0;
     m->posIdx = 1;           /* Gfx_MapMsg_Reset's positionIdx = 1     */
@@ -532,6 +543,7 @@ int sh1_mapmsg_tick(Sh1MapMsg *m, double dt)
     int glyphs = 0, color = MAPMSG_COLOR_WHITE;
     int nlines = mapmsg_walk(m, lines, NULL, MAPMSG_MAX_LINES, &glyphs, &color,
                              NULL);
+    m->freshText = 0;   /* W141-V1b F7: a display tick walked this text */
 
     /* the rollout completion (menuSelection != None && < YesOrNo ->
      * rolloutState = NO_VALUE, map_msg.c:262-267) — latched one tick
@@ -589,6 +601,9 @@ int sh1_mapmsg_tick(Sh1MapMsg *m, double dt)
             m->rolloutDone   = 0;  /* rolloutState = 0 (map_msg.c:269) —
                                     * the successor's head-latch reads it
                                     * (the engine's same-tick reset)     */
+            m->freshText = 1;      /* W141-V1b F7: the chain tick draws
+                                    * nothing (map_msg.c:283 returns
+                                    * before the :295 draw)              */
             return 0;              /* MapMsgState_Finish (-1): no advance */
         }
         m->finished = 1;                       /* FINISH_MAP_MSG          */
@@ -633,6 +648,8 @@ int sh1_mapmsg_input_advance(Sh1MapMsg *m)
         m->timerQ12     = MAPMSG_NO_VALUE;
         m->displayLength = 0;
         m->rolloutDone   = 0;
+        m->freshText = 1;    /* W141-V1b F7: the skip-chain tick draws
+                              * nothing (map_msg.c:283)                 */
         return 1;
     }
     m->finished = 1;                       /* FINISH_MAP_MSG            */
@@ -655,6 +672,11 @@ void sh1_mapmsg_draw_fb(int w, int h, unsigned char *rgb)
     Sh1MapMsg *m = g_mapMsg;
     sh1_perf_enter(SH1_PERF_MAPMSG);   /* W128-F: the glyph layout */
     if (!m || !m->active || !m->text) { sh1_perf_exit(); return; }
+    /* W141-V1b F7: the frame that STARTED or CHAINED the text draws
+     * NOTHING and arms NOTHING — the engine returns at map_msg.c:120
+     * (init) / :283 (chain) before the :295 draw; the only walk that
+     * can arm the successor's ~J / flood a ~D runs in a display tick.*/
+    if (m->freshText) { sh1_perf_exit(); return; }
     char lines[MAPMSG_MAX_LINES][MAPMSG_LINE_MAX];
     unsigned char linecol[MAPMSG_MAX_LINES][MAPMSG_LINE_MAX];
     int glyphs = 0, color = MAPMSG_COLOR_WHITE, posIdx = 1;
