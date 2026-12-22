@@ -41,9 +41,16 @@
  *    an opaque SPRT.
  *  - Pixels are written opaque into the bound RGB24 raster with the HUD's
  *    own convention (row = rgb + py*w*3; p[0]=r p[1]=g p[2]=b, per-pixel
- *    clip — sh1_hud.c:124-136 hud_glyph).  Dithering is not applicable:
- *    the engine's DTD bit on the font DR_TPAGE (text_draw.c:305) only
- *    dithers gouraud gradients; a flat-color sprite has none.
+ *    clip — sh1_hud.c:124-136 hud_glyph).  DITHERING: the SPRT/rect path is
+ *    NOT dithered (swanstation hardwires rect dithering off,
+ *    gpu_sw_backend.cpp:246, even though the font DR_TPAGE of that branch
+ *    carries DTD=1, text_draw.c:288-309/:926-946); the half-height POLY_FT4
+ *    path IS dithered — the standing E1h draw mode is SetDrawMode(mode,0,1,
+ *    32,NULL) (bodyprog_80055028.c:164-165) and the FT4 is a textured,
+ *    modulated, non-raw quad (gpu_types.h:92-93 IsDitheringEnabled;
+ *    gpu_sw_backend.cpp:31/:133-138). The FT4's tpage word is page|0x10
+ *    (bit 9 = 0) and is masked out (gpu_commands.cpp:355-356), so it does
+ *    not carry its own dither bit.
  *
  * INTERFACE DEVIATION (forced, exactly one): sh1_glyph_target_set(w,h,rgb).
  * The task interface has no framebuffer parameter, and the PoC has NO
@@ -431,6 +438,34 @@ static unsigned glyph_mod5(unsigned t5, unsigned color8)
     return v << 3;
 }
 
+/* the half-height POLY_FT4's DITHER (swanstation gpu_types.h:207-210
+ * DITHER_MATRIX, gpu_sw_backend.cpp:69-70/:133-138): the textured,
+ * modulated, non-raw quad takes the ordered dither from the standing E1h
+ * draw mode SetDrawMode(mode,0,1,32,NULL) (bodyprog_80055028.c:164-165),
+ * while the SPRT/rect path is hardwired off (:246). The font DR_TPAGE's
+ * DTD=1 belongs to the mutually-exclusive SPRT branch (text_draw.c:
+ * 288-309/:926-946); the FT4 tpage word is page|0x10 and is masked out
+ * (gpu_commands.cpp:355-356), so it does not carry its own dither bit.
+ * The LUT index is (T5*C8)>>4; the result is
+ * clamp((index + D[y&3][x&3]) >> 3, 0, 31). */
+static const int kGlyphDither[4][4] = {
+    { -4,  0, -3,  1 },
+    {  2, -2,  3, -1 },
+    { -3,  1, -4,  0 },
+    {  3, -1,  2, -2 },
+};
+
+static unsigned glyph_mod5_dither(unsigned t5, unsigned color8,
+                                 int x, int y)
+{
+    unsigned v = (t5 * color8) >> 4;
+    int q = (int)v + kGlyphDither[y & 3][x & 3];
+    q >>= 3;
+    if (q < 0) q = 0;
+    if (q > 31) q = 31;
+    return (unsigned)q << 3;
+}
+
 /* the HUD's own pixel-write convention (sh1_hud.c:131-141): RGB24 row
  * rgb + py*w*3, opaque store, per-pixel clip */
 static void glyph_put_px(int x, int y, unsigned r8, unsigned g8, unsigned b8)
@@ -499,9 +534,12 @@ static void glyph_draw_half(int idx, int sx, int quadTopY,
                                     * the same gpu_sw_backend.cpp:124-125
                                     * rule as glyph_draw_cell above */
             glyph_put_px(sx + tx, quadTopY + r,
-                         glyph_mod5(c & 31u, colR),
-                         glyph_mod5((c >> 5) & 31u, colG),
-                         glyph_mod5((c >> 10) & 31u, colB));
+                         glyph_mod5_dither(c & 31u, colR,
+                                           sx + tx, quadTopY + r),
+                         glyph_mod5_dither((c >> 5) & 31u, colG,
+                                           sx + tx, quadTopY + r),
+                         glyph_mod5_dither((c >> 10) & 31u, colB,
+                                           sx + tx, quadTopY + r));
         }
     }
 }
