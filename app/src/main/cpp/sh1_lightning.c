@@ -1189,12 +1189,18 @@ static LnBolt *ln_bolt_alloc(void) {
     return NULL;
 }
 
-/* func_800DBABC (map7_s03_3.c:3115-3124) — the flash timers' reset
- * (D_800F3D98[i] = Q12(1.0)) + the live cooldowns re-read from the table. */
+/* func_800DBABC (map7_s03_3.c:3115-3125) — the flash timers' reset ONLY
+ * (D_800F3D98[i] = Q12(1.0)). W139: the engine NEVER restores the live
+ * cooldowns D_800EC770[i].field_6 — .data mutated only by func_800DBAE8
+ * (:3127-3140, each fire grows it by base + Rand16()/((SHRT_MAX/
+ * (base>>3))+1)); the old port's re-read from the table snapped a grown
+ * cooldown back to base at every re-arm (func_800DD8CC -> DD044 ->
+ * DBABC), changing the next flash's cadence vs the engine. The cold-boot
+ * .data image carries field_6 == field_4 (the table), so the reset only
+ * diverges after a fire — exactly the live class. */
 static void ln_flash_reset(void) {
     for (int i = 4; i >= 0; i--) {
         g_lnFlashTimer[i] = LN_Q12(1.0f);
-        g_lnFlashCool[i] = g_lnFlash[i].f6;
     }
 }
 
