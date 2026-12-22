@@ -366,6 +366,8 @@ static CamPose playback_step(Playback *P, const CamTrack *tr, double dt,
         if (P->t < 0) P->t = 0;
     }
     if (ovr && ovr->useFixed) {
+        CamPose boneShot;      /* W137: the UFO endings' bone-camera view */
+        int haveBoneShot = 0;
         /* W80 — the DMS cutscene camera (--cutscene): the timer advances on
          * the same session tick the track clock uses (paused/scrub holds it,
          * exactly like a paused cutscene driver's Event_WaitTimer steps),
@@ -621,6 +623,22 @@ static CamPose playback_step(Playback *P, const CamTrack *tr, double dt,
              * (fov breathing 53.1° -> 33.1°) instead of the DMS distance,
              * exactly the engine's law (A5_camera.md §3.2). */
             ovr->fovDeg = sh1_vcam_cutscene_projection_fov();
+            /* W137: THE BONE-CAMERA SHOTS — while the case calls
+             * Vc_SetLookAtMatFromBoneCoord (UFO1-5 case 8, e.g.
+             * map1_s03.c:1531-1536), vcSetDataToVwSystem pushes that
+             * matrix instead of the camera built from the targets
+             * (vc_main.c:149-162, :2901-2905): Harry's head's own
+             * orientation at the scripted position. Read before the chara
+             * tick below — the driver runs before Player_Update, so it
+             * sees last frame's head. */
+            int32_t shotQ12[3];
+            if (sh1_dms_bone_camera_at(ovr->cut, shotQ12) &&
+                sh1_vcam_bone_camera_pose(shotQ12, &boneShot)) {
+                boneShot.fovDeg = ovr->fovDeg;
+                ovr->eye = boneShot.pos;
+                ovr->target = v3_add(boneShot.pos, boneShot.forward);
+                haveBoneShot = 1;
+            }
         }
         /* W94-F2: the cutscene CHARA tick - the same session tick the DMS
          * timer steps on (after it: the chara's Dms_CharacterTransformGet
@@ -643,6 +661,7 @@ static CamPose playback_step(Playback *P, const CamTrack *tr, double dt,
          * here, which (a) hung the --shot fast-forward loop forever under
          * --cam and (b) froze the env/snow simulation at its boot state
          * (the flashlight never ramped up with a fixed camera).           */
+        if (haveBoneShot) return boneShot;   /* the full matrix, roll too */
         CamPose cp;
         memset(&cp, 0, sizeof(cp));
         cp.pos = ovr->eye;
