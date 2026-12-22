@@ -787,7 +787,7 @@ static int vag_bytes_decode(const unsigned char *raw, int nb,
     v->loopStart = ls >= 0 ? 28 * ls : -1;
     v->loopEnd = le >= 0 ? 28 * (le + 1) : -1;
     v->looping = (leFlags & 0x02) ? 1 : 0;
-    /* the malformed-loop guard (the wav_parse one-shot law, :147-149) */
+    /* the malformed-loop guard (the wav_parse one-shot law, :675-677) */
     if (v->looping && (v->loopStart < 0 || v->loopEnd > frames ||
                        v->loopStart >= v->loopEnd))
         v->looping = 0;
