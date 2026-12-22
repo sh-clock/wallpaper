@@ -3074,6 +3074,42 @@ def main():
                         # both rows so a future wave can gate them by the
                         # per-ending flags.
                         pass
+        # W137: THE SHARED CAMERA FEED — the same finale fns have no
+        # vcUser* site of their own either: their dispatchers call
+        # Map_CutsceneObjectsUpdate after the switch
+        # (map7_s03_3.c:5525/:5561/:5591/:5640/:5663) and THAT fn runs the
+        # DMS camera feed (:5236-5238). Attach its targetSet/watchSet rows
+        # to every fnGroup whose dispatcher calls it.
+        for gi, g in enumerate(entry["fnGroups"]):
+            if any(c.get("feed") and c["fnGroup"] == gi
+                   for c in entry["camSets"]):
+                continue
+            okey0, fname0 = g["overlay"], g["fn"].split(":")[0]
+            ov0 = overlays[okey0]
+            text0 = ov0.src(fname0)
+            callers = sorted({c.split(":")[1] for c in g.get("calledBy", ())})
+            if not text0 or not any(
+                    "Map_CutsceneObjectsUpdate();" in line
+                    for c in callers
+                    for _no, line in (find_function(text0, c) or ())):
+                continue
+            for lineno, line, case, guard in sweep_cases(
+                    find_function(text0, "Map_CutsceneObjectsUpdate"),
+                    file_enums.get(fname0, {})):
+                for kind, pat in (("targetSet", "vcUserCam"),
+                                  ("watchSet", "vcUserWatch")):
+                    m = CALL_PATTERNS[pat].search(line)
+                    if not m:
+                        continue
+                    row = _vc_user_row(
+                        kind, -2, split_args(m.group(1)),
+                        "src/maps/%s/%s:%d (Map_CutsceneObjectsUpdate — "
+                        "the shared tail)" % (ov0.key.lower(), fname0,
+                                              lineno),
+                        "Map_CutsceneObjectsUpdate")
+                    row["fnGroup"] = gi
+                    row["overlay"] = okey0
+                    entry["camSets"].append(row)
         sem[base] = entry
         census.append({
             "dms": base, "overlays": entry["overlays"],

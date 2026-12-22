@@ -19516,7 +19516,32 @@
    ],
    "awaitAnims": [],
    "boneCams": [],
-   "camSets": [],
+   "camSets": [
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5237 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "targetSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraPositionTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    },
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5238 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "watchSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraLookAtTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    }
+   ],
    "camShifts": [],
    "chain": {
     "branches": [
@@ -21144,7 +21169,32 @@
    "audioGates": [],
    "awaitAnims": [],
    "boneCams": [],
-   "camSets": [],
+   "camSets": [
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5237 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "targetSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraPositionTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    },
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5238 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "watchSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraLookAtTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    }
+   ],
    "camShifts": [],
    "chain": {
     "branches": [
@@ -22377,7 +22427,32 @@
    "audioGates": [],
    "awaitAnims": [],
    "boneCams": [],
-   "camSets": [],
+   "camSets": [
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5237 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "targetSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraPositionTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    },
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5238 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "watchSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraLookAtTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    }
+   ],
    "camShifts": [],
    "chain": {
     "branches": [
@@ -23559,7 +23634,32 @@
    "audioGates": [],
    "awaitAnims": [],
    "boneCams": [],
-   "camSets": [],
+   "camSets": [
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5237 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "targetSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraPositionTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    },
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5238 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "watchSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraLookAtTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    }
+   ],
    "camShifts": [],
    "chain": {
     "branches": [
@@ -24638,7 +24738,32 @@
    "audioGates": [],
    "awaitAnims": [],
    "boneCams": [],
-   "camSets": [],
+   "camSets": [
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5237 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "targetSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraPositionTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    },
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5238 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "watchSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraLookAtTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    }
+   ],
    "camShifts": [],
    "chain": {
     "branches": [
@@ -37316,7 +37441,56 @@
    ],
    "awaitAnims": [],
    "boneCams": [],
-   "camSets": [],
+   "camSets": [
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5237 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "targetSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraPositionTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    },
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5238 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "watchSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraLookAtTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    },
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5237 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 1,
+     "kind": "targetSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraPositionTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    },
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5238 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 1,
+     "kind": "watchSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraLookAtTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    }
+   ],
    "camShifts": [],
    "chain": {
     "branches": [
@@ -40146,7 +40320,32 @@
     }
    ],
    "boneCams": [],
-   "camSets": [],
+   "camSets": [
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5237 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "targetSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraPositionTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    },
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5238 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "watchSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraLookAtTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    }
+   ],
    "camShifts": [],
    "chain": {
     "branches": [
@@ -42909,7 +43108,32 @@
    "audioGates": [],
    "awaitAnims": [],
    "boneCams": [],
-   "camSets": [],
+   "camSets": [
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5237 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "targetSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraPositionTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    },
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5238 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "watchSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraLookAtTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    }
+   ],
    "camShifts": [],
    "chain": {
     "branches": [
@@ -45053,7 +45277,56 @@
     }
    ],
    "boneCams": [],
-   "camSets": [],
+   "camSets": [
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5237 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "targetSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraPositionTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    },
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5238 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 0,
+     "kind": "watchSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraLookAtTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    },
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5237 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 1,
+     "kind": "targetSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraPositionTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    },
+    {
+     "cite": "src/maps/map7_s03/map7_s03_3.c:5238 (Map_CutsceneObjectsUpdate \u2014 the shared tail)",
+     "feed": true,
+     "fn": "Map_CutsceneObjectsUpdate",
+     "fnGroup": 1,
+     "kind": "watchSet",
+     "overlay": "MAP7_S03",
+     "step": -2,
+     "tgt": "&g_Cutscene_CameraLookAtTarget",
+     "warp": 1,
+     "warpRaw": "true"
+    }
+   ],
    "camShifts": [],
    "chain": {
     "branches": [
