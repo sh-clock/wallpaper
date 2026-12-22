@@ -14307,6 +14307,7 @@
    ],
    "stepReset": [
     {
+     "atExit": true,
      "cite": "src/maps/map4_s01/map4_s01_2.c:613 (func_800D2408, case 42)",
      "fn": "func_800D2408",
      "fnGroup": 0,
@@ -60447,6 +60448,7 @@
    ],
    "stepReset": [
     {
+     "atExit": true,
      "cite": "src/maps/map6_s02/map6_s02_2.c:528 (func_800CFC34, case 11)",
      "fn": "func_800CFC34",
      "fnGroup": 0,

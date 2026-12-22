@@ -3305,6 +3305,10 @@ static void sem_leave_step(Sh1DmsPlayer *p) {
         if (x->kind == 0) {
             printf("[cutscene] step %d left: SD_Call(%d)\n", from, x->id);
             sh1_audio_sd_call(x->id);
+        } else if (x->kind == 2) {
+            printf("[cutscene] step %d left: SysWork_StateStepReset()\n",
+                   from);
+            p->semStep = -1;      /* NO_VALUE: the default clause is next */
         } else {
             sem_setstate_apply(p, from, x->target, x->id);
         }
@@ -4097,7 +4101,9 @@ static void sh1_dms_sem_walk(Sh1DmsPlayer *p, double dt) {
         if (step < 0 ||
             step > (p->semFnIdx < SH1_DMS_SEM_FNS ?
                     p->semMaxStep[p->semFnIdx] : 0) ||
-            sem_step_in(p, p->semStepReset, p->semStepResetN, step)) {
+            (sem_step_in(p, p->semStepReset, p->semStepResetN, step) &&
+             !sem_exit_call(p, step, 2, 0, ""))) {   /* W137: UFO5 case 11
+                                 * resets when its wait ends, not before */
             if (p->semChain) {
                 /* the chain segment hand-off: the sub-driver's own
                  * default-clause machineSet ("++" — the D_800F4805 bump)

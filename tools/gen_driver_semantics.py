@@ -1739,8 +1739,11 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
             continue
         m = CALL_PATTERNS["stepReset"].search(line)
         if m and case is not None:
-            rows.append({"kind": "stepReset", "step": step,
-                         "cite": cite, "fn": fn})
+            row = {"kind": "stepReset", "step": step,
+                   "cite": cite, "fn": fn}
+            if at_exit(guard, case, enums):
+                row["atExit"] = True
+            rows.append(row)
             continue
         # W127: THE STATE-STEP JUMP — SysWork_StateStepSet(0, N) /
         # Event_SysStateStepSet(false, N) (the MAIN-step form only: arg1
