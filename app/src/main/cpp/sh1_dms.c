@@ -2022,12 +2022,18 @@ static const Sh1SemCDriver *sh1_dms_semc_find(const char *base) {
  * The AMUSE2B split's own first row is its case-45 stepInc (the engine's
  * ONE fn func_800E3EF4 walks 43 -> 44 -> 45 -> ... 66 across the swapped
  * FS_BUFFER_14; the extractor split the schedule at the case-43 swap,
- * room_cutscene_table.json's "TWO DMS IN ONE DRIVER" note). */
+ * room_cutscene_table.json's "TWO DMS IN ONE DRIVER" note).
+ * W137: numbered cases only. The negative steps are the extractor's
+ * markers for code outside them (-1 the default clause, -2 before/after
+ * the switch), and both halves of a split carry those: AMUSE2B's default-
+ * clause SD_Call(19) made its "first step" -1, so the AMUSE2 hand-off
+ * never qualified and the second half never played. */
 static int sh1_dms_sem_min_step(const Sh1SemCDriver *d) {
     int mn = SH1_DMS_SEM_STEPS;
     #define SEM_MIN(arr, n) do { \
         for (int i = 0; i < (n); i++) \
-            if (mn > (arr)[i].step) mn = (arr)[i].step; \
+            if ((arr)[i].step >= 0 && mn > (arr)[i].step) \
+                mn = (arr)[i].step; \
     } while (0)
     SEM_MIN(d->msgs, d->nMsgs);
     SEM_MIN(d->states, d->nStates);
