@@ -4329,7 +4329,7 @@ static void sh1_dms_sem_walk(Sh1DmsPlayer *p, double dt) {
             int pb = -1;              /* 1 = End, 0 = active, -1 = no chara */
             if (!strcmp(aw->target, "PLAYER")) {
                 pb = sh1_anm_player_playback_end();
-            } else if (!strncmp(aw->target, "NPC", 3) == 0) {
+            } else if (!strncmp(aw->target, "NPC", 3)) {
                 const char *chara = sem_slot_chara(
                     p, atoi(aw->target + 3));
                 if (chara)
