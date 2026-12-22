@@ -3079,6 +3079,7 @@ extern void sh1_audio_dialogue_xa_stop(void);
 /* W127: the streaming query — Sd_AudioStreamingCheck's PoC twin (the
  * engine's CD-XA drive state; the walk's audio-gate rows key on it) */
 extern int  sh1_audio_dialogue_xa_active(void);
+extern void sh1_audio_dialogue_xa_clock(double dt);   /* W137 */
 /* W135-A6: the BGM crossfade / new-song row fire (sh1_audio.c — the
  * sh1_audio_sfx.h surface; the unity order resolves the extern) */
 extern void sh1_audio_bgm_track_switch(const char *track, int law);
@@ -4027,6 +4028,7 @@ static void sh1_dms_sem_walk(Sh1DmsPlayer *p, double dt) {
      * tick — func_800E9874's frame law); the render bridge consumes
      * the stored dt */
     sh1_lightning_set_dt(dt);
+    sh1_audio_dialogue_xa_clock(dt);
     while (guard++ < 64) {
         sem_leave_step(p);   /* W137: the last case's own tail */
         /* W135-A1: THE PRE-SWITCH SKIP GATE — the engine's own block
