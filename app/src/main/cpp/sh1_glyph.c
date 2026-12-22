@@ -41,15 +41,16 @@
  *    an opaque SPRT.
  *  - Pixels are written opaque into the bound RGB24 raster with the HUD's
  *    own convention (row = rgb + py*w*3; p[0]=r p[1]=g p[2]=b, per-pixel
- *    clip — sh1_hud.c:124-136 hud_glyph).  Dithering is not applicable:
+ *    clip — sh1_hud.c:130-150 hud_glyph, the stores at :144-146).
+ *    Dithering is not applicable:
  *    the engine's DTD bit on the font DR_TPAGE (text_draw.c:305) only
  *    dithers gouraud gradients; a flat-color sprite has none.
  *
  * INTERFACE DEVIATION (forced, exactly one): sh1_glyph_target_set(w,h,rgb).
  * The task interface has no framebuffer parameter, and the PoC has NO
  * global/extern framebuffer to draw into — the HUD's `Frame*` is a LiveApp
- * member passed by pointer down the window loops (sh1_main.c:1384/1666/
- * 1899 -> live_draw_overlay(A) -> `Frame *fb = &A->fb`, sh1_hud.c:235-236).
+ * member passed by pointer down the window loops (sh1_main.c:1903/2287/
+ * 2557 -> live_draw_overlay(A) -> `Frame *fb = &A->fb`, sh1_hud.c:241-242).
  * The one extra function binds this module to that same raster (pass
  * fb->w, fb->h, fb->rgb).  The three specified signatures are untouched.
  */
@@ -65,7 +66,7 @@
 #include "sh1_glyph.h"
 
 /* W117: the booted-GLB dir accessor (sh1_main.c — the same extern the
- * audio corpus scan rides, sh1_audio.c:425).  NULL means the CWD (the
+ * audio corpus scan rides, sh1_audio.c:557).  NULL means the CWD (the
  * bare-filename boot: the dir part of "ER04FD.glb" is "."). */
 extern const char *sh1_main_glb_dir(void);
 
@@ -178,7 +179,7 @@ static uint8_t *glyph_read_file(const char *path, long *lenOut) {
 /*                                                                        */
 /* THE BUG (the owner's log): "glyph16 input/anim/FONT16.TIM: cannot read  */
 /* file" printed 3x before the load succeeds — sh1_main.c's probe loop   */
-/* (:490-506) probed the PoC-repo layouts (input/anim, input, .) before   */
+/* (:528-544) probed the PoC-repo layouts (input/anim, input, .) before   */
 /* the booted-GLB dir, so a RIP-layout boot (the GLB beside glbs_chara/, */
 /* the TIM assets under <glbdir>/TIM/) logged 3 failures before the      */
 /* 4th probe hit.  THE LAW (the disc layout, file_table.USA.inc:8):       */
@@ -431,8 +432,8 @@ static unsigned glyph_mod5(unsigned t5, unsigned color8)
     return v << 3;
 }
 
-/* the HUD's own pixel-write convention (sh1_hud.c:131-141): RGB24 row
- * rgb + py*w*3, opaque store, per-pixel clip */
+/* the HUD's own pixel-write convention (sh1_hud.c:130-150): RGB24 row
+ * rgb + py*w*3, opaque store, per-pixel clip (the stores at :144-146) */
 static void glyph_put_px(int x, int y, unsigned r8, unsigned g8, unsigned b8)
 {
     uint8_t *p;
@@ -638,10 +639,10 @@ int sh1_glyph_char_advance(int c)
 /* SELFTEST (env-gated FOGPOC_GLYPH_TEST) — see sh1_glyph.h for the docs  */
 /* ==================================================================== */
 /* a tiny stored-deflate PNG writer — the SAME algorithm as the PoC's own
- * write_png_rgb no-zlib fallback branch (sh1_platform.c:325-389: 8-bit
+ * write_png_rgb no-zlib fallback branch (sh1_platform.c:366-394: 8-bit
  * RGB IHDR, zlib stored blocks <= 65535 with len/~len, adler32 BE,
  * crc32 chunks).  The engine's write_png_rgb itself is TU-internal
- * (static, sh1_platform.c:325) — unreachable from a module that must
+ * (static, sh1_platform.c:338) — unreachable from a module that must
  * also compile standalone, so the identical fallback is embedded here
  * under glyph_-prefixed static names (no unity-build collisions). */
 static void glyph_put_u32be(FILE *f, uint32_t v)
@@ -752,7 +753,7 @@ int sh1_glyph_selftest(void)
     const char *outPath = "shots/glyph16_selftest.png";
     static uint8_t raster[320 * 224 * 3]; /* the engine-native raster:
         SCREEN_WIDTH 320 x FRAMEBUFFER_HEIGHT_PROGRESSIVE 224
-        (screen/data.h:11/:17 — the PoC default --res, sh1_main.c:2097) */
+        (screen/data.h:11/:17 — the PoC default --res, sh1_main.c:4475) */
     int ok;
 
     if (!env || !*env) return 0; /* the gate: off unless set */
