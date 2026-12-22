@@ -568,6 +568,10 @@ STATE_STEP_EXPR = re.compile(
 # sub-drivers it calls switch on sysStateSteps[0] themselves).
 OUTER_STATE_EXPR = re.compile(r"^D_800F4805$")
 SWITCH_CALL = re.compile(r"\bswitch\s*\((.+?)\)")
+# W137: a driver may switch on its own copy of the step — `step =
+# g_SysWork.sysStateSteps[0]; switch (step)` (func_800CED88, map2_s01_2.c:
+# 215-216, the CHRC driver: the only one of the corpus written this way).
+STEP_COPY = re.compile(r"^(\w+) = (g_SysWork\.sysStateSteps\[0\]);")
 
 
 def parse_enums(text):
@@ -670,6 +674,7 @@ def sweep_cases(body, enums=None, state_res=(STATE_STEP_EXPR,)):
     """
     out = []
     depth = 0
+    copies = {}         # W137: local name -> the step expression it holds
     stack = []          # per open switch: [switch_expr, active_case,
                         #                      body_depth]
     pending_expr = None
@@ -680,9 +685,13 @@ def sweep_cases(body, enums=None, state_res=(STATE_STEP_EXPR,)):
         line = raw.strip()
         opens = line.count("{")
         closes = line.count("}")
+        m = STEP_COPY.match(line)
+        if m:
+            copies[m.group(1)] = m.group(2)
         m = SWITCH_CALL.search(line)
         if m and pending_expr is None:
             pending_expr = m.group(1).strip()
+            pending_expr = copies.get(pending_expr, pending_expr)
         if pending_expr is not None and opens:
             stack.append([pending_expr, None, depth + 1])
             pending_expr = None

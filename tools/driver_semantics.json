@@ -17632,7 +17632,32 @@
     }
    },
    "audioGates": [],
-   "awaitAnims": [],
+   "awaitAnims": [
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:312 (func_800CED88, case 12)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "form": "await",
+     "guard": null,
+     "kind": "awaitAnim",
+     "overlay": "MAP2_S01",
+     "state": null,
+     "step": 12,
+     "target": "NPC0"
+    },
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:326 (func_800CED88, case 15)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "form": "await",
+     "guard": null,
+     "kind": "awaitAnim",
+     "overlay": "MAP2_S01",
+     "state": null,
+     "step": 15,
+     "target": "NPC0"
+    }
+   ],
    "boneCams": [],
    "camSets": [
     {
@@ -17664,83 +17689,83 @@
    "charaClears": [],
    "charaStates": [
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:232 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:232 (func_800CED88, case 0)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "charaState",
      "overlay": "MAP2_S01",
      "state": 51,
-     "step": -2,
+     "step": 0,
      "target": "PLAYER"
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:233 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:233 (func_800CED88, case 0)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "charaState",
      "overlay": "MAP2_S01",
      "state": 0,
-     "step": -2,
+     "step": 0,
      "target": "NPC0"
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:259 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:259 (func_800CED88, case 5)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "charaState",
      "overlay": "MAP2_S01",
      "state": 113,
-     "step": -2,
+     "step": 5,
      "target": "PLAYER"
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:304 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:304 (func_800CED88, case 10)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "charaState",
      "overlay": "MAP2_S01",
      "state": 9,
-     "step": -2,
+     "step": 10,
      "target": "NPC0"
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:322 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:322 (func_800CED88, case 14)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "charaState",
      "overlay": "MAP2_S01",
      "state": 10,
-     "step": -2,
+     "step": 14,
      "target": "NPC0"
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:336 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:336 (func_800CED88, case 18)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "charaState",
      "overlay": "MAP2_S01",
      "state": 8,
-     "step": -2,
+     "step": 18,
      "target": "NPC0"
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:373 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:373 (func_800CED88, case 21)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "charaState",
      "overlay": "MAP2_S01",
      "state": 1,
-     "step": -2,
+     "step": 21,
      "target": "NPC0"
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:394 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:394 (func_800CED88, case 23)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "charaState",
      "overlay": "MAP2_S01",
      "state": 111,
-     "step": -2,
+     "step": 23,
      "target": "PLAYER"
     }
    ],
@@ -17749,14 +17774,14 @@
    "dmsLoads": [
     {
      "buffer": "FS_BUFFER_15",
-     "cite": "src/maps/map2_s01/map2_s01_2.c:220 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:220 (func_800CED88, case 0)",
      "file": "FILE_ANIM_CHRC_DMS",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "guard": null,
      "kind": "dmsLoad",
      "overlay": "MAP2_S01",
-     "step": -2
+     "step": 0
     }
    ],
    "dmsReads": [],
@@ -17765,7 +17790,7 @@
    ],
    "fades": [
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:242 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:242 (func_800CED88, case 1)",
      "cmd": "ScreenFadeCmd_Auto",
      "fadeOut": false,
      "fadeTimestepF": 0.0,
@@ -17776,10 +17801,10 @@
      "incSubStep": false,
      "kind": "fade",
      "overlay": "MAP2_S01",
-     "step": -2
+     "step": 1
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:451 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:451 (func_800CED88, case 31)",
      "cmd": "ScreenFadeCmd_Auto",
      "fadeOut": true,
      "fadeTimestepF": 0.0,
@@ -17790,10 +17815,10 @@
      "incSubStep": false,
      "kind": "fade",
      "overlay": "MAP2_S01",
-     "step": -2
+     "step": 31
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:462 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:462 (func_800CED88, default)",
      "cmd": "ScreenFadeCmd_Start",
      "fadeOut": false,
      "fadeTimestepF": 0.0,
@@ -17804,10 +17829,10 @@
      "incSubStep": false,
      "kind": "fade",
      "overlay": "MAP2_S01",
-     "step": -2
+     "step": -1
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:464 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:464 (func_800CED88, default)",
      "cmd": "ScreenFadeCmd_Start",
      "fadeOut": false,
      "fadeTimestepF": 0.0,
@@ -17818,12 +17843,12 @@
      "incSubStep": false,
      "kind": "fade",
      "overlay": "MAP2_S01",
-     "step": -2
+     "step": -1
     }
    ],
    "flagWrites": [
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:236 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:236 (func_800CED88, case 0)",
      "flag": "EventFlag_182",
      "fn": "func_800CED88",
      "fnGroup": 0,
@@ -17831,10 +17856,10 @@
      "kind": "flagWrite",
      "op": "set",
      "overlay": "MAP2_S01",
-     "step": -2
+     "step": 0
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:466 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:466 (func_800CED88, default)",
      "flag": "EventFlag_179",
      "fn": "func_800CED88",
      "fnGroup": 0,
@@ -17842,10 +17867,10 @@
      "kind": "flagWrite",
      "op": "set",
      "overlay": "MAP2_S01",
-     "step": -2
+     "step": -1
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:467 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:467 (func_800CED88, default)",
      "flag": "EventFlag_176",
      "fn": "func_800CED88",
      "fnGroup": 0,
@@ -17853,10 +17878,10 @@
      "kind": "flagWrite",
      "op": "set",
      "overlay": "MAP2_S01",
-     "step": -2
+     "step": -1
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:468 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:468 (func_800CED88, default)",
      "flag": "EventFlag_MapMark_FogCentralTown_HospitalCircle",
      "fn": "func_800CED88",
      "fnGroup": 0,
@@ -17864,10 +17889,10 @@
      "kind": "flagWrite",
      "op": "set",
      "overlay": "MAP2_S01",
-     "step": -2
+     "step": -1
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:469 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:469 (func_800CED88, default)",
      "flag": "EventFlag_MapMark_AltCentralTown_HospitalCircle",
      "fn": "func_800CED88",
      "fnGroup": 0,
@@ -17875,7 +17900,7 @@
      "kind": "flagWrite",
      "op": "set",
      "overlay": "MAP2_S01",
-     "step": -2
+     "step": -1
     },
     {
      "cite": "src/maps/map2_s01/map2_s01_2.c:503 (func_800CED88, pre-switch)",
@@ -17945,8 +17970,9 @@
       4154,
       4170
      ],
+     "audioIdxReset": "src/maps/map2_s01/map2_s01_2.c:237 (func_800CED88, case 0)",
      "audioIdxVar": "g_Cutscene_MapMsgAudioIdx",
-     "cite": "src/maps/map2_s01/map2_s01_2.c:246 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:246 (func_800CED88, case 2)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "msg",
@@ -17957,7 +17983,7 @@
       "~J1(5.3)\tI've_been_expecting_you. ~N\n\t\t\tIt_was_foretold_by_Gyromancy. ",
       "~J1(1.8)\tWhat_are_you_talking_about? ~E "
      ],
-     "step": -2
+     "step": 2
     },
     {
      "audioAdjacent": [
@@ -18001,8 +18027,9 @@
       4154,
       4170
      ],
+     "audioIdxReset": "src/maps/map2_s01/map2_s01_2.c:237 (func_800CED88, case 0)",
      "audioIdxVar": "g_Cutscene_MapMsgAudioIdx",
-     "cite": "src/maps/map2_s01/map2_s01_2.c:250 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:250 (func_800CED88, case 3)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "msg",
@@ -18015,7 +18042,7 @@
       "~J1(1.7)\tYou're_talking_about_Cheryl? ",
       "~J1(2.8)\tI_see_everything. ~E "
      ],
-     "step": -2
+     "step": 3
     },
     {
      "audioAdjacent": [
@@ -18059,8 +18086,9 @@
       4154,
       4170
      ],
+     "audioIdxReset": "src/maps/map2_s01/map2_s01_2.c:237 (func_800CED88, case 0)",
      "audioIdxVar": "g_Cutscene_MapMsgAudioIdx",
-     "cite": "src/maps/map2_s01/map2_s01_2.c:254 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:254 (func_800CED88, case 4)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "msg",
@@ -18069,7 +18097,7 @@
      "pages": [
       "~J0(2.1)\tYou_know_something!? ~N\n\t\t\tTell_me! ~E "
      ],
-     "step": -2
+     "step": 4
     },
     {
      "audioAdjacent": [
@@ -18113,8 +18141,9 @@
       4154,
       4170
      ],
+     "audioIdxReset": "src/maps/map2_s01/map2_s01_2.c:237 (func_800CED88, case 0)",
      "audioIdxVar": "g_Cutscene_MapMsgAudioIdx",
-     "cite": "src/maps/map2_s01/map2_s01_2.c:263 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:263 (func_800CED88, case 6)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "msg",
@@ -18123,7 +18152,7 @@
      "pages": [
       "~J0(2.1)\tYou_know_something!? ~N\n\t\t\tTell_me! ~E "
      ],
-     "step": -2
+     "step": 6
     },
     {
      "audioAdjacent": [
@@ -18167,8 +18196,9 @@
       4154,
       4170
      ],
+     "audioIdxReset": "src/maps/map2_s01/map2_s01_2.c:237 (func_800CED88, case 0)",
      "audioIdxVar": "g_Cutscene_MapMsgAudioIdx",
-     "cite": "src/maps/map2_s01/map2_s01_2.c:279 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:279 (func_800CED88, case 7)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "msg",
@@ -18177,7 +18207,7 @@
      "pages": [
       "~J0(1.1)\tStay_back! ~E "
      ],
-     "step": -2
+     "step": 7
     },
     {
      "audioAdjacent": [
@@ -18221,8 +18251,9 @@
       4154,
       4170
      ],
+     "audioIdxReset": "src/maps/map2_s01/map2_s01_2.c:237 (func_800CED88, case 0)",
      "audioIdxVar": "g_Cutscene_MapMsgAudioIdx",
-     "cite": "src/maps/map2_s01/map2_s01_2.c:300 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:300 (func_800CED88, case 9)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "msg",
@@ -18234,7 +18265,7 @@
       "~J1(4.0)\tThe_path_of_the_hermit, ~N\n\t\t\tconcealed_by_Flauros... ",
       "~J1(3.6)\tWhat? ~N\n\t\t\tWhat_are_you_talking_about? ~E "
      ],
-     "step": -2
+     "step": 9
     },
     {
      "audioAdjacent": [
@@ -18278,8 +18309,9 @@
       4154,
       4170
      ],
+     "audioIdxReset": "src/maps/map2_s01/map2_s01_2.c:237 (func_800CED88, case 0)",
      "audioIdxVar": "g_Cutscene_MapMsgAudioIdx",
-     "cite": "src/maps/map2_s01/map2_s01_2.c:313 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:313 (func_800CED88, case 12)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "msg",
@@ -18291,7 +18323,7 @@
       "~J0(3.8)\tand_counteract_the_wrath_of ~N\n\t\t\tthe_underworld. ",
       "~J0(3.0)\tThese_will_help_you. ~E "
      ],
-     "step": -2
+     "step": 12
     },
     {
      "audioAdjacent": [
@@ -18335,8 +18367,9 @@
       4154,
       4170
      ],
+     "audioIdxReset": "src/maps/map2_s01/map2_s01_2.c:237 (func_800CED88, case 0)",
      "audioIdxVar": "g_Cutscene_MapMsgAudioIdx",
-     "cite": "src/maps/map2_s01/map2_s01_2.c:318 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:318 (func_800CED88, case 13)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "msg",
@@ -18348,7 +18381,7 @@
       "~J0(3.8)\tand_counteract_the_wrath_of ~N\n\t\t\tthe_underworld. ",
       "~J0(3.0)\tThese_will_help_you. ~E "
      ],
-     "step": -2
+     "step": 13
     },
     {
      "audioAdjacent": [
@@ -18392,8 +18425,9 @@
       4154,
       4170
      ],
+     "audioIdxReset": "src/maps/map2_s01/map2_s01_2.c:237 (func_800CED88, case 0)",
      "audioIdxVar": "g_Cutscene_MapMsgAudioIdx",
-     "cite": "src/maps/map2_s01/map2_s01_2.c:327 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:327 (func_800CED88, case 15)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "msg",
@@ -18405,7 +18439,7 @@
       "~J0(3.8)\tand_counteract_the_wrath_of ~N\n\t\t\tthe_underworld. ",
       "~J0(3.0)\tThese_will_help_you. ~E "
      ],
-     "step": -2
+     "step": 15
     },
     {
      "audioAdjacent": [
@@ -18449,8 +18483,9 @@
       4154,
       4170
      ],
+     "audioIdxReset": "src/maps/map2_s01/map2_s01_2.c:237 (func_800CED88, case 0)",
      "audioIdxVar": "g_Cutscene_MapMsgAudioIdx",
-     "cite": "src/maps/map2_s01/map2_s01_2.c:333 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:333 (func_800CED88, case 17)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "msg",
@@ -18462,7 +18497,7 @@
       "~J0(3.8)\tand_counteract_the_wrath_of ~N\n\t\t\tthe_underworld. ",
       "~J0(3.0)\tThese_will_help_you. ~E "
      ],
-     "step": -2
+     "step": 17
     },
     {
      "audioAdjacent": [
@@ -18506,8 +18541,9 @@
       4154,
       4170
      ],
+     "audioIdxReset": "src/maps/map2_s01/map2_s01_2.c:237 (func_800CED88, case 0)",
      "audioIdxVar": "g_Cutscene_MapMsgAudioIdx",
-     "cite": "src/maps/map2_s01/map2_s01_2.c:340 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:340 (func_800CED88, case 19)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "msg",
@@ -18516,7 +18552,7 @@
      "pages": [
       "~J0(4.2)\tMake_haste_to_the_hospital ~N\n\t\t\tbefore_it's_too_late. ~E "
      ],
-     "step": -2
+     "step": 19
     },
     {
      "audioAdjacent": [
@@ -18560,8 +18596,9 @@
       4154,
       4170
      ],
+     "audioIdxReset": "src/maps/map2_s01/map2_s01_2.c:237 (func_800CED88, case 0)",
      "audioIdxVar": "g_Cutscene_MapMsgAudioIdx",
-     "cite": "src/maps/map2_s01/map2_s01_2.c:398 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:398 (func_800CED88, case 24)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "msg",
@@ -18570,7 +18607,7 @@
      "pages": [
       "~J0(2.4)\tWait! ~N\n\t\t\tDon't_go_yet! ~E "
      ],
-     "step": -2
+     "step": 24
     }
    ],
    "newSongs": [],
@@ -18580,14 +18617,14 @@
    "rumbles": [],
    "sfxCalls": [
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:475 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:475 (func_800CED88, default)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "sfxCall",
      "overlay": "MAP2_S01",
      "sfxEnum": null,
      "sfxId": 19,
-     "step": -2
+     "step": -1
     }
    ],
    "skipGates": [
@@ -18617,7 +18654,7 @@
     {
      "boneCoords": "&g_SysWork.npcBoneCoordBuffer[0]",
      "chara": "Chara_Dahlia",
-     "cite": "src/maps/map2_s01/map2_s01_2.c:223 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:223 (func_800CED88, case 0)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "forceFree": "CHARA_FORCE_FREE_ALL",
@@ -18625,21 +18662,21 @@
      "lmHdr": "NULL",
      "modelIdx": 0.0,
      "overlay": "MAP2_S01",
-     "step": -2,
+     "step": 0,
      "tex": "NULL"
     },
     {
      "angle": 0,
      "angleRaw": "0",
      "chara": "Chara_Dahlia",
-     "cite": "src/maps/map2_s01/map2_s01_2.c:225 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:225 (func_800CED88, case 0)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "kind": "spawn",
      "overlay": "MAP2_S01",
      "spawnFlags": 0,
      "stateStep": 3,
-     "step": -2,
+     "step": 0,
      "x": 81920,
      "xRaw": "Q12(20.0f)",
      "z": 96256,
@@ -18647,7 +18684,107 @@
     }
    ],
    "spawns2": [],
-   "stepInc": [],
+   "stepInc": [
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:239 (func_800CED88, case 0)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "guard": null,
+     "kind": "stepInc",
+     "overlay": "MAP2_S01",
+     "step": 0
+    },
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:260 (func_800CED88, case 5)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "guard": null,
+     "kind": "stepInc",
+     "overlay": "MAP2_S01",
+     "step": 5
+    },
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:305 (func_800CED88, case 10)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "guard": null,
+     "kind": "stepInc",
+     "overlay": "MAP2_S01",
+     "step": 10
+    },
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:323 (func_800CED88, case 14)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "guard": null,
+     "kind": "stepInc",
+     "overlay": "MAP2_S01",
+     "step": 14
+    },
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:330 (func_800CED88, case 16)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "guard": null,
+     "kind": "stepInc",
+     "overlay": "MAP2_S01",
+     "step": 16
+    },
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:337 (func_800CED88, case 18)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "guard": null,
+     "kind": "stepInc",
+     "overlay": "MAP2_S01",
+     "step": 18
+    },
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:374 (func_800CED88, case 21)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "guard": null,
+     "kind": "stepInc",
+     "overlay": "MAP2_S01",
+     "step": 21
+    },
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:395 (func_800CED88, case 23)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "guard": null,
+     "kind": "stepInc",
+     "overlay": "MAP2_S01",
+     "step": 23
+    },
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:424 (func_800CED88, case 25)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "guard": "else (of if (g_Cutscene_Timer < Q12(166.0f)) {) { && if (g_Cutscene_Timer > Q12(253.0f)) {",
+     "kind": "stepInc",
+     "overlay": "MAP2_S01",
+     "step": 25
+    },
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:435 (func_800CED88, case 27)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "guard": null,
+     "kind": "stepInc",
+     "overlay": "MAP2_S01",
+     "step": 27
+    },
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:444 (func_800CED88, case 29)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "guard": null,
+     "kind": "stepInc",
+     "overlay": "MAP2_S01",
+     "step": 29
+    }
+   ],
    "stepReset": [],
    "stepSet": [
     {
@@ -18678,11 +18815,57 @@
      "va": 2148336380
     }
    },
-   "timerSets": [],
+   "timerSets": [
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:228 (func_800CED88, case 0)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "kind": "timerSet",
+     "overlay": "MAP2_S01",
+     "step": 0,
+     "valueF": 0.0,
+     "valueQ12": 0,
+     "var": "g_Cutscene_Timer"
+    },
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:353 (func_800CED88, case 19)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "kind": "timerSet",
+     "overlay": "MAP2_S01",
+     "step": 19,
+     "valueF": 142.0,
+     "valueQ12": 581632,
+     "var": "g_Cutscene_Timer"
+    },
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:390 (func_800CED88, case 22)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "kind": "timerSet",
+     "overlay": "MAP2_S01",
+     "step": 22,
+     "valueF": 166.0,
+     "valueQ12": 679936,
+     "var": "g_Cutscene_Timer"
+    },
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:473 (func_800CED88, default)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "kind": "timerSet",
+     "overlay": "MAP2_S01",
+     "raw": "NO_VALUE",
+     "step": -1,
+     "valueF": null,
+     "valueQ12": -1,
+     "var": "g_Cutscene_Timer"
+    }
+   ],
    "timerSteps": [],
    "waits": [
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:255 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:255 (func_800CED88, case 4)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "incSubStep": false,
@@ -18691,10 +18874,10 @@
      "raw": "Q12(1.2f)",
      "seconds": 4915,
      "secondsF": 1.2,
-     "step": -2
+     "step": 4
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:296 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:296 (func_800CED88, case 8)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "incSubStep": false,
@@ -18703,10 +18886,10 @@
      "raw": "Q12(0.8f)",
      "seconds": 3276,
      "secondsF": 0.8,
-     "step": -2
+     "step": 8
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:308 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:308 (func_800CED88, case 11)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "incSubStep": false,
@@ -18715,10 +18898,10 @@
      "raw": "Q12(0.5f)",
      "seconds": 2048,
      "secondsF": 0.5,
-     "step": -2
+     "step": 11
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:317 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:317 (func_800CED88, case 13)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "incSubStep": false,
@@ -18727,10 +18910,10 @@
      "raw": "Q12(2.0f)",
      "seconds": 8192,
      "secondsF": 2.0,
-     "step": -2
+     "step": 13
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:357 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:357 (func_800CED88, case 20)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "incSubStep": false,
@@ -18739,10 +18922,10 @@
      "raw": "Q12(0.3f)",
      "seconds": 1228,
      "secondsF": 0.3,
-     "step": -2
+     "step": 20
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:377 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:377 (func_800CED88, case 22)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "incSubStep": false,
@@ -18751,10 +18934,10 @@
      "raw": "Q12(0.8f)",
      "seconds": 3276,
      "secondsF": 0.8,
-     "step": -2
+     "step": 22
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:430 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:430 (func_800CED88, case 26)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "incSubStep": false,
@@ -18763,10 +18946,10 @@
      "raw": "Q12(0.8f)",
      "seconds": 3276,
      "secondsF": 0.8,
-     "step": -2
+     "step": 26
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:438 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:438 (func_800CED88, case 28)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "incSubStep": false,
@@ -18775,10 +18958,10 @@
      "raw": "Q12(1.2f)",
      "seconds": 4915,
      "secondsF": 1.2,
-     "step": -2
+     "step": 28
     },
     {
-     "cite": "src/maps/map2_s01/map2_s01_2.c:447 (func_800CED88, pre-switch)",
+     "cite": "src/maps/map2_s01/map2_s01_2.c:447 (func_800CED88, case 30)",
      "fn": "func_800CED88",
      "fnGroup": 0,
      "incSubStep": false,
@@ -18787,7 +18970,7 @@
      "raw": "Q12(0.5f)",
      "seconds": 2048,
      "secondsF": 0.5,
-     "step": -2
+     "step": 30
     }
    ]
   },
