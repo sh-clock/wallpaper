@@ -1100,16 +1100,24 @@ void sh1_bgm_crossfade_begin(void) {
      * scale (sd_call.c:238-240), decremented per task tick in Sd_
      * TaskPoolExecute (sd_call.c:1750): 2/40 * 30 Hz = 1.5/s on the
      * 0..1 master — the fade law the tick runs to zero, then the
-     * pending song STARTS (the tick's completion branch). */
+     * pending song STARTS (the tick's completion branch).
+     * W137: a master ALREADY at 0 (or below) is armed as-is — the
+     * engine's task step sees volumeBgmToSet <= 0 and runs Sd_BgmStop-
+     * Step IMMEDIATELY, no ramp (sd_call.c:1743-1747); the PoC's tick
+     * hits its `g_bgmStopVol <= 0.0` completion on the FIRST tick after
+     * the begin, the pending song starting on that same next tick (the
+     * normal completion path). The old `<= 0 -> 1.0` clamp forced a full
+     * 1.0 -> 0 ramp at 1.5/s, delaying the new song by up to 0.67 s —
+     * the exact divergence this removes. */
     snprintf(g_bgmPrevCmd, sizeof(g_bgmPrevCmd), "%s", g_bgmCmd);
     g_bgmStopVol = bgm_master_factor();
-    if (g_bgmStopVol <= 0.0) g_bgmStopVol = 1.0;
     g_bgmStopRate = 1.5;
     g_bgmStopping = 1;
     g_bgmCrossPending = 1;
     printf("[bgm] the crossfade fade engages: %s -> %s (the mute "
            "request + SD_Call(23), bgm_utils.c:44-49; the 1.5/s master "
-           "ramp — the 0.67 s engine law)\n",
+           "ramp — the 0.67 s engine law; a master already at 0 "
+           "completes on the next tick, sd_call.c:1743-1747)\n",
            g_bgmPrevCmd, g_bgmPending.cmd);
 }
 
