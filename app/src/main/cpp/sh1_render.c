@@ -38,8 +38,8 @@ static int fd_depth_ge_z(float depth, const Frame *fb, int px, int py) {
 
 /* GTE integer screen-coordinate snap (the PSX wobble) — v7, DuckStation-
  * byte-accurate. The GTE RTPS/RTPT screen coordinate is
- *      Sx = UNR_result * IR1 + OFX      (DuckStation gte.cpp:779, RTPS)
- *      SX2 = PushSXY(s32(Sx >> 16))     (gte.cpp:786 — TRUNCATION: the
+ *      Sx = UNR_result * IR1 + OFX      (SwanStation gte.cpp:691, RTPS)
+ *      SX2 = PushSXY(s32(Sx >> 16))     (gte.cpp:698 — TRUNCATION: the
  *                                        arithmetic >> discards the 16-bit
  *                                        fractional part; there is NO
  *                                        +0x8000 rounding — a rounded snap
@@ -68,8 +68,9 @@ static int fd_depth_ge_z(float depth, const Frame *fb, int px, int py) {
  * draws ever carries a screen coordinate beyond that range — geometry
  * projecting past the screen edge is pinned to it (the PS1 near-edge
  * warp). The light-path emulations below already implement the clamp
- * (fog_poc.c:5323-5324, 5535-5536); this extends it to the whole
- * transform pipeline (transform_item2 + every particle projection). The
+ * (sh1_env.c:1071-1072, sh1_billboard.c:238-239); this extends it to
+ * the whole transform pipeline (transform_item2 + every particle
+ * projection). The
  * clamp runs in ENGINE-pixel space (after the floor, before the rescale)
  * so it is resolution-independent, exactly like the GTE. (Written with
  * float intermediates: the sketch's (int)floorf() cast is undefined for
@@ -344,8 +345,8 @@ static void gte_rtps_vertex(int32_t *sx2Out, int32_t *sy2Out, int32_t *sz3Out,
  *           draw.c:35, vc_main.c:314) — ENGINE pixels, the console's own
  *           320x224 raster. THE --res DECISION (W80-c): the engine does NOT
  *           scale H with the framebuffer — enginePixScale = fb_w/320 +
- *           enginePixScaleY = fb_h/224 (sh1_main.c:3319/3338, the shot
- *           client; :3339/:3358 the realtime window twin) map the GTE's
+ *           enginePixScaleY = fb_h/224 (sh1_main.c:7127/:7146, the one
+ *           setter pair) map the GTE's
  *           OWN 320x224 SXY lattice onto the --res framebuffer AFTER the
  *           transform, so H stays on that lattice regardless of --res
  *           (H = 224 * enginePixScale would double-count the scale and
@@ -383,7 +384,7 @@ static void gte_build_view(ShGteView *G, const mat4 *view, const v3 *camPos,
 
 /* W80-a3: ONE RTPS of a WORLD point — the particle/splash/water-corner/
  * TV-screen path, the SAME gte_rtps_vertex pipeline the mesh walk feeds.
- * THE ENGINE FORM: Particle_SnowDraw (particle.c:2024-2032: pos =
+ * THE ENGINE FORM: Particle_SnowDraw (particle.c:2562-2588: pos =
  * Q12_TO_Q8(p); gte_ldv0; gte_rtps; gte_stsxy; gte_stszotz) with the view
  * matrix gte_SetRotMatrix/gte_SetTransMatrix(&viewMat) built by
  * Vw_CoordToWorldAndViewMatrices from the camera-following weather-box
@@ -531,7 +532,7 @@ static void gte_cmp_report(void) {
  *    term) — exactly how preset 7's 0.44 ambient reaches the screen
  *  w77: geomScreenH = the projection's focal length in ENGINE pixels — the
  *  GTE H (ReadGeomScreen(); SCREEN_GEOM_DIST = gsScreenHeight = 224 at the
- *  game fov 53.1301, decomp screen/data.h:47) — consumed by the billboard
+ *  game fov 53.1301, decomp screen/data.h:49) — consumed by the billboard
  *  sprite rebuild below (Gfx_BillboardDraw's 1/OTZ half-sizes). The caller
  *  derives it from the SAME perspective matrix every vertex projects
  *  through (render_frame), so a --cam fov override scales the leaves with
@@ -588,9 +589,10 @@ static void transform_item2(const Renderer *R, const DrawItem *it,
     double dsum = 0;
     const ShEnv *env = R->env;
     /* v7 FIX (engine-exact): Gfx_MeshDraw dispatches the light pipeline on
-     * g_WorldEnvWork.field_0 ALONE (bodyprog_80056D8C.c:677/692 — the enum-0
-     * DPCS pre-pass and the enum-1/2 light paths have NO renderer-fog-flag
-     * gate). v4-v6 additionally gated this on the renderer's debug fog
+     * g_WorldEnvWork.field_0 ALONE (bodyprog_80056D8C.c:681/696/1001/1185/
+     * 1324 — the enum-0 DPCS pre-pass and the enum-1/2 light paths have NO
+     * renderer-fog-flag gate; :692 is SetBackColor(0,0,0) — the FC=black
+     * law). v4-v6 additionally gated this on the renderer's debug fog
      * flag, which diverged from the engine (--nofog / camdat fogon=false
      * suppressed the flashlight). The debug flag now only affects the fog
      * ramp/veil/clear (fogOn below), never the light mode. */
@@ -799,7 +801,7 @@ static void transform_item2(const Renderer *R, const DrawItem *it,
          * experiment in the W80-a banner: every baked item's tin wraps and
          * the frame degenerates to far=23623/23709). The
          * PoC's own far cull (the SAME field_1C expression
-         * render_frame uses, sh1_water.c:2046-2049) drops every quad
+         * render_frame uses, sh1_water.c:2747-2749) drops every quad
          * whose max-vertex SZ exceeds it, so the item is invisible in the
          * float path too — the pre-cull just marks the whole item far
          * BEFORE the wrap poisons sz3, reproducing the console's own
@@ -1258,17 +1260,18 @@ static void transform_item2(const Renderer *R, const DrawItem *it,
              * normal fog). Gfx_MeshDraw (bodyprog_80056D8C.c:1005-1189,
              * enum-0 + isFogEnabled) emits the veil for EVERY textured
              * prim, STP or not:
-             *   NON-STP prims (lines 1175-1183): setSemiTrans(poly3, 1) —
+             *   NON-STP prims (lines 1171-1179): setSemiTrans(poly3, 1) —
              *     the TEXTURED GT4 itself is semi-transparent; addPrim order
              *     poly3-then-poly2 with OT head insertion (LIFO draw) draws
              *     the OPAQUE fog G4 (poly2, color = fogColor*f via dpcs
              *     DP=T) as the BASE layer and composites the textured quad
              *     on top (tpage ABR=1 additive):
              *       final = fogColor*f + (texel * tintEff*T) >> 7
-             *   STP prims (lines 1157-1174): opaque textured GT4 + the
-             *     semi-trans fog G4 (setSemiTrans(poly2,1)) ON TOP — the
-             *     SAME composite formula. The enum!=0 light paths
-             *     (lines 694-883) use the identical dual-quad structure.
+             *   STP prims (lines 1153-1169, the bits1-flag branch):
+             *     opaque textured GT4 + the semi-trans fog G4
+             *     (setSemiTrans(poly2,1)) ON TOP — the SAME composite
+             *     formula. The enum!=0 light paths (lines 694-883) use
+             *     the identical dual-quad structure.
              * v5-v10 gated the veil on isStpPrim with a comment claiming
              * "OPAQUE prims get it BELOW the textured quad — invisible" —
              * a MISREADING: the decomp's setSemiTrans(poly3, 1) makes the
@@ -1445,7 +1448,7 @@ typedef struct {
  *    IsDitheringEnabled: shading_enable || (texture_enable &&
  *    !raw_texture_enable) — TRUE for FT3/FT4; the engine keeps the draw
  *    mode's DTE on everywhere via SetDrawMode(...,dtd=1,...),
- *    bodyprog_80055028.c:130-131/164, billboard.c:117) —
+ *    bodyprog_80055028.c:130-131/164) —
  *    F5 = clamp5((((T5*C8) >> 4) + D[y&3][x&3]) >> 3) (the LUT build,
  *    gpu_sw_backend.cpp:60-77, indexed :136-139). quantize8(F8,d,x,y)>>3
  *    IS that entry (F8 = (T5*C8)>>4; the [0,255] clamp only bites past
@@ -2053,21 +2056,21 @@ static void fire_blit_quad(Frame *fb, const FireDraw *fd,
  * FENCE/BUSH layering bug).
  *
  * ENGINE TRUTH (silent-hill-decomp, read in full):
- *  - Gfx_MeshDraw (bodyprog_80056D8C.c:705-717): per-QUAD OTZ = MAX of the
+ *  - Gfx_MeshDraw (bodyprog_80056D8C.c:707-734): per-QUAD OTZ = MAX of the
  *    4 vertex SZs (Q8); `<=0 -> skip`, `<=32 -> 32`, `> field_1C -> skip`;
  *    addPrim(&tag[(OTZ >> otShift) >> 2]) — with WorldGfx_Draw(1)
- *    (game_sys_states.c:189, the ONLY call site) the mesh bucket =
+ *    (game_sys_states.c:186, the ONLY call site) the mesh bucket =
  *    (Q8 >> 1) >> 2 = Q8 >> 3 (32 buckets per metre).
  *  - Gfx_BillboardDraw (billboard_draw.c:268-300): per-QUAD bucket from the
  *    projected CENTER depth (RotTransPers, Q6): addPrim(&ot->org[Q6 >>
  *    otShift]) = Q6 >> 1 = Q8 >> 3 — the SAME bucket space.
  *  - The OT (ORDERING_TABLE_SIZE 2048) is drawn FAR bucket -> NEAR bucket
  *    (DrawOTag walks from org[2047]; the background 2D effects are inserted
- *    at org[ORDERING_TABLE_SIZE-1], bodyprog_80055028.c:127, and must paint
+ *    at org[ORDERING_TABLE_SIZE-1], bodyprog_80055028.c:137, and must paint
  *    first); within one bucket addPrim is a HEAD insertion (libgpu.h:247),
  *    so the LAST-added prim draws FIRST — the LIFO order.
  *  - Frame add order (game_sys_states.c:163-191): particles (map update,
- *    :172) are added BEFORE WorldGfx_Draw's mesh quads (:189); mesh quads
+ *    :168) are added BEFORE WorldGfx_Draw's mesh quads (:186); mesh quads
  *    are added in chunk -> room-object -> mesh -> prim file order. So on a
  *    bucket tie: quads draw first (below), flakes last (on top) — exactly
  *    the tie behavior v13 already had (takeFlake strictly-greater).
