@@ -80,9 +80,16 @@ static void fx_pass(Frame *fb, const Renderer *R, const CamPose *cam) {
          * coordinate. The unscaled form read a DIFFERENT pixel at every
          * --res != 320x224 (at 640x448 the same scene reported nowRate
          * 0 vs 275: a phantom occlusion flip). scale == 1 at 320x224:
-         * bit-identical. */
+         * bit-identical. W145: the probe is the EXACT FX_TO_PY form —
+         * C trunc-toward-zero BEFORE the +center sum, like the macro
+         * the sprites paint through. The old trunc-AFTER-sum form read
+         * 1 row ABOVE the FX_TO_PY pixel for scrY < 0 at non-integral
+         * scaleYQ = fb->h/224 (640x360 scrY=-12: probe 160 vs the
+         * sprite's 161 — the same phantom occlusion-flip class A-3
+         * closed; 640x480 too; identical at integral 320x224/640x448).
+         * X stays the int-math FX_TO_PX form (identical either way). */
         int px = g_flaresys.scrLPos[0] * scale + (int)(fb->w / 2);
-        int py = g_flaresys.scrLPos[1] * scaleYQ + (int)(fb->h / 2);
+        int py = (int)(g_flaresys.scrLPos[1] * scaleYQ) + (int)(fb->h / 2);
         int visible = 0;
         if (px >= 0 && px < (int)fb->w && py >= 0 && py < (int)fb->h) {
             /* V43 E-14-4: the engine OT-sorts the 1x1 white TILE at
