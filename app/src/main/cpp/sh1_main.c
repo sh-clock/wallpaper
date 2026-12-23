@@ -1698,14 +1698,22 @@ static int live_done(LiveApp *A) {
 static int live_save_final(LiveApp *A) {
     if (!A->saveFinal[0]) return 1;
     if (A->duration > 0) {
-        /* v10: force the track phase at the exact session boundary. For
-         * durations within one cycle this is the raw duration (identical
-         * to v5-v9 — the bridge goldens are unchanged); beyond one cycle
-         * the phase is the WRAPPED position (matching what --shot at that
-         * session time renders — the phase, not the session seconds). */
+        /* v10: force the track phase at the exact session boundary. The
+         * phase must follow playback_step's own law: the session clock
+         * advances by dt*speed (sh1_playback_selfview.c:348-349), and a
+         * LOOP_ONCE track CLAMPS at T (the end pose holds — v40 B-B1 /
+         * v45 F-5), while loop/pingPong wrap (fmod). The old form used
+         * the raw duration (ignoring speed) and fmod'd even a once track
+         * (the once final frame showed the wrapped head pose, not the end
+         * pose the --shot at the same session time renders). */
+        double s = (double)A->duration * A->play.speed;
         double T = camtrack_cycle_duration(A->track);
-        A->play.t = (isfinite(T) && T > 0 && A->duration >= T)
-                        ? fmod((double)A->duration, T) : (double)A->duration;
+        if (isfinite(T) && T > 0) {
+            A->play.t = (A->track && A->track->loopMode == LOOP_ONCE)
+                            ? (s < T ? s : T) : fmod(s, T);
+        } else {
+            A->play.t = s;
+        }
     }
     live_render(A);
     ensure_parent_dir(A->saveFinal);
