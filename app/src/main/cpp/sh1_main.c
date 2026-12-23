@@ -11,7 +11,18 @@
 /* ==================================================================== */
 static int g_presentW = 0, g_presentH = 0;   /* the 4:3 canvas; 0 = off  */
 static int g_interlace = 0;                 /* W80: the 480i presentation
- * (see the model block at frame_interlace_blit, sh1_raster.c)  */
+                                              * (see the model block at
+                                              * frame_interlace_blit,
+                                              * sh1_raster.c)  */
+
+/* W143 (the owner's repo-wide log prune): the verbose tier.  0 (default)
+ * = the CONCISE log (one line per event, aggregates only); 1 (set by
+ * --verbose/-v or FOGPOC_VERBOSE) = the full engineering dumps (the
+ * decomp-cited multi-line banners the waves used to print unconditionally).
+ * Harnesses that need a verbose form set FOGPOC_VERBOSE=1 (the FOGPOC_STEPTRACE
+ * pattern).  FAILURES and warnings are NEVER gated — only prose is. */
+static int g_verbose = 0;
+int sh1_log_verbose(void) { return g_verbose; }
 
 /* the ONE PNG sink for engine frames: the raw render-res frame, or the
  * 4:3 nearest-neighbor presentation when --aspect43 is on (1 = written).
@@ -344,11 +355,17 @@ static void cutscene_xa_voices_register(const char *glbPath) {
     const JValue *chInfo = jget(jget(sceneDef, "extras"), "chara");
     const JValue *voices = jarr(chInfo, "voices");
     int n = jcount(voices);
+    /* W143 (the owner's log prune): ONE aggregate line per GLB — the
+     * per-row form was 617 boot lines of pure spam.  The per-row detail
+     * (sfxId/sfxEnum/speaker/duration per line) rides --verbose only;
+     * failures (a row whose payload exists but failed to register) are
+     * ALWAYS loud — they are real bugs, not prose. */
+    int reg = 0, rawXa = 0, wav44 = 0, failed = 0, dataOnly = 0;
     for (int i = 0; i < n; i++) {
         const JValue *v = jat(voices, i);
         if (!v || v->type != JV_OBJ) continue;
         const JValue *p = jget(v, "payload");
-        if (!p || p->type != JV_OBJ) continue;    /* the data-only line */
+        if (!p || p->type != JV_OBJ) { dataOnly++; continue; }  /* the data-only line */
         const char *b64 = jstr(p, "wav44", NULL);
         if (!b64) b64 = jstr(p, "wav", NULL);
         /* W124-B4: the raw-xa-only form — the b4-corpus rows carry the
@@ -358,7 +375,7 @@ static void cutscene_xa_voices_register(const char *glbPath) {
         const char *xab64 = NULL;
         if (!b64 || !b64[0]) {
             xab64 = jstr(p, "xaBytes", NULL);
-            if (!xab64 || !xab64[0]) continue;
+            if (!xab64 || !xab64[0]) { dataOnly++; continue; }
         }
         int sfxId = jint(v, "sfxId", 0);
         if (sfxId <= 0) continue;
@@ -367,14 +384,28 @@ static void cutscene_xa_voices_register(const char *glbPath) {
             ok = sh1_audio_xa_register_raw(sfxId, xab64);
         else
             ok = sh1_audio_xa_register(sfxId, b64);
-        if (ok) sh1_audio_xa_set_length(sfxId, jint(v, "engineTicks", 0));
-        if (ok)
-            printf("[audio] chara voiceline registered from %s: sfxId %d "
-                   "(%s, %s, %.1f s)%s\n", glbPath, sfxId,
-                   jstr(v, "sfxEnum", "?"), jstr(v, "speaker", "?"),
-                   jnum(v, "durationSec", 0.0),
-                   xab64 ? " [the raw-xa form]" : "");
+        if (ok) {
+            sh1_audio_xa_set_length(sfxId, jint(v, "engineTicks", 0));
+            reg++;
+            if (xab64) rawXa++; else wav44++;
+            if (g_verbose)
+                printf("[audio] chara voiceline registered from %s: sfxId %d "
+                       "(%s, %s, %.1f s)%s\n", glbPath, sfxId,
+                       jstr(v, "sfxEnum", "?"), jstr(v, "speaker", "?"),
+                       jnum(v, "durationSec", 0.0),
+                       xab64 ? " [the raw-xa form]" : "");
+        } else {
+            failed++;
+            /* a real registration failure — loud even without -v */
+            printf("[audio] voiceline REGISTER FAILED from %s: sfxId %d "
+                   "(%s, %s)\n", glbPath, sfxId,
+                   jstr(v, "sfxEnum", "?"), jstr(v, "speaker", "?"));
+        }
     }
+    printf("[audio] chara voices: %s — %d/%d rows registered"
+           " (%d raw-xa, %d wav44, %d data-only)%s\n",
+           glbPath, reg, n, rawXa, wav44, dataOnly,
+           failed ? " — FAILED REGISTRATIONS ABOVE" : "");
     glb_close(&g);
 }
 
@@ -2626,776 +2657,9 @@ static int run_window_x11(LiveApp *A) {
 /* ------------------------------------------------------------------ */
 /* realtime dispatcher + headless benchmark                            */
 /* ------------------------------------------------------------------ */
-/* v33.8-WP (v10_7 graft, verbatim): the Android ANativeWindow backend
- * + the sh1_android_* integration seam (crop/tilt/freeze/stats/editor
- * preview bridge). Compiles to NOTHING on non-Android targets. */
-#ifdef __ANDROID__
-
-#include <android/native_window.h>
-#include <android/log.h>
-#include <pthread.h>
-#include <fcntl.h>      /* v7: posix_fadvise pre-warm seam              */
-#include <unistd.h>     /* v7: read/close for the pre-warm fallback     */
-
-#define ALOGI(...) __android_log_print(ANDROID_LOG_INFO,  "sh1poc", __VA_ARGS__)
-#define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, "sh1poc", __VA_ARGS__)
-/* route the engine's stdout chatter (main(), live_save_final, ...) to logcat */
-#define printf(...) ALOGI(__VA_ARGS__)
-
-static ANativeWindow *g_and_win = NULL;
-static pthread_mutex_t g_and_lock = PTHREAD_MUTEX_INITIALIZER;
-static volatile int g_and_visible = 1;
-static volatile int g_and_key = -1;    /* single-slot queued UI key */
-/* v48 WAN-3: the dedicated QUIT request. stop() (sh1_jni.c) used to
- * post K_QUIT through the single key slot above — a key() call landing
- * between the post and the loop's poll OVERWROTE the pending quit, the
- * engine never exited and stop()'s pthread_join blocked forever (every
- * later lifecycle call queued behind the app's single-threaded
- * executor). A user key cannot clobber a separate flag; the loop ORs
- * it into its poll (quit wins over any pending user key). Set by
- * sh1_android_request_quit(1); the boot reset in run_window_android
- * deliberately does NOT clear it — a stop() racing engine boot must
- * survive until the loop's first poll — and stop() withdraws it (0)
- * after the join so an unconsumed request can't poison the next boot. */
-static volatile int g_and_quit = 0;
-
-/* v6 battery/power-save freeze seam (Android integration only — the same
- * class of gate as g_and_visible above; NO engine math is touched).
- * Semantics (the Phase E requirement, verbatim intent):
- *   freeze ON  -> the realtime loop renders the CURRENT frame exactly
- *                 ONCE (live_advance(A, 0) = zero-dt pose, i.e. no engine
- *                 state progression), presents it, and then idles at
- *                 0 FPS — no ticks, no renders, no buffer submits. The
- *                 Surface keeps the last posted buffer (that IS the
- *                 frozen software-rasterized output — never a static
- *                 image replacement).
- *   freeze OFF -> normal 30 Hz lockstep resumes; `prev` is re-read so
- *                 the first live tick gets a sane dt (same pattern the
- *                 invisible->visible transition already uses).
- * g_and_freeze_dirty forces the one re-render: set when freeze turns on
- * and when the published window changes (bind re-publish after a
- * surface swap), so a frozen wallpaper still paints its single frame
- * onto any newly attached Surface. Pending env/weather requests remain
- * queued in the g_and_* slots and are applied by the loop on unfreeze
- * (the request consumption stays BEFORE this gate).                     */
-static volatile int g_and_freeze = 0;
-static volatile int g_and_freeze_dirty = 0;
-
-void sh1_android_set_window(ANativeWindow *win) {
-    pthread_mutex_lock(&g_and_lock);
-    /* v6: a different Surface is being published — if the engine is
-     * frozen (battery/power save), the single frozen frame must be
-     * re-rendered once onto the new buffer set; the realtime loop's
-     * dirty flag handles that. */
-    if (win != g_and_win) g_and_freeze_dirty = 1;
-    g_and_win = win;
-    pthread_mutex_unlock(&g_and_lock);
-}
-
-void sh1_android_set_visible(int vis) { g_and_visible = vis ? 1 : 0; }
-
-void sh1_android_post_key(int k) { g_and_key = k; }
-
-/* v48 WAN-3: the stop() quit request — see g_and_quit above */
-void sh1_android_request_quit(int on) { g_and_quit = on ? 1 : 0; }
-
-/* v10.1 TASK 4: the user's crop-window offsets (normalized -1..1, 0 =
- * center) consumed by and_blit at EVERY presented frame — presentation-
- * layer only (the same seam class as g_and_visible/g_and_env), so a live
- * change applies on the very next frame with NO engine restart and zero
- * engine-math impact. */
-static volatile float g_and_crop_x = 0.0f;
-static volatile float g_and_crop_y = 0.0f;
-
-void sh1_android_set_crop(float x, float y) {
-    if (!(x >= -1.0f)) x = -1.0f;   /* also catches NaN */
-    if (!(x <= 1.0f)) x = 1.0f;
-    if (!(y >= -1.0f)) y = -1.0f;
-    if (!(y <= 1.0f)) y = 1.0f;
-    g_and_crop_x = x;
-    g_and_crop_y = y;
-}
-
-/* v5 settings bridge (Doodle settings UI -> engine). Pending values are
- * consumed by the realtime loop below; they route ONLY through the
- * engine's own mode-application paths (live_apply_preset /
- * sh_particle_weather_target_set), never around them. */
-static volatile int g_and_env = -1;      /* pending env preset 0..SH_PRESET_COUNT-1 */
-static volatile int g_and_weather = -1;  /* pending weather target 0..8            */
-
-void sh1_android_set_env(int idx) {
-    g_and_env = (idx >= 0 && idx < SH_PRESET_COUNT) ? idx : -1;
-}
-
-void sh1_android_set_weather(int w) {
-    g_and_weather = (w >= 0 && w <= 8) ? w : -1;
-}
-
-/* v9 F20 settings bridge: the GRADUAL env transition (Auto Mode
- * day/night boundaries). Consumed by the realtime loop through
- * live_apply_env_transition — the engine's own Gfx_MapEnvUpdate(S32)
- * progress-blend path; the blend machinery is verbatim. A queued
- * transition supersedes an instant preset request (consumed after it). */
-static volatile int g_and_env_trans = -1;
-
-void sh1_android_set_env_trans(int idx) {
-    g_and_env_trans = (idx >= 0 && idx < SH_PRESET_COUNT) ? idx : -1;
-}
-
-/* v9.7 Camtrack EDITOR preview bridge (integration layer ONLY — the same
- * pending-slot pattern as the env/weather seams above; NO engine math is
- * touched). The native in-app editor drives the LIVE preview through
- * three requests, each consumed by the realtime loop at the exact points
- * where the engine's OWN keys (K_LEFT/K_RIGHT scrub, K_SPACE pause,
- * K_PLUS/K_MINUS rate) write the same state:
- *   - seek(t): set the camtrack PHASE absolutely, wrapped at the cycle
- *     duration, then re-derive the pose EXACTLY the way the v13 editor's
- *     scrub does ("updateTrackCam(tr, 0)" — the exact-pose-on-seek rule):
- *     playback_step(dt = 0) -> cam_update_track's paused/scrubbed branch
- *     tf->q = target, the engine's own snap rule. sessionT stays monotonic
- *     (only --duration termination reads it; wallpapers never terminate).
- *   - setPaused(0/1): A->play.paused — the K_SPACE field.
- *   - setRate(r): A->play.speed — the K_PLUS/K_MINUS field, clamped to
- *     the engine's own key range [0.125, 8].                                        */
-static volatile double g_and_seek = 0.0;
-static volatile int g_and_seek_valid = 0;
-static volatile int g_and_paused = -1;   /* -1 = no request */
-static volatile double g_and_rate = -1.0;
-
-void sh1_android_seek(double t) {
-    g_and_seek = t;
-    g_and_seek_valid = 1;    /* published last: the engine reads the pair */
-}
-
-void sh1_android_set_paused(int on) {
-    g_and_paused = on ? 1 : 0;
-}
-
-void sh1_android_set_rate(double rate) {
-    g_and_rate = (rate >= 0.125 && rate <= 8.0) ? rate : -1.0;
-}
-
-/* v9 F23 + v9.1 Fix 3 device-tilt camera seam (integration layer ONLY):
- * the Java sensor pipeline (input low-pass on the raw angles + deadband +
- * hysteresis, user adjustable) writes the RENDER-POSE camera offset TARGET
- * in degrees (yaw = device roll deviation, pitch = device pitch deviation;
- * normalized to at most the user's max shift, 1..20 deg). v9.1: the
- * realtime loop no longer applies this value directly — it FRAME-
- * INTERPOLATES (lerp, tau 0.15 s, see the and_tilt_* locals) toward the
- * target every rendered frame, so sensor-rate steps become a smooth 30 fps
- * camera glide. The offset stays a POST-multiplied camera-space rotation
- * on the rendered pose ONLY — the engine's turn-filter state, the snow
- * sync, the env light pose and every deterministic path all keep the
- * authentic camtrack camera. Zero = neutral.                          */
-static volatile double g_and_tilt_yaw = 0.0;
-static volatile double g_and_tilt_pitch = 0.0;
-
-void sh1_android_set_tilt(double yawDeg, double pitchDeg) {
-    g_and_tilt_yaw = yawDeg;
-    g_and_tilt_pitch = pitchDeg;
-}
-
-/* v7 freeze control (see the seam declaration + loop gate above):
- * marking the frame dirty on EVERY freeze(1) call — not only on the
- * OFF->ON transition — is the Phase G fix G-2: a restart while frozen
- * (scene switch at critical battery, the exact battery-saver scenario)
- * boots a fresh engine whose single frozen frame would otherwise never
- * render (set_window only re-marks dirty when the published window
- * actually CHANGES; a restart on the same Surface does not). When the
- * engine is already frozen and idle, the extra dirty just re-renders
- * the identical dt=0 frame — harmless by construction. */
-void sh1_android_set_freeze(int on) {
-    if (on) g_and_freeze_dirty = 1;
-    g_and_freeze = on ? 1 : 0;
-}
-
-/* ------------------------------------------------------------------ */
-/* v7 Android read-only diagnostics / pacing seams (integration only)  */
-/*                                                                    */
-/* The Phase H features need three READ-ONLY bridges into the         */
-/* realtime loop — none of them touch engine math, tick logic or the  */
-/* rasterizer:                                                        */
-/*   1. stats  — presented FPS, last frame render+present duration    */
-/*              in ms, freeze-state mirror and the current raster     */
-/*              size (Feature 8 diagnostics).                         */
-/*   2. frame  — a copy of the engine's own presented ARGB frame      */
-/*              (Feature 9 thumbnails: --shot is unreachable on the   */
-/*              Android launch path — main() routes wantWindow to     */
-/*              run_window_android and never enters the shot loop —   */
-/*              so the "equivalent single-frame pipeline" is the      */
-/*              realtime frame itself, snapshotted after the blit;    */
-/*              also Feature 6's all-black corrupt-BYOA watchdog).    */
-/*   3. pace   — a runtime PRESENTATION cap (Features 1/12/18): the   */
-/*              loop's live_pace target becomes min(cap, maxFps)      */
-/*              where maxFps is the boot --fps value. The 30 Hz       */
-/*              whole-tick lockstep is untouched: fewer presents per  */
-/*              second only means output frames duplicate tick state, */
-/*              which is already engine behavior at other rates.      */
-/* All state lives here in the seam; the engine structs are only      */
-/* READ (LiveApp* cached at loop entry for the frame copy).           */
-/* ------------------------------------------------------------------ */
-static pthread_mutex_t g_stat_lock = PTHREAD_MUTEX_INITIALIZER;
-static double g_stat_fps = 0.0;        /* presented frames in the last window */
-static double g_stat_frame_ms = 0.0;   /* EMA of render+present duration      */
-static int    g_stat_frozen = 0;       /* freeze gate mirror (diagnostics)    */
-static int    g_stat_w = 0, g_stat_h = 0;  /* current raster size             */
-static uint32_t *g_stat_frame = NULL;  /* w*h snapshot of the last presented  */
-                                         /* ARGB frame (0xAARRGGBB); the     */
-                                         /* realtime loop refreshes it under */
-                                         /* g_stat_lock after every blit     */
-
-void sh1_android_get_stats(double *out) {
-    /* out[5]: fps, frame_ms, frozen, fb_w, fb_h (caller-provided array) */
-    if (!out) return;
-    pthread_mutex_lock(&g_stat_lock);
-    out[0] = g_stat_fps;
-    out[1] = g_stat_frame_ms;
-    out[2] = (double)g_stat_frozen;
-    out[3] = (double)g_stat_w;
-    out[4] = (double)g_stat_h;
-    pthread_mutex_unlock(&g_stat_lock);
-}
-
-int sh1_android_grab_frame(uint32_t *dst, int max_px) {
-    /* copy the last PRESENTED frame (ARGB, w*h pixels); returns the pixel
-     * count or 0 when the engine has not presented anything yet. Read-only:
-     * the snapshot is refreshed by the loop under the same mutex. */
-    pthread_mutex_lock(&g_stat_lock);
-    int n = 0;
-    if (g_stat_frame && g_stat_w > 0 && g_stat_h > 0) {
-        n = g_stat_w * g_stat_h;
-        if (n > max_px) n = max_px;
-        memcpy(dst, g_stat_frame, (size_t)n * sizeof(uint32_t));
-    }
-    pthread_mutex_unlock(&g_stat_lock);
-    return n;
-}
-
-/* runtime presentation cap: fps <= 0 clears the override (boot --fps
- * wins). The governor/half-rate logic lives in JAVA — this seam only
- * stores the number the loop paces against. */
-static volatile double g_and_fps_cap = -1.0;
-
-void sh1_android_set_fps_cap(double fps) {
-    g_and_fps_cap = (fps > 0.0 && fps <= 240.0) ? fps : -1.0;
-}
-
-/* v7 scene pre-warm (Feature 4): IO-only read-ahead of the NEXT random
- * scene's GLB while the wallpaper is invisible. posix_fadvise(WILLNEED)
- * asks the kernel to populate the page cache; if it is unavailable or
- * fails, the fallback sequentially reads (and discards) the file — the
- * same effect, still pure IO. Zero engine state is touched. */
-void sh1_android_prefetch(const char *path) {
-    if (!path || !path[0]) return;
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) return;
-#ifdef POSIX_FADV_WILLNEED
-    if (posix_fadvise(fd, 0, 0, POSIX_FADV_WILLNEED) == 0) {
-        close(fd);
-        return;
-    }
-#endif
-    /* fallback: sequential read into a scratch buffer (page-cache warm) */
-    static char buf[64 * 1024];
-    while ((ssize_t)read(fd, buf, sizeof(buf)) > 0) { /* discard */ }
-    close(fd);
-}
-
-static void and_blit(LiveApp *A, ANativeWindow_Buffer *buf) {
-    /* v10.1 TASK 3 — STRICT CENTER-CROP (Aspect Fill), both orientations.
-     *
-     * The framebuffer (fw x fh — 320x224 or the user's --res choice) is
-     * scaled by ONE uniform factor s = max(ww/fw, wh/fh): the image
-     * meets or exceeds the surface in BOTH dimensions and the excess is
-     * cropped symmetrically. ZERO non-uniform scaling — the DDAs step
-     * the SOURCE coordinate by the SAME 16.16 reciprocal 1/s per
-     * destination pixel, so the scaling is isotropic BY CONSTRUCTION.
-     * This replaces the v9-era split whose independently truncated
-     * xs/ys steps carried a measurable anisotropy (1080x2400 vs
-     * 320x224: xs != ys -> a ~0.36% horizontal squeeze — a true
-     * stretch) and whose landscape branch letterboxed (aspect-fit)
-     * instead of cropping.
-     *
-     * v10.1 TASK 4 — the crop window is user-shiftable: g_and_crop_x/y
-     * (normalized -1..1, 0 = symmetric center) slide the window along
-     * the CROPPED axis; the axis that fills exactly has zero available
-     * room, so its offset is physically inert (portrait phone: only X
-     * pans; landscape screen: only Y pans). The window origin keeps
-     * 16.16 sub-texel precision — the visible window itself is
-     * fractional (e.g. 100.8 of 320 columns on 1080x2400), so no
-     * rounding is forced into the uniform scale.
-     */
-    const int fw = A->fb.w, fh = A->fb.h;
-    const int ww = buf->width, wh = buf->height;
-    if (fw <= 0 || fh <= 0 || ww <= 0 || wh <= 0) {
-        return;
-    }
-
-    /* the uniform 16.16 DDA step (SOURCE pixels per DESTINATION pixel
-     * = the reciprocal 1/s of the cover scale) from the LIMITING axis:
-     * width-limited  (ww*fh >= wh*fw, s = ww/fw): step = fw/ww — the
-     *   width fills exactly (window_w = ww * fw/ww = fw), the height is
-     *   cropped (landscape-ish windows)
-     * height-limited (otherwise,          s = wh/fh): step = fh/wh — the
-     *   height fills exactly (window_h = wh * fh/wh = fh), the width is
-     *   cropped (portrait phones)
-     * NOTE: the step is the RECIPROCAL of s — the DDA advances a SOURCE
-     * coordinate once per DESTINATION pixel (the v10.1 desktop proof
-     * bench/blit_crop_test.c catches any inversion here).               */
-    long long inc16;
-    long long availX16, availY16;
-    if ((long long)ww * fh >= (long long)wh * fw) {
-        inc16 = ((long long)fw << 16) / ww;      /* 1/s = fw/ww */
-        availX16 = 0;                            /* width fills exactly */
-        availY16 = ((long long)fh << 16)
-                 - ((long long)wh * fw << 16) / ww;   /* cropped rows */
-    } else {
-        inc16 = ((long long)fh << 16) / wh;      /* 1/s = fh/wh */
-        availY16 = 0;                            /* height fills exactly */
-        availX16 = ((long long)fw << 16)
-                 - ((long long)ww * fh << 16) / wh;   /* cropped cols */
-    }
-    if (inc16 < 1) {
-        inc16 = 1;
-    }
-    if (availX16 < 0) {
-        availX16 = 0;    /* truncation guards (cannot trigger with sane dims) */
-    }
-    if (availY16 < 0) {
-        availY16 = 0;
-    }
-
-    /* the crop-window origin: symmetric center + the user's offset.
-     * clamped so the window always stays inside the framebuffer.      */
-    const double ox = (double)g_and_crop_x;   /* -1..1 */
-    const double oy = (double)g_and_crop_y;
-    long long cx16 = 0, cy16 = 0;
-    if (availX16 > 0) {
-        double c = (double)(availX16 >> 1) * (1.0 + ox);
-        if (c < 0.0) {
-            c = 0.0;
-        }
-        if (c > (double)availX16) {
-            c = (double)availX16;
-        }
-        cx16 = (long long)c;
-    }
-    if (availY16 > 0) {
-        double c = (double)(availY16 >> 1) * (1.0 + oy);
-        if (c < 0.0) {
-            c = 0.0;
-        }
-        if (c > (double)availY16) {
-            c = (double)availY16;
-        }
-        cy16 = (long long)c;
-    }
-
-    /* full-bleed presentation: every window pixel is written (cover in
-     * both orientations) — no letterbox clears remain.                    */
-    const uint32_t *src = A->argb;
-    if (buf->format == WINDOW_FORMAT_RGB_565) {
-        uint16_t *base = (uint16_t *)buf->bits;
-        long long ypos = cy16;
-        for (int y = 0; y < wh; y++) {
-            int sy = (int)(ypos >> 16);
-            if (sy >= fh) {
-                sy = fh - 1;    /* DDA tail clamp (at most 1 texel) */
-            }
-            const uint32_t *srow = src + (size_t)sy * fw;
-            uint16_t *drow = base + (size_t)y * (size_t)buf->stride;
-            long long xpos = cx16;
-            for (int x = 0; x < ww; x++) {
-                int sx = (int)(xpos >> 16);
-                if (sx >= fw) {
-                    sx = fw - 1;
-                }
-                uint32_t p = srow[sx];
-                int r = (int)(p >> 16) & 0xF8, g = (int)(p >> 8) & 0xFC,
-                    b = (int)p & 0xF8;
-                drow[x] = (uint16_t)((r << 8) | (g << 3) | (b >> 3));
-                xpos += inc16;
-            }
-            ypos += inc16;
-        }
-    } else {
-        /* WINDOW_FORMAT_RGBA_8888 **and** WINDOW_FORMAT_RGBX_8888 —
-         * the system wallpaper surface is typically RGBX_8888 (format 2);
-         * ignoring it was the black-screen bug. Same byte layout for both. */
-        uint8_t *base = (uint8_t *)buf->bits;
-        long long ypos = cy16;
-        for (int y = 0; y < wh; y++) {
-            int sy = (int)(ypos >> 16);
-            if (sy >= fh) {
-                sy = fh - 1;
-            }
-            const uint32_t *srow = src + (size_t)sy * fw;
-            uint8_t *drow = base + (size_t)y * (size_t)buf->stride * 4u;
-            long long xpos = cx16;
-            for (int x = 0; x < ww; x++) {
-                int sx = (int)(xpos >> 16);
-                if (sx >= fw) {
-                    sx = fw - 1;
-                }
-                uint32_t p = srow[sx];
-                uint8_t *d = drow + (size_t)x * 4u;
-                /* engine packs 0xAARRGGBB -> memory bytes B,G,R,A;      */
-                /* RGBA_8888/RGBX_8888 want memory bytes R,G,B,A(X:=FF)  */
-                d[0] = (uint8_t)(p >> 16);
-                d[1] = (uint8_t)(p >> 8);
-                d[2] = (uint8_t)p;
-                d[3] = 0xFF;
-                xpos += inc16;
-            }
-            ypos += inc16;
-        }
-    }
-}
-
-/* v9.9 hardware-backend seam (sh1_hw_render.c — included at this
- * file's END, inside #ifdef SH1_HW_RENDER): the renderer substitution
- * for run_window_android's render_frame call sites + the --hw argv
- * flag parsed in main(). The seam follows the established delivery-seam
- * pattern (Android-gated; the desktop --shot/--bench paths compile ZERO
- * delta — the golden-md5 proofs re-verify after this edit).          */
-#ifdef SH1_HW_RENDER
-void sh1_hw_set_backend(int backend);
-void sh1_hw_render(LiveApp *A, const CamPose *cam);
-void sh1_hw_shutdown(void);
-#endif
-
-static int run_window_android(LiveApp *A) {
-    ALOGI("realtime: Android surface backend (engine raster %dx%d, %.1f fps cap)",
-          A->fb.w, A->fb.h, A->maxFps);
-    double prev = now_sec();
-    /* v9 F26: the sub-15 fps fractional present gate accumulator */
-    double and_skip_acc = 0.0;
-    /* v9.1 Fix 3 (ACTION 2, frame interpolation): the lerp state of the
-     * render-pose tilt. The Java seam publishes the TARGET offsets; the
-     * loop glides the CURRENT offset toward them EVERY RENDERED FRAME with
-     * the frame-rate-independent one-pole weight k = 1 - exp(-dt / 0.15 s),
-     * so sensor-rate target steps (1-20 Hz) become a continuous 30 fps
-     * camera pan — buttery, never snapping or jittering. Locals: a fresh
-     * engine/restart always starts neutral (zero = authentic render).   */
-    double and_tilt_y = 0.0, and_tilt_p = 0.0;
-
-    /* v7: frame-snapshot cache for the READ-ONLY grab seam (F6 watchdog,
-     * F9 thumbnails). Allocated once per loop run — the raster size only
-     * changes across engine restarts (--res), which re-enter here. */
-    pthread_mutex_lock(&g_stat_lock);
-    free(g_stat_frame);
-    g_stat_frame = (uint32_t *)malloc(
-        (size_t)A->fb.w * (size_t)A->fb.h * sizeof(uint32_t));
-    g_stat_w = A->fb.w;  g_stat_h = A->fb.h;
-    g_stat_fps = 0.0;  g_stat_frame_ms = 0.0;  g_stat_frozen = 0;
-    pthread_mutex_unlock(&g_stat_lock);
-    int    stat_frames = 0;
-    double stat_window = prev;
-
-    /* v48 WAN-3: the engine starts with a CLEAN key slot. The slot is
-     * process-global and was never reset at boot, so a key posted to a
-     * PREVIOUS engine that died before consuming it — e.g. stop()'s
-     * legacy slot-posted K_QUIT landing while main() was still loading
-     * and the load failing before the loop's first poll — survived into
-     * THIS engine's first loop pass and killed it instantly (a black
-     * wallpaper until the Java watchdog re-booted it). A user key
-     * racing this reset is at worst one dropped toggle (the engine was
-     * not polling yet). ONLY the user-key slot is reset here — g_and_quit
-     * is deliberately NOT cleared (see its declaration: a stop() racing
-     * this boot must survive until the poll below). */
-    g_and_key = -1;
-
-    while (1) {
-        int k = g_and_key; g_and_key = -1;
-        if (g_and_quit) { g_and_quit = 0; k = K_QUIT; }   /* v48 WAN-3 */
-        if (k >= 0 && live_action(A, (LiveKey)k, 1)) break;
-
-        /* v5 settings bridge: consume pending preset / weather set via
-         * sh1_android_set_env/_weather. Applied ONLY through the engine's
-         * own mode paths — live_apply_preset is the exact function the
-         * [ ] preset-cycle keys and the Tab mode browser use; the weather
-         * call is the exact W-key engine path (direct target set instead
-         * of the +1 cycle, keeping snow.nextWeather in sync like the W
-         * path does). Consumed even while invisible so the engine state
-         * matches the persisted settings when the surface returns.       */
-        {
-            int e = g_and_env; g_and_env = -1;
-            if (e >= 0) live_apply_preset(A, e, "android settings");
-            int w = g_and_weather; g_and_weather = -1;
-            if (w >= 0) {
-                A->snow.nextWeather = w;
-                if (sh_particle_weather_target_set(&A->snow, w)) {
-                    printf("[weather] sharedFunc_800D0B18(%d) via android "
-                           "settings (sine cross-fade, 512 ticks; 800DD592 "
-                           "type switch live)\n", w);
-                } else {
-                    /* engine transition lock busy (a 512-tick cross-fade is
-                     * in flight): KEEP the request pending and retry on the
-                     * next loop pass — the engine-side call is exactly the
-                     * W-key path; only the delivery is retried until the
-                     * engine accepts it, so the persisted setting and the
-                     * engine state can never drift apart.                  */
-                    g_and_weather = w;
-                    printf("[weather] deferred — transition lock "
-                           "(g_SysWork.field_234A false); retrying\n");
-                }
-            }
-            /* v9 F20: the GRADUAL transition request (Auto Mode day/night
-             * boundary). Consumed AFTER the instant preset slot so a
-             * boundary transition always supersedes a stale instant
-             * request queued in the same pass. Mid-flight re-requests are
-             * engine-legal: sh_env_transition_start re-snapshots the
-             * CURRENT blended slots (field_EC = field_1C) and blends the
-             * rest of the way — exactly what the game does when a second
-             * Gfx_MapEnvUpdate(S32) lands during a blend.                */
-            int et = g_and_env_trans; g_and_env_trans = -1;
-            if (et >= 0)
-                live_apply_env_transition(A, et, "android auto mode boundary");
-        }
-
-        /* v9.7 Camtrack editor preview bridge: consume the seek / pause /
-         * rate requests (the pending-slot pattern — the same fields the
-         * engine's OWN K_LEFT/K_RIGHT, K_SPACE and K_PLUS/K_MINUS keys
-         * write; see the seam declarations above). The seek applies the
-         * v13 editor's EXACT-POSE-ON-SEEK rule: playback_step with dt = 0
-         * is the engine's own paused/scrubbed branch (cam_update_track:
-         * tf->q = target), so the very next presented frame is the exact
-         * pose at the requested phase — no turn-filter glide.          */
-        {
-            if (g_and_paused >= 0) {
-                A->play.paused = g_and_paused ? 1 : 0;
-                g_and_paused = -1;
-            }
-            double rd = g_and_rate; g_and_rate = -1.0;
-            if (rd > 0.0)
-                A->play.speed = rd;
-            if (g_and_seek_valid) {
-                double sk = g_and_seek;
-                g_and_seek_valid = 0;
-                if (isfinite(sk)) {
-                    double T = camtrack_cycle_duration(A->track);
-                    double nt = sk;
-                    if (isfinite(T) && T > 0) {
-                        nt = fmod(nt, T);
-                        if (nt < 0) nt += T;
-                    }
-                    if (!isfinite(nt) || nt < 0) nt = 0;
-                    A->play.t = nt;
-                    A->tickPending = 0;
-                    (void)playback_step(&A->play, A->track, 0.0,
-                                        A->sc->bounds.diag, &A->ovr);
-                    /* no per-seek printf: a timeline scrub fires dozens of
-                     * seeks per second — the logcat noise would drown the
-                     * engine's own diagnostics */
-                }
-            }
-        }
-
-        double t0 = now_sec();
-
-        /* v6 battery/power-save freeze gate (see sh1_android_set_freeze):
-         * exactly ONE zero-dt render while dirty (the frozen frame is the
-         * live engine state rasterized by the SAME software pipeline —
-         * never a static image), then idle at 0 FPS. The engine's
-         * integrators receive dt = 0.0, so no scene/camera/snow state
-         * moves: the output freezes with the Surface holding the last
-         * posted buffer. `prev` is refreshed each idle pass so resuming
-         * never sees a giant dt (mirrors the invisible->visible gate). */
-        if (g_and_freeze) {
-            if (g_and_freeze_dirty) {
-                double t_r0 = now_sec();
-                g_and_freeze_dirty = 0;
-                CamPose cp = live_advance(A, 0.0);
-#ifdef SH1_HW_RENDER
-                sh1_hw_render(A, &cp);   /* v9.9: backend dispatch (software -> render_frame) */
-#else
-                render_frame(&A->fb, &A->R, &cp);
-#endif
-                live_draw_overlay(A);
-                fb_to_argb(&A->fb, A->argb);
-                pthread_mutex_lock(&g_and_lock);
-                ANativeWindow *win = g_and_win;
-                if (win) ANativeWindow_acquire(win);
-                pthread_mutex_unlock(&g_and_lock);
-                if (win) {
-                    ANativeWindow_Buffer buf;
-                    if (ANativeWindow_lock(win, &buf, NULL) == 0) {
-                        and_blit(A, &buf);
-                        ANativeWindow_unlockAndPost(win);
-                    }
-                    ANativeWindow_release(win);
-                }
-                /* v7 stats: the frozen single frame is published once; the
-                 * diagnostics readout reports 0 fps + frozen = 1 */
-                pthread_mutex_lock(&g_stat_lock);
-                g_stat_frozen = 1;
-                g_stat_fps = 0.0;
-                g_stat_frame_ms = (now_sec() - t_r0) * 1000.0;
-                g_stat_w = A->fb.w;  g_stat_h = A->fb.h;
-                if (g_stat_frame)
-                    memcpy(g_stat_frame, A->argb,
-                           (size_t)A->fb.w * (size_t)A->fb.h * sizeof(uint32_t));
-                pthread_mutex_unlock(&g_stat_lock);
-                printf("[freeze] rendered the current frame once; "
-                       "surface frozen at 0 fps\n");
-                sleep_ms(200u);
-                prev = now_sec();
-                continue;
-            }
-            sleep_ms(200u);
-            prev = now_sec();
-            continue;
-        }
-
-        if (!g_and_visible) { sleep_ms(33u); prev = t0; continue; }
-        double dt = t0 - prev; prev = t0;
-
-        /* v20 whole-tick 30 Hz lockstep - identical to the X11 loop */
-        double t_r0 = now_sec();
-        CamPose cp = live_advance(A, dt);
-        if (live_done(A)) break;
-
-        /* v9 F26: presentation-rate gating. cap >= 15 keeps the existing
-         * render-every-pass model (dt <= 2 ticks per pass = real-time
-         * world speed with held frames — 15/24/30/60 all stay EXACTLY as
-         * v8 shipped them). cap < 15 would stretch the pass budget to
-         * >2 ticks and hit the V_BLANKS_MAX=2 catch-up clamp (slow
-         * motion), so the engine loop keeps its own 30 Hz cadence and the
-         * PRESENTATION is sampled instead: a fractional accumulator gates
-         * the raster+blit so the long-term average is EXACTLY cap/s while
-         * the tick grid (and the world) keeps advancing at real time —
-         * the battery saving comes from skipping the expensive raster,
-         * not from slowing the scene.                                               */
-        {
-            double cap = g_and_fps_cap;
-            if (cap <= 0.0 || (A->maxFps > 0.0 && cap > A->maxFps))
-                cap = A->maxFps;
-            if (cap > 0.0 && cap < 15.0) {
-                and_skip_acc += cap / 30.0;
-                int present = 0;
-                if (and_skip_acc >= 1.0 - 1e-9) {
-                    and_skip_acc -= 1.0;
-                    present = 1;
-                }
-                if (!present) {
-                    live_pace(t0, 1.0 / 30.0);
-                    continue;               /* ticks fired; raster skipped */
-                }
-            }
-        }
-
-        /* v9 F23 + v9.1 Fix 3: device-tilt camera offset — RENDER POSE ONLY.
-         * The engine state (turn filter, snow sync, env light pose, every
-         * deterministic path) keeps the authentic camtrack camera `cp`; the
-         * tilt is a post-multiplied camera-space rotation. v9.1: the offset
-         * is the FRAME-INTERPOLATED (lerped) value gliding toward the
-         * Java-published target (see the and_tilt_* locals above) — raw
-         * sensor-rate steps never reach the raster. A neutral target snaps
-         * its residual to exact zero, so a tilt-off render stays
-         * BIT-IDENTICAL to the authentic v9.0 output.                       */
-        {
-            double ty = g_and_tilt_yaw, tp2 = g_and_tilt_pitch;
-            double k = 1.0 - exp(-dt / 0.15);
-            and_tilt_y += (ty - and_tilt_y) * k;
-            and_tilt_p += (tp2 - and_tilt_p) * k;
-            if (ty == 0.0 && fabs(and_tilt_y) < 1e-9) and_tilt_y = 0.0;
-            if (tp2 == 0.0 && fabs(and_tilt_p) < 1e-9) and_tilt_p = 0.0;
-            if (and_tilt_y != 0.0 || and_tilt_p != 0.0) {
-                CamPose rp = cp;
-                rp.q = quat_mul(cp.q, quat_from_euler_yxz(
-                    (float)(and_tilt_p * CAM_DEG), (float)(and_tilt_y * CAM_DEG), 0.0f));
-#ifdef SH1_HW_RENDER
-                sh1_hw_render(A, &rp);   /* v9.9 backend dispatch */
-#else
-                render_frame(&A->fb, &A->R, &rp);
-#endif
-            } else {
-#ifdef SH1_HW_RENDER
-                sh1_hw_render(A, &cp);   /* v9.9 backend dispatch */
-#else
-                render_frame(&A->fb, &A->R, &cp);
-#endif
-            }
-        }
-        live_draw_overlay(A);
-        fb_to_argb(&A->fb, A->argb);
-
-        /* present: snapshot the window under the lock, then use it    */
-        pthread_mutex_lock(&g_and_lock);
-        ANativeWindow *win = g_and_win;
-        if (win) ANativeWindow_acquire(win);
-        pthread_mutex_unlock(&g_and_lock);
-        if (win) {
-            ANativeWindow_Buffer buf;
-            if (ANativeWindow_lock(win, &buf, NULL) == 0) {
-                and_blit(A, &buf);
-                ANativeWindow_unlockAndPost(win);
-            }
-            ANativeWindow_release(win);
-        }
-
-        /* v7 stats: presented-FPS window (1 s) + render/present duration
-         * EMA + the read-only frame snapshot for the grab seam. */
-        {
-            double t_r1 = now_sec();
-            stat_frames++;
-            pthread_mutex_lock(&g_stat_lock);
-            if (t_r1 - stat_window >= 1.0) {
-                g_stat_fps = (double)stat_frames / (t_r1 - stat_window);
-                stat_frames = 0;
-                stat_window = t_r1;
-            }
-            {
-                double ms = (t_r1 - t_r0) * 1000.0;
-                g_stat_frame_ms = g_stat_frame_ms > 0.0
-                    ? g_stat_frame_ms * 0.9 + ms * 0.1 : ms;
-            }
-            g_stat_frozen = 0;
-            g_stat_w = A->fb.w;  g_stat_h = A->fb.h;
-            if (g_stat_frame)
-                memcpy(g_stat_frame, A->argb,
-                       (size_t)A->fb.w * (size_t)A->fb.h * sizeof(uint32_t));
-            pthread_mutex_unlock(&g_stat_lock);
-        }
-
-        /* v7 pacing: the runtime PRESENTATION cap (adaptive governor F1 /
-         * battery half-rate F12) may only step BELOW the boot --fps value:
-         * effective = min(cap, maxFps). The 30 Hz whole-tick lockstep inside
-         * live_advance is untouched — a lower present rate only makes the
-         * output duplicate tick state, which is already engine behavior
-         * at other rates (F(2k)==F(2k+1) at 60 fps). */
-        {
-            double cap = g_and_fps_cap;
-            if (cap <= 0.0 || (A->maxFps > 0.0 && cap > A->maxFps))
-                cap = A->maxFps;
-            live_pace(t0, cap > 0.0 ? 1.0 / cap : 0.0);
-        }
-    }
-
-    /* v7: release the snapshot cache; the grab seam reports "no frame"  */
-    pthread_mutex_lock(&g_stat_lock);
-    free(g_stat_frame);
-    g_stat_frame = NULL;
-    g_stat_w = g_stat_h = 0;
-    g_stat_fps = 0.0;  g_stat_frame_ms = 0.0;
-    pthread_mutex_unlock(&g_stat_lock);
-
-#ifdef SH1_HW_RENDER
-    sh1_hw_shutdown();   /* v9.9: release the EGL/Vulkan context BEFORE the
-                            engine thread exits — restart hygiene (backend
-                            switches via stop/start must not leak contexts) */
-#endif
-    live_save_final(A);
-    return 1;
-}
-
-#endif /* __ANDROID__ backend */
-
 static int run_realtime(LiveApp *A, int winW, int winH) {
 #if defined(_WIN32)
     return run_window_win32(A, winW, winH);
-#elif defined(__ANDROID__)   /* v33.8-WP: the wallpaper surface backend */
-    return run_window_android(A);
 #else
     if (run_window_sdl(A, winW, winH)) return 1;
     if (run_window_x11(A)) return 1;
@@ -3807,9 +3071,19 @@ int main(int argc, char **argv) {
     char anmWeaponRows[4][72]; int anmWeaponCount = 0;      /* NAME      */
     (void)anmCharaAnmSet;
 
+    /* W143: the env twin of --verbose (read once, before the CLI loop so
+     * an explicit flag is the tiebreaker if both ever appear). */
+    if (getenv("FOGPOC_VERBOSE")) g_verbose = 1;
+
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--glb") && i + 1 < argc) glbPath = argv[++i];
+        else if (!strcmp(a, "--verbose") || !strcmp(a, "-v")) {
+            /* W143: the verbose log tier (see g_verbose above).  The env
+             * form FOGPOC_VERBOSE=1 rides the FOGPOC_STEPTRACE pattern so
+             * headless harnesses/tests can opt in without a CLI edit. */
+            g_verbose = 1;
+        }
         else if (!strcmp(a, "--camdat") && i + 1 < argc) camdatPath = argv[++i];
         else if (!strcmp(a, "--no-camdat-env")) camdatEnvOff = 1;
         else if (!strcmp(a, "--input") && i + 1 < argc) inputDir = argv[++i];
@@ -5259,15 +4533,6 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "bad --track (must be >= 0)\n"); return 1;
             }
         }
-        /* v33.8-WP (v10_7 graft): the --hw gles|vk backend flag
-         * (Android/HW builds only; desktop ignores) */
-#if defined(__ANDROID__) && defined(SH1_HW_RENDER)
-        else if (!strcmp(a, "--hw") && i + 1 < argc) {
-            const char *v = argv[++i];
-            if (!strcmp(v, "gles") || !strcmp(v, "gl")) sh1_hw_set_backend(1);
-            else if (!strcmp(v, "vk") || !strcmp(v, "vulkan")) sh1_hw_set_backend(2);
-        }
-#endif
         else if (!strcmp(a, "--dbg-item") && i + 1 < argc) {
             if (!cli_int(argv[++i], &dbgItem)) {        /* V41 (E-8) */
                 fprintf(stderr, "bad --dbg-item (not a number: '%s')\n", argv[i]);
@@ -5685,12 +4950,14 @@ int main(int argc, char **argv) {
     if (g_interlace) {
         w = 320; h = 224;
         frame_interlace_reset();
-        printf("[interlace] W80: the authentic 480i presentation — render 320x224 "
-               "(engine-native), each written frame is one VSync drawing pass "
+        printf("[interlace] 480i presentation: render 320x224 engine-native, fields interleave to <base>_480i.png\n");
+        if (g_verbose) {
+        printf("[interlace] W80 detail: each written frame is one VSync drawing pass "
                "onto the HIDDEN field's lines (the dfe=0 displayed-field skip + "
                "every-other-row scanout, swanstation gpu.cpp:933-957 / gpu_sw."
                "cpp:344-360/:592-609); each even-field pass completes the "
-               "448-row interlaced frame (<base>_480i.png)\n");
+               "448-row interlaced frame\n");
+        }
         if (g_presentW > 0 && g_presentH > 0) {
             /* W89: the combined 480i + 4:3 presentation. The fields
              * present at the 240p pixel aspect (a 224-line scanout is a
@@ -5701,17 +4968,17 @@ int main(int argc, char **argv) {
              * window shows (the double-height interlaced display
              * texture, gpu_sw.cpp:337-360 + gpu.cpp:714-715; the W89
              * block, sh1_raster.c, has the full derivation).            */
+            if (g_verbose) {
             printf("[interlace+aspect43] W89: the combined 480i 4:3 presentation — "
                    "fields %dx%d <- 320x224 (x%.4f / y%.4f, pixel aspect 0.9333), "
-                   "weave %dx%d <- 320x448 (x%.4f / y%.4f, pixel aspect "
-                   "(4/3)/(320/448) = %.4f — the 480i pixels are half as tall as "
-                   "the 240p ones); a static field pair md5-matches the plain "
+                   "weave %dx%d <- 320x448 (pixel aspect "
+                   "(4/3)/(320/448) = %.4f); a static field pair md5-matches the plain "
                    "--aspect43 presentation of the same frame\n",
                    g_presentW, g_presentH,
                    (double)g_presentW / 320.0, (double)g_presentH / 224.0,
                    g_presentW, g_presentH,
-                   (double)g_presentW / 320.0, (double)g_presentH / 448.0,
                    (4.0 / 3.0) / (320.0 / 448.0));
+            }
         }
     }
 
@@ -6582,13 +5849,10 @@ int main(int argc, char **argv) {
                  * every tick (playback_step's W80 branch), so the refused
                  * placeholder can NEVER fight the cutscene camera — the
                  * same law as the engine's VC_USER_CAM_F. */
-                printf("note: the auto-discovered camdat is authored for "
-                       "%s, not %s — REFUSED (a camera track authored for "
-                       "another world is never flown); the CUTSCENE camera "
-                       "owns the view (the driver's Dms_CameraTargetsGet -> "
-                       "vcUserCamTarget form, map5_s03_2.c:594-595; "
-                       "VC_USER_CAM_F: vcExecCamera skips the auto renewal, "
-                       "vc_main.c:337-340)\n", mb, gb);
+                printf("note: camdat authored for %s, not %s — REFUSED (a track authored for another world is never flown); the CUTSCENE camera owns the view\n", mb, gb);
+                if (g_verbose)
+                printf("  (the driver's Dms_CameraTargetsGet -> vcUserCamTarget form, map5_s03_2.c:594-595; "
+                       "VC_USER_CAM_F: vcExecCamera skips the auto renewal, vc_main.c:337-340)\n");
             } else if (sx->camFixCount > 0 && fixCamIdx < 0 && !vcamOn &&
                        !ovr.useFixed) {
                 /* (b) the GLB's own SH1X.cameras: boot fixcam 0 — the
@@ -6602,11 +5866,9 @@ int main(int argc, char **argv) {
                 ovr.target.z = fc->watch[2];
                 ovr.fovDeg = fc->fovDeg;
                 fixcamLensFlare = fc->lensFlareIdx; /* W76: the zone's flare */
-                printf("WARNING: the auto-discovered camdat is authored for "
-                       "%s, not %s — REFUSED: the camera track is NOT flown "
-                       "(the booted room's own camera table owns the view: "
-                       "vcInitCamera -> vcInitVCSystem(map_overlay_ptr->"
-                       "cameraPaths), vc_util.c:25)\n", mb, gb);
+                printf("WARNING: camdat authored for %s, not %s — REFUSED: the camera track is NOT flown (the booted room's own camera table owns the view)\n", mb, gb);
+                if (g_verbose)
+                printf("  (vcInitCamera -> vcInitVCSystem(map_overlay_ptr->cameraPaths), vc_util.c:25)\n");
                 printf("auto-fixcam: booting the room's own camera 0 "
                        "(eye %.3f,%.3f,%.3f watch %.3f,%.3f,%.3f fov %.4f)%s"
                        " — pass --camdat FILE to fly a proper track, or "
@@ -6621,26 +5883,16 @@ int main(int argc, char **argv) {
                 ovr.eye = eye;
                 ovr.target = tgt;
                 ovr.fovDeg = 53.1301f;
-                printf("WARNING: the auto-discovered camdat is authored for "
-                       "%s, not %s — REFUSED: the camera track is NOT flown "
-                       "(the booted room's own camera table owns the view: "
-                       "vcInitCamera -> vcInitVCSystem(map_overlay_ptr->"
-                       "cameraPaths), vc_util.c:25); this GLB has %d room "
-                       "camera(s)\n", mb, gb, sx->camFixCount);
-                printf("fallback view: the room's map center (eye %.3f,"
-                       "%.3f,%.3f watch %.3f,%.3f,%.3f fov 53.1301) — the "
-                       "best-effort static view, NOT the wrong world's "
-                       "track — pass --camdat FILE (one authored for this "
-                       "GLB), --fixcam N or --input DIR to boot a real "
-                       "camera\n",
+                printf("WARNING: camdat authored for %s, not %s — REFUSED: the camera track is NOT flown (the booted room's own camera table owns the view); this GLB has %d room camera(s)\n", mb, gb, sx->camFixCount);
+                if (g_verbose)
+                printf("  (vcInitCamera -> vcInitVCSystem(map_overlay_ptr->cameraPaths), vc_util.c:25)\n");
+                printf("fallback view: the room's map center (eye %.3f,%.3f,%.3f watch %.3f,%.3f,%.3f fov 53.1301) — pass --camdat FILE, --fixcam N or --input DIR for a real camera\n",
                        eye.x, eye.y, eye.z, tgt.x, tgt.y, tgt.z);
             } else {
                 /* the user's own camera intent stands (--vcam: the game
                  * road-camera runtime; --cam/--fixcam: the fixed override
                  * booted above) — the refusal is the whole story. */
-                printf("WARNING: the auto-discovered camdat is authored for "
-                       "%s, not %s — REFUSED: the camera track is NOT flown; "
-                       "your %s camera owns the view\n", mb, gb,
+                printf("WARNING: camdat authored for %s, not %s — REFUSED: the camera track is NOT flown; your %s camera owns the view\n", mb, gb,
                        vcamOn ? "--vcam" : "--cam/--fixcam");
             }
         }
@@ -7690,6 +6942,7 @@ int main(int argc, char **argv) {
     A.fire.enabled = sc.sh1x.hasEnvEffects && sc.sh1x.envFlagIsFire &&
                      sc.sh1x.fireOverlay >= 0;
     if (fireForced >= 0) A.fire.enabled = fireForced && sc.sh1x.fireOverlay >= 0;
+    if (A.fire.enabled || g_verbose)
     printf("[fire] %s (SH1X.envEffects.effectTexFlag=%s, overlay=%s, buffer=%d, "
            "boot field_1=%d, seed=%u, sheet=%s)\n",
            A.fire.enabled ? "enabled" : "disabled",
@@ -7698,6 +6951,10 @@ int main(int argc, char **argv) {
            sc.sh1x.fireOverlay == 2 ? "MAP4_S01" : "none",
            A.fire.count, g_fireBootMode, g_fireSeed,
            g_fireTexSrc ? "SH1X.fireTex" : "fire_tim_data.h");
+    else
+    printf("[fire] disabled (effectTexFlag=%s, overlay=%s)\n",
+           sc.sh1x.hasEnvEffects ? (sc.sh1x.envFlagIsFire ? "Fire" : "non-Fire") : "absent",
+           sc.sh1x.fireOverlay < 0 ? "none" : "bound");
     /* ---- W82: the GLASS particle family (src/maps/common/particles/glass.c,
      * the MAP0_S01 cafe window / the MAP7_S01 Nowhere window). Gated on the
      * GLB's SH1X.envEffects.effectTexFlag == "Glass" AND a known overlay
@@ -7724,6 +6981,7 @@ int main(int argc, char **argv) {
                       (sc.sh1x.glassOverlay == 1 ||
                        (sc.sh1x.hasEnvEffects && sc.sh1x.envFlagIsGlass));
     if (glassForced >= 0) A.glass.enabled = glassForced && sc.sh1x.glassOverlay >= 0;
+    if (A.glass.enabled || g_verbose)
     printf("[glass] %s (SH1X.envEffects.effectTexFlag=%s, overlay=%s, buffer=%d, "
            "seed=%u, breaks=%d @tick %d%s, sheet=%s)\n",
            A.glass.enabled ? "enabled" : "disabled",
@@ -7733,6 +6991,10 @@ int main(int argc, char **argv) {
            A.glass.count, g_glassSeed, A.glass.nBreaks, A.glass.breakTick,
            g_glassAtSet ? " (debug --glass-at origin)" : "",
            g_glassTexSrc ? "SH1X.glassTex" : "glass_tim_data.h");
+    else
+    printf("[glass] disabled (effectTexFlag=%s, overlay=%s)\n",
+           sc.sh1x.hasEnvEffects ? (sc.sh1x.envFlagIsGlass ? "Glass" : "non-Glass") : "absent",
+           sc.sh1x.glassOverlay == 0 ? "MAP0_S01" : sc.sh1x.glassOverlay == 1 ? "MAP7_S01" : "none");
     /* ---- W83: the ACID particle family (acid.c — the MAP4_S03 Twinfeeler
      * / MAP4_S05 Floatstinger blood globs). Gated on the overlay binding
      * (SH1X.env.overlay -> the verbatim acid config); --acid forces it on
@@ -7758,12 +7020,16 @@ int main(int argc, char **argv) {
         float tx = g_acidToSet ? g_acidTo[0] : fx;
         float ty = g_acidToSet ? g_acidTo[1] : fy - 1.0f;
         float tz = g_acidToSet ? g_acidTo[2] : fz - 3.0f;
+        if (A.acid.enabled || g_verbose)
         printf("[acid] %s (overlay=%s, buffer=%d, sheet=%s, seed=%u, throw t=%.3g s, "
                "every=%.3g s, at=(%.2f,%.2f,%.2f), to=(%.2f,%.2f,%.2f))\n",
                A.acid.enabled ? "enabled" : "disabled",
                sc.sh1x.acidOverlay == 0 ? "MAP4_S03" : sc.sh1x.acidOverlay == 1 ? "MAP4_S05" : "none",
                A.acid.count, g_acidTexSrc ? "SH1X.acidTex" : "acid_tim_data.h",
                g_acidSeed, g_acidThrowT, g_acidEveryT, fx, fy, fz, tx, ty, tz);
+        else
+        printf("[acid] disabled (overlay=%s)\n",
+               sc.sh1x.acidOverlay == 0 ? "MAP4_S03" : sc.sh1x.acidOverlay == 1 ? "MAP4_S05" : "none");
     }
     /* ---- W83: the SMOKE particle family (smoke.c — the MAP1_S01 hand
      * statue / the MAP6_S04 parasite cutscene). --smoke/--no-smoke force.
@@ -7775,6 +7041,7 @@ int main(int argc, char **argv) {
     smoke_init(&A.smoke, sc.sh1x.smokeOverlay);
     A.smoke.enabled = sc.sh1x.smokeOverlay >= 0;
     if (smokeForced >= 0) A.smoke.enabled = smokeForced && sc.sh1x.smokeOverlay >= 0;
+    if (A.smoke.enabled || g_verbose)
     printf("[smoke] %s (overlay=%s, buffer=%d, sheet=%s, seed=%u, at=(%.2f,%.2f,%.2f)%s)\n",
            A.smoke.enabled ? "enabled" : "disabled",
            sc.sh1x.smokeOverlay == 0 ? "MAP1_S01" : sc.sh1x.smokeOverlay == 1 ? "MAP6_S04" : "none",
@@ -7784,6 +7051,9 @@ int main(int argc, char **argv) {
            g_smokeAtSet ? smokeAt[1] : (float)(-(double)A.smoke.cfg.field_8 / 4096.0),
            g_smokeAtSet ? smokeAt[2] : (float)(-(double)A.smoke.cfg.field_18 / 4096.0),
            g_smokeAtSet ? " (debug --smoke-at origin)" : " (the verbatim emitter origin)");
+    else
+    printf("[smoke] disabled (overlay=%s)\n",
+           sc.sh1x.smokeOverlay == 0 ? "MAP1_S01" : sc.sh1x.smokeOverlay == 1 ? "MAP6_S04" : "none");
     /* ---- W102 A1-F2: the DROOL particle family (drool.c — MAP1_S05 the
      * Balkan classroom + MAP1_S06 the boiler basement, the Split Head's
      * drool; the W84 module's render wiring). Gated on the overlay binding
@@ -7804,6 +7074,7 @@ int main(int argc, char **argv) {
     drool_init(&A.drool, sc.sh1x.droolOverlay);
     A.drool.enabled = sc.sh1x.droolOverlay >= 0;
     if (droolForced >= 0) A.drool.enabled = droolForced && sc.sh1x.droolOverlay >= 0;
+    if (A.drool.enabled || g_verbose)
     printf("[drool] %s (overlay=%s, buffer=%d, sheet=%s, seed=%u, at=(%.2f,%.2f,%.2f), "
            "strand=[%.3g,%.3g) s width=%d, speed=%d heading=%d)\n",
            A.drool.enabled ? "enabled" : "disabled",
@@ -7815,6 +7086,9 @@ int main(int argc, char **argv) {
            g_droolAtSet ? droolAt[2] : 0.0f,
            g_droolStrandT, g_droolStrandCloseT, g_droolStrandWidth,
            g_droolSpeed, g_droolHeading);
+    else
+    printf("[drool] disabled (overlay=%s)\n",
+           sc.sh1x.droolOverlay == 0 ? "MAP1_S05" : sc.sh1x.droolOverlay == 1 ? "MAP1_S06" : "none");
     /* the env light anchors to the virtual camera (HERO, per the task
      * spec); establish the initial env state (the engine runs
      * Gfx_EffectsUpdate on the first frame; dt = 0 keeps the flashlight
@@ -7835,25 +7109,28 @@ int main(int argc, char **argv) {
          * camera.                                                          */
         A.env.ticksDone = 0;
     }
-    printf("engine env: pair {%d,%d}%s%s lensFlare=%d%s\n"
-           "  fogColor=(%d,%d,%d) fogDistance=%.1fm tintEff=(%d,%d,%d) wLI=%.2f\n"
-           "  depthShift=%d nearQ8=%d farQ8=%d intensity=%d/4096%s\n"
-           "  flashlight=%s (fade %d/4096)%s  lighting enum=%d  brightness=%d\n"
-           "  light anchor: HERO == the virtual camera (offsets verbatim)\n"
-           "  v8 env modes: --envpair A,B (any of 21 presets) --worldstage N\n"
-           "               --lensflare N (enum-2) --lightning  --listmodes\n"
-           "  N cycles: day {1,1} -> night {%d,%d} -> nightmare {%d,%d} -> day\n"
-           "user light (T7 v35): %s%s rot (%.1f, %.1f) deg%s\n",
+    /* W143 (the owner's log prune): the boot env/weather banners are ONE
+     * concise line each by default; the full decomp-cited engineering
+     * dumps ride --verbose/-v (FOGPOC_VERBOSE).  The key facts that drive
+     * a render (pair, fog distance, flashlight, lens flare, weather,
+     * seed) stay in the default line — the prose does not. */
+    printf("engine env: pair {%d,%d}%s%s lensFlare=%d fog=%.1fm flash=%s(%d/4096) brightness=%d — --listmodes for the full table\n",
            SH_PRESET_DECOMP_IDX(bootPair0), SH_PRESET_DECOMP_IDX(bootPair1),
            A.env.night ? " (night boot)" : "",
-           A.env.isFlashlightUnavailable ? " [flashlight unavailable — engine auto-off]"
-                                         : "",
+           A.env.isFlashlightUnavailable ? " [flashlight unavailable — engine auto-off]" : "",
            A.env.lensFlareType,
-           /* W94-E: 0 here can be the zone-follow boot value (the tier
-            * resolves per tick once the playback starts) — say so    */
-           lensFlareFollowZone ? " (zone-follow: the per-tick read owns it)" : "",
-           A.env.fog.fogColor[0], A.env.fog.fogColor[1], A.env.fog.fogColor[2],
            A.env.cur.effectsInfo.fogDistance / 4096.0,
+           A.env.isFlashlightOn ? "ON" : "OFF",
+           A.env.flashlightIntensity,
+           A.env.screenBrightness);
+    if (g_verbose)
+    printf("engine env detail: fogColor=(%d,%d,%d) tintEff=(%d,%d,%d) wLI=%.2f\n"
+           "  depthShift=%d nearQ8=%d farQ8=%d intensity=%d/4096%s\n"
+           "  flashlight=%s (fade %d/4096)%s  lighting enum=%d\n"
+           "  light anchor: HERO == the virtual camera (offsets verbatim)\n"
+           "  N cycles: day {1,1} -> night {%d,%d} -> nightmare {%d,%d} -> day\n"
+           "  user light (T7): %s%s rot (%.1f, %.1f) deg%s\n",
+           A.env.fog.fogColor[0], A.env.fog.fogColor[1], A.env.fog.fogColor[2],
            A.env.fog.tintEff[0], A.env.fog.tintEff[1], A.env.fog.tintEff[2],
            A.env.field_20 / 4096.0,
            A.env.fog.depthShift, A.env.fog.nearQ8, A.env.fog.farQ8,
@@ -7862,13 +7139,10 @@ int main(int argc, char **argv) {
                ? "  [DISABLED via --nofog (debug — engine fog is preset-field_E-driven)]"
                : "",
            A.env.isFlashlightOn ? "ON" : "OFF", A.env.flashlightIntensity,
-           /* v13 fix: the auto-off note only applies when the boot pair is
-            * ACTUALLY identical (engine isFlashlightUnavailable) — a mixed
-            * pair like {7,4} from the camdat v2 env keeps the flashlight.  */
            (A.env.night || !A.env.isFlashlightOn || !A.env.isFlashlightUnavailable)
                ? "" : "  [auto-off at first tick: identical pair -> engine "
                  "isFlashlightUnavailable (bodyprog_effects_8005E0DC.c:650)]",
-           A.env.field_0, A.env.screenBrightness,
+           A.env.field_0,
            SH_PRESET_DECOMP_IDX(A.env.nightP0), SH_PRESET_DECOMP_IDX(A.env.nightP1),
            SH_PRESET_DECOMP_IDX(A.env.nightM0), SH_PRESET_DECOMP_IDX(A.env.nightM1),
            /* T7 (v35): the user-programmable light boot state */
@@ -7878,24 +7152,29 @@ int main(int argc, char **argv) {
                ? "" : " (offsets/pos relative to the camera frame)",
            g_userLightRot[0], g_userLightRot[1],
            g_userLightHasRot ? "" : " (the verbatim -15deg default)");
+    if (g_verbose) {
     printf("v13 mode selection: ALL 21 presets + %d authentic pairs interactive —\n"
            "  Tab on-screen browser (Up/Down + Enter, 0-9 jump) · [ ] cycle presets\n"
            "  · , . cycle authentic pairs · H HUD toggle · --preset N boot · --menu\n"
            "  · --no-hud  (every change = the verbatim Gfx_MapEnvSet path)\n",
            SH_PAIR_COUNT);
-    printf("engine weather: maps/particle.c (map0_s00 THR outdoor street)\n"
+    }
+    printf("engine weather: %s seed=%u ground=%.3fm — W cycles snow(2)->rain(6)->none(0); --weather N boots the map-load recipe\n",
+           A.snow.enabled ? "snow+rain stack armed (snow 300 flakes heavy, additive BG_ETC sprites)" : "off (--nosnow)",
+           snowSeed, A.snow.datumM);
+    if (g_verbose) {
+    printf("weather detail: maps/particle.c (map0_s00 THR outdoor street)\n"
            "  snow: 300 flakes, SnowType_Heavy, density 3/tick, box +-5m L1 @ cam+3m fwd,\n"
            "  spawn y=-6m, 30Hz ticks, additive tpage-44 flakes from the EMBEDDED\n"
-           "  BG_ETC CLUTs (768,96..103) + sprite (u0..7, v112..116), seed=%u%s\n"
+           "  BG_ETC CLUTs (768,96..103) + sprite (u0..7, v112..116)\n"
            "  v8 RAIN (Particle_RainDraw): streak/splash/drip prims from the\n"
            "  EMBEDDED BG_ETC rain sprite (u10..13, v112..128) + splash (u16..31)\n"
-           "  + CLUTs (768,104..111); W cycles snow(2)->rain(6)->none(0) via\n"
-           "  sharedFunc_800D0B18 + the 512-tick sine cross-fade; --weather N boots\n"
-           "  the map-load recipe instantly\n"
+           "  + CLUTs (768,104..111); sharedFunc_800D0B18 + the 512-tick sine\n"
+           "  cross-fade;\n"
            "  ground: Collision_SurfaceGet-equivalent probe (render mesh,\n"
            "  datum=%.3fm, 0.25m grid) -> flakes rest ON the surface (+2cm)\n",
-           snowSeed, A.snow.enabled ? "" : "  [DISABLED via --nosnow]",
            A.snow.datumM);
+    }
 
     A.R.sc = &sc; A.R.fog = &A.env.fog; A.R.env = &A.env; A.R.opts = opts;
     A.R.quantize = opts.ps1; A.R.dither = dither; A.R.fogEnabled = fogEnabled;
@@ -8422,9 +7701,3 @@ int main(int argc, char **argv) {
 
 
 
-/* v33.8-WP (v10_7 graft, verbatim): the hardware renderer composition —
- * the engine's own seam (compiles to NOTHING without SH1_HW_RENDER; the
- * Android CMake build defines it and links sh1_hw_render.c/sh1_hw_vk.cpp). */
-#ifdef SH1_HW_RENDER
-#include "sh1_hw_render.c"
-#endif

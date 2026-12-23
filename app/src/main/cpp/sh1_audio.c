@@ -93,6 +93,11 @@
  * header's own banner contract. */
 #include "sh1_audio_sfx.h"
 
+/* W143 (the owner's log prune): the verbose tier accessor (defined in
+ * sh1_main.c, included later in the unity build — the extern is the
+ * established convention, e.g. sh1_dms.c's sh1_main_glb_dir). */
+extern int sh1_log_verbose(void);
+
 /* This TU is compiled as part of the unity build (fog_poc.c includes
  * sh1_json.c + sh1_scene.c BEFORE this file): the JValue API
  * (jget/jat/jarr/jint/jnum/jstr/jcount) and sh_b64_decode are visible
@@ -2429,6 +2434,7 @@ static void spu_reverb_boot_dump(void) {
     g_spuRevDumped = 1;
     unsigned short regs[32];
     spu_reverb_room_regs16(regs);
+    if (!sh1_log_verbose()) return;   /* W143: the prose rides --verbose */
     printf("[reverb] the boot law: mode 1 = SPU_REV_MODE_ROOM "
            "(SdUtSetReverbType(1), sd_call.c:327; libspu.h:197) — the "
            "game's own preset block, smf_tables.h:6-29 block 1\n");
@@ -3446,11 +3452,16 @@ static void cs_xa_corpus_register(const char *path) {
     const JValue *chInfo = jget(jget(sceneDef, "extras"), "chara");
     const JValue *voices = jarr(chInfo, "voices");
     int n = jcount(voices);
+    /* W143 (the owner's log prune): ONE aggregate line per chara GLB —
+     * the per-row form was the corpus-scan half of the 617-line boot
+     * spam.  Per-row detail rides --verbose (FOGPOC_VERBOSE); failed
+     * registrations stay loud. */
+    int reg = 0, rawXa = 0, wav44 = 0, failed = 0, dataOnly = 0;
     for (int i = 0; i < n; i++) {
         const JValue *v = jat(voices, i);
         if (!v || v->type != JV_OBJ) continue;
         const JValue *p = jget(v, "payload");
-        if (!p || p->type != JV_OBJ) continue;    /* the data-only line */
+        if (!p || p->type != JV_OBJ) { dataOnly++; continue; }  /* the data-only line */
         const char *b64 = jstr(p, "wav44", NULL);
         if (!b64) b64 = jstr(p, "wav", NULL);
         /* W124-B4: the raw-xa-only form — the b4-corpus rows carry the
@@ -3460,7 +3471,7 @@ static void cs_xa_corpus_register(const char *path) {
         const char *xab64 = NULL;
         if (!b64 || !b64[0]) {
             xab64 = jstr(p, "xaBytes", NULL);
-            if (!xab64 || !xab64[0]) continue;
+            if (!xab64 || !xab64[0]) { dataOnly++; continue; }
         }
         int sfxId = jint(v, "sfxId", 0);
         if (sfxId <= 0) continue;
@@ -3471,15 +3482,28 @@ static void cs_xa_corpus_register(const char *path) {
         else
             ok = sh1_audio_xa_register(sfxId, b64);
         sh1_perf_exit();
-        if (ok) sh1_audio_xa_set_length(sfxId, jint(v, "engineTicks", 0));
-        if (ok)
-            printf("[audio] chara voiceline registered from %s: sfxId %d "
-                   "(%s, %s, %.1f s) [the corpus scan — the driver stages "
-                   "the speaker hard-coded; the DMS roster does not carry "
-                   "it]%s\n", path, sfxId, jstr(v, "sfxEnum", "?"),
-                   jstr(v, "speaker", "?"), jnum(v, "durationSec", 0.0),
-                   xab64 ? " [the raw-xa form]" : "");
+        if (ok) {
+            sh1_audio_xa_set_length(sfxId, jint(v, "engineTicks", 0));
+            reg++;
+            if (xab64) rawXa++; else wav44++;
+            if (sh1_log_verbose())
+                printf("[audio] chara voiceline registered from %s: sfxId %d "
+                       "(%s, %s, %.1f s) [the corpus scan]%s\n", path, sfxId,
+                       jstr(v, "sfxEnum", "?"), jstr(v, "speaker", "?"),
+                       jnum(v, "durationSec", 0.0),
+                       xab64 ? " [the raw-xa form]" : "");
+        } else {
+            failed++;
+            printf("[audio] voiceline REGISTER FAILED from %s: sfxId %d "
+                   "(%s, %s)\n", path, sfxId,
+                   jstr(v, "sfxEnum", "?"), jstr(v, "speaker", "?"));
+        }
     }
+    if (n > 0)
+        printf("[audio] chara voices (corpus scan): %s — %d/%d rows "
+               "(%d raw-xa, %d wav44, %d data-only)%s\n",
+               path, reg, n, rawXa, wav44, dataOnly,
+               failed ? " — FAILED REGISTRATIONS ABOVE" : "");
     glb_close(&g);
 }
 
@@ -3808,12 +3832,10 @@ static void mapevent_boot_arm(const JValue *json) {
         if (s->worldObject) {
             /* the world-object law: no mapEvents row exists — the honest
              * refusal (the ripper-side gap REPORTED, never invented data) */
-            printf("[audio] map-event machine %s: the WORLD-OBJECT law — "
-                   "the room GLB's mapData carries no world-object table "
-                   "(the ripper-side gap); the firing condition needs the "
-                   "runtime world-cell/player-position law.  Payload "
-                   "registered (the corpus scan); the fire needs the "
-                   "world-object port. [%s]\n", s->machine, s->cite);
+            printf("[audio] map-event machine %s: WORLD-OBJECT law — no world-object table in the room GLB's mapData; payload registered, the fire needs the world-object port [%s]\n", s->machine, s->cite);
+            if (sh1_log_verbose())
+            printf("  (the firing condition needs the runtime world-cell/"
+                       "player-position law — the ripper-side gap)\n");
             return;
         }
         const JValue *mapData = sh1_mapdata_node(json);
@@ -5067,41 +5089,4 @@ void sh1_audio_status(char *out, int cap) {
                           : "",
                  g_reverbDepth, g_backend,
                  sh1_audio_master_volume_get());
-}
-/* the Java bridge surface (the W111 XA voiceline scheduler seam —     */
-/* the sh1_bgm.c AudioTrack seam's own pattern, appended at the       */
-/* twin's EOF: the PoC's sh1_audio.c is BYTE-COPIED and ends at       */
-/* sh1_audio_status/dump above; everything below is TWIN-ONLY.          */
-/* W123 (the twin-carry restoration): the #148 W122 carry dropped this */
-/* EOF seam — the JNI's sh1_audio_cutscene_xa_count/_row externs had  */
-/* no definition and the APK link + the host harness's gate 4 broke   */
-/* (a REAL regression on the wallpaper main since #148). Restored     */
-/* verbatim from the pre-#148 block; the state vars (g_csXa/g_csXa-  */
-/* Count) still live in the byte-carried body above.                    */
-/*                                                                       */
-/* The armed cutscene's XA rows, read by Sh1AudioPlayer's poll-based    */
-/* output stage: the ENGINE fires the rows at its own cutscene times   */
-/* (sh1_audio_cutscene_tick flips fired — the same law the desktop     */
-/* mixer obeys); the Java AudioTrack path OBSERVES the fired flag at   */
-/* its own cadence and plays the row's bound pool voice (the bed's     */
-/* own nativeAudioVoiceGet/Pcm getters at the row's voiceIdx). The    */
-/* rows are rewritten at each cutscene arm (g_csXaCount=0 then the    */
-/* refill) — the same per-parse lifetime the bed/BGM getters ride;    */
-/* the Java boot-generation guard cancels a stale read (the same      */
-/* contract the nativeBgm* surface documents). No state lives          */
-/* outside this TU.                                                     */
-/* ==================================================================== */
-int sh1_audio_cutscene_xa_count(void) {
-    return g_csXaCount;    /* 0 = no cutscene program armed (a plain    */
-}                          /* room boot: the caller's graceful no-op)   */
-
-int sh1_audio_cutscene_xa_row(int i, double *at, int *sfxId,
-                              int *voiceIdx, int *fired) {
-    if (i < 0 || i >= g_csXaCount) return 0;
-    const Sh1CsXaRow *r = &g_csXa[i];
-    if (at)       *at       = r->at;        /* the DMS timeline second  */
-    if (sfxId)     *sfxId    = r->sfxId;    /* the SD_Call task id      */
-    if (voiceIdx) *voiceIdx = r->voiceIdx;  /* the pool voice; -1 = the  */
-    if (fired)    *fired    = r->fired;     /* data-only row (no staged */
-    return 1;                                /* chara payload)          */
 }

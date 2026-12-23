@@ -63,7 +63,9 @@ DUMP_SEC=115.0            # past the fire (DMS t=101.3) + the line end
 SPEAK_SEC=9.23            # 4662's own duration (s)
 
 boot() {   # boot <out.wav>
-    "$BIN" --glb "$TMP/ER04FD.glb" --cutscene NURSE2 \
+    # W143: the per-row registration assert below wants the VERBOSE tier
+    # (the prose rides --verbose/FOGPOC_VERBOSE since the owner's log prune)
+    FOGPOC_VERBOSE=1 "$BIN" --glb "$TMP/ER04FD.glb" --cutscene NURSE2 \
         --camdat "$TMP/camdat.json" \
         --audio-dump "$1" --audio-seconds "$DUMP_SEC" 2>&1
 }
