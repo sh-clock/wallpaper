@@ -374,13 +374,27 @@ static CamPose live_advance(LiveApp *A, double dt) {
      * renders nothing in between. The env sync still runs each frame for
      * its boot-frame pose call (ticksDone==0) and the scrub/wrap guards
      * (backward-jump carry-over); with the held phase no tick fires.
+     * V2b audit F3: while PAUSED the sync runs at the env's own held
+     * tick time (lastTickT) — the engine's not-paused block placement
+     * verbatim (WorldEnv_Update runs only inside it,
+     * game_sys_states.c:147-148 -> :164): a paused scrub (K_RIGHT,
+     * play.t += 1.0) used to fire the env's floor(t*30) catch-up (~30
+     * ticks per scrub) while the snow/families held (their syncs run
+     * only in the !paused tick loop above) — an engine-impossible
+     * mixed state, and a violation of this very contract. At the held
+     * time the grid cannot cross (target == ticksDone): no tick fires,
+     * the boot-pose tail and the backward-jump guard keep their exact
+     * behavior, and the scrub's catch-up/guard applies on the first
+     * unpause frame exactly like an unpaused scrub.
      * v23: a between-tick frame while the R2 view is engaged must HOLD the
      * self-view pose (the held state), not flip back to the track pose.  */
     if (!fired && (A->r2.active || A->r2.returning))
         cp = r2view_pose(&A->r2, &cp);
     A->R.snow = A->snow.enabled ? &A->snow : NULL;
     sh_pose_lookat_set(&cp.ev);   /* V53: the frame's look-at */
-    sh_env_sync_live(&A->env, A->play.t, cp.pos, cp.q, 0);
+    sh_env_sync_live(&A->env,
+                     A->play.paused ? A->env.lastTickT : A->play.t,
+                     cp.pos, cp.q, 0);
     /* v38: the boot-frame pose call (the shot path's post-loop sync): the
      * very first presented frame owes < 1/30 s to the tick grid, so no
      * tick has fired yet — compute the drivers' GATE state once (dt=0,
