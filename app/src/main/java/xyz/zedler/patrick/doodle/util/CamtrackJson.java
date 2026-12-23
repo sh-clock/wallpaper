@@ -35,7 +35,8 @@ import java.util.Map;
  * indent, insertion-ordered keys, ECMAScript number formatting — so a
  * camdat saved by the native editor is byte-compatible with the reference
  * editor's export; (3) parsing accepts exactly the grammar the engine's
- * own MINI JSON PARSER (cpp/fog_poc.c) accepts: standard JSON with
+ * own MINI JSON PARSER (cpp/sh1_json.c — the post-split home; the number
+ * grammar itself at json_number_valid, :155-161) accepts: standard JSON with
  * objects, arrays, strings (incl. escapes and 4-hex unicode escapes),
  * numbers, true/false/null.</p>
  *
