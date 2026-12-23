@@ -273,7 +273,11 @@ static uint8_t *read_whole_file(const char *path, long *lenOut) {
 
 static int file_exists(const char *path) {
     struct stat st;
-    return stat(path, &st) == 0 && st.st_size > 0;
+    /* w62-B F2's class: a DIRECTORY is not a boot candidate — Linux
+     * stat reports dirs st_size 4096 (MinGW: 0), so the size-only test
+     * accepted a shadowing dir and aborted the boot; align with
+     * read_whole_file's S_ISREG guard. */
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
 }
 
 /* ------------------------------------------------------------ PNG writer */
