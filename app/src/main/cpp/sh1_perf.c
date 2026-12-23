@@ -146,7 +146,7 @@ void sh1_perf_report(void) {
             printf("[perf]   %10s %-6g ms : %lld\n", "<", kPerfBucketMs[0],
                    g_perfHist[0]);
         else if (b == SH1_PERF_NB)
-            printf("[perf]   %10s %-6g ms : %lld\n", ">", kPerfBucketMs[b - 1],
+            printf("[perf]   %10s %-6g ms : %lld\n", ">=", kPerfBucketMs[b - 1],
                    g_perfHist[b]);
         else
             printf("[perf]   %10g-%-6g ms : %lld\n", kPerfBucketMs[b - 1],
