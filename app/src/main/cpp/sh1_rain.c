@@ -583,11 +583,24 @@ static void snow_tick(Snow *S, v3 camPos, v3 camFwd, int dtQ12) {
      * 2-unit turn — which full-circle lookAt tracks hit once per
      * revolution while the translation clause stays false.              */
     {
+        /* W142 F2: the engine computes the dist sum in the s32 domain —
+         * SQUARE(x)=((x)*(x)) (arithmetic.h:9) on q19_12 = signed int
+         * (types.h:26); the products AND the sum wrap mod 2^32 on MIPS,
+         * and SquareRoot0(long) (psyq/libgte.h:429) reads the low 32
+         * bits as an unsigned sqrt (particle.c:646-647). Emulate the u32
+         * law exactly: the (uint32_t) casts + u32 mul/add below yield the
+         * same wrapped bit pattern the MIPS s32 ops produce. (The old
+         * 0xFFFFFFFF clamp diverged only for dx^2+dz^2 >= 2^32 — a
+         * single-tick box-origin jump > ~16 m, e.g. a --cam hard cut:
+         * the engine's sqrt of the WRAPPED bits can even come out <=
+         * 10000 and leave camMoved FALSE, while the clamp forced 65535
+         * -> TRUE.) */
         int32_t dx = S->prevX - S->boxX, dz = S->prevZ - S->boxZ;
-        int64_t d2 = (int64_t)dx * dx + (int64_t)dz * dz;
+        uint32_t dxu = (uint32_t)dx, dzu = (uint32_t)dz;
+        uint32_t d2 = dxu * dxu + dzu * dzu;   /* MIPS s32 wrap (mod 2^32) */
         int32_t dyaw = S->prevYawQ12 - yawQ12;
         if (dyaw < 0) dyaw = -dyaw;               /* ABS_DIFF semantics    */
-        S->camMoved = (snow_isqrt((uint32_t)(d2 > 0xFFFFFFFFll ? 0xFFFFFFFFull : (uint64_t)d2)) > 10000) ||
+        S->camMoved = (snow_isqrt(d2) > 10000) ||
                       (dyaw > 512);
     }
 
