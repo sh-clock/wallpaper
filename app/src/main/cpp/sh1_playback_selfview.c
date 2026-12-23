@@ -777,7 +777,7 @@ static CamPose playback_step(Playback *P, const CamTrack *tr, double dt,
  * compiles to — Q12(x) = (s32)(x*4096), Q12_ANGLE(deg) = (s32)(deg/360*4096)) */
 #define R2_DT_Q12          136    /* g_DeltaTime @ interval 2: vCount 526 hblanks
                                      * H_BLANKS_Q12_TO_SEC_SCALE(1063) >> 12
-                                     * (game_main.c:289, H_BLANKS_PER_TICK=263) */
+                                     * (game_main.c:287, H_BLANKS_PER_TICK=263) */
 #define R2_HEAD_DIST       737    /* Q12_ANGLE(64.8f): 0.18m head offset       */
 #define R2_HEAD_ANG        1592   /* Q12_ANGLE(140.0f): extraViewMode ON       */
 #define R2_HEAD_Y          286    /* Q12(0.07f): below-head y-down            */
@@ -940,13 +940,13 @@ static int32_t r2_idle_yaw_correct(int32_t delta) {
  * max_spd since spd_lim = dec*|diff| is unbounded.                       */
 static int32_t r2_vel_to_target(int32_t now_spd, int32_t pos, int32_t tgt,
                                 int32_t accel, int32_t max_spd,
-                                int32_t dec_lim_spd) {
+                                int32_t dec_lim_spd, int32_t dtQ12) {
     int32_t pos_diff = tgt - pos;
     int32_t new_spd;
     if (pos_diff >= 0)
-        new_spd = now_spd + R2_MUL(accel, R2_DT_Q12);
+        new_spd = now_spd + R2_MUL(accel, dtQ12);
     else
-        new_spd = now_spd - R2_MUL(accel, R2_DT_Q12);
+        new_spd = now_spd - R2_MUL(accel, dtQ12);
     if (new_spd > max_spd) new_spd = max_spd;
     if (new_spd < -max_spd) new_spd = -max_spd;
     int32_t abs_diff = pos_diff < 0 ? -pos_diff : pos_diff;
@@ -964,9 +964,10 @@ static int32_t r2_vel_to_target(int32_t now_spd, int32_t pos, int32_t tgt,
 /* vwRetNewAngSpdToTargetAng 0x80049464 (angle-space wrapper) */
 static int32_t r2_ang_spd_to_target(int32_t now_spd, int32_t now_ang,
                                     int32_t tgt_ang, int32_t accel,
-                                    int32_t max_spd, int32_t dec_lim_spd) {
+                                    int32_t max_spd, int32_t dec_lim_spd,
+                                    int32_t dtQ12) {
     return r2_vel_to_target(now_spd, 0, R2_ANGNORM(tgt_ang - now_ang),
-                            accel, max_spd, dec_lim_spd);
+                            accel, max_spd, dec_lim_spd, dtQ12);
 }
 
 /* Vc_IsInSelfViewRestrictedZone 0x8008150C — the THR branch (this room) */
@@ -989,19 +990,23 @@ static int r2_in_restricted_zone(const v3 *eye) {
 
 /* one engine tick of the self-view system. body = the track pose this
  * tick (the "Harry" anchor: pos = head, forward = body facing).         */
-static void r2view_tick(R2View *V, const CamPose *body) {
+static void r2view_tick(R2View *V, const CamPose *body, int32_t dtQ12) {
     /* v43 (E18-5): the anchor's chara_mv_spd (engine vcSetSubjChara passes
      * the PLAYER's moveSpeed, vc_util.c:144-147; the PoC anchor is the
      * track pose): the per-tick Q12 displacement rescaled to m/s, tracked
      * EVERY tick so the speed is current when the view engages.
      * V46 (B6-F3): one r2view tick advances the ENGINE clock by
-     * g_DeltaTime = 136 Q12 (R2_DT_Q12; game_main.c:292, 526*1063>>12),
-     * i.e. 4096/136 = 30.1176 ticks/s, NOT 30 — the m/s implied by a
-     * per-tick displacement is dist*4096/136 (the same form the vcam
-     * runtime already uses, sh1_vcam.c:2058 `dist*4096/g_vc_delta_time`);
-     * the old `dist*30` read the speed 0.39% low whenever the anchor
-     * moved (the vcGetUseWatchAndCamMvParam yaw-accel add, vc_main.c:
-     * 2550-2553, ported at the R2_WA_Y blend below).                   */
+     * g_DeltaTime = 136 Q12 on the nominal 1/30 frame (game_main.c:292,
+     * 526*1063>>12) and 273 on the 2-tick V_BLANKS_MAX stall frame (the
+     * W142-B fix: the live caller passes THIS tick's vCount-chain dt, the
+     * same value the chara/border/DMS ticks use; the deterministic
+     * --r2shot path passes the nominal 136). i.e. 4096/136 = 30.1176
+     * ticks/s, NOT 30 — the m/s implied by a per-tick displacement is
+     * dist*4096/dt (the same form the vcam runtime already uses,
+     * sh1_vcam.c:2058 `dist*4096/g_vc_delta_time`); the old `dist*30`
+     * read the speed 0.39% low whenever the anchor moved (the
+     * vcGetUseWatchAndCamMvParam yaw-accel add, vc_main.c:2550-2553,
+     * ported at the R2_WA_Y blend below).                            */
     {
         int32_t hx = R2_Q12((double)body->pos.x),
                 hy = R2_Q12((double)body->pos.y),
@@ -1013,7 +1018,12 @@ static void r2view_tick(R2View *V, const CamPose *body) {
             int32_t dist = (int32_t)llround(sqrt((double)dx * dx +
                                                  (double)dy * dy +
                                                  (double)dz * dz));
-            V->mvSpd = (int32_t)((int64_t)dist * 4096 / R2_DT_Q12);
+            /* the engine gates the whole camera update on g_DeltaTime != 0
+             * (vc_main.c:802); a sub-Q12 boundary step truncates to dtQ12
+             * 0 (DMS_DT_Q12 is (int32_t)(dt*4096)), so keep the previous
+             * speed rather than divide by zero.                       */
+            if (dtQ12 > 0)
+                V->mvSpd = (int32_t)((int64_t)dist * 4096 / dtQ12);
         }
         V->prevHead[0] = hx; V->prevHead[1] = hy; V->prevHead[2] = hz;
         V->hasPrevHead = 1;
@@ -1104,7 +1114,7 @@ static void r2view_tick(R2View *V, const CamPose *body) {
 
     if (V->active) {
         /* vcSelfViewTimer += g_DeltaTime (only while in self view)      */
-        V->selfViewTimer += R2_DT_Q12;
+        V->selfViewTimer += dtQ12;
 
         /* --- ideal camera position (vcMakeIdealCamPosByHeadPos,
          * extraViewMode ON branch; engine y-down +0.07 -> y-up -0.07).
@@ -1255,11 +1265,11 @@ static void r2view_tick(R2View *V, const CamPose *body) {
         int32_t wsX = R2_WS_X_D + R2_MUL(R2_WS_X_SV - R2_WS_X_D, V->effRate);
         int32_t wsY = R2_WS_Y_D + R2_MUL(R2_WS_Y_SV - R2_WS_Y_D, V->effRate);
         V->viewSpdY = r2_ang_spd_to_target(V->viewSpdY, V->viewYaw, tgtYaw,
-                                           waY, wsY, R2_WDEC_Y(waY));
+                                           waY, wsY, R2_WDEC_Y(waY), dtQ12);
         V->viewSpdX = r2_ang_spd_to_target(V->viewSpdX, V->viewPitch, tgtPitch,
-                                           waX, wsX, R2_WDEC_X(waX));
-        V->viewYaw = R2_ANGNORM(V->viewYaw + R2_MUL(V->viewSpdY, R2_DT_Q12));
-        V->viewPitch = R2_ANGNORM(V->viewPitch + R2_MUL(V->viewSpdX, R2_DT_Q12));
+                                           waX, wsX, R2_WDEC_X(waX), dtQ12);
+        V->viewYaw = R2_ANGNORM(V->viewYaw + R2_MUL(V->viewSpdY, dtQ12));
+        V->viewPitch = R2_ANGNORM(V->viewPitch + R2_MUL(V->viewSpdX, dtQ12));
     }
     V->prevHeld = V->held;
 }

@@ -7301,7 +7301,7 @@ int main(int argc, char **argv) {
             Vr.inR = Vr.headYaw > tgtYawQ;
             Vr.inU = Vr.headPitch < tgtPitchQ;
             Vr.inD = Vr.headPitch > tgtPitchQ;
-            r2view_tick(&Vr, &cp);
+            r2view_tick(&Vr, &cp, R2_DT_Q12);
             if (Vr.active || Vr.returning) cp = r2view_pose(&Vr, &cp);
             /* W132-C3: the zone-driven lens flare — the --shot stills loop's
              * own per-tick resolve (the else-if (lensFlareFollowZone) arm

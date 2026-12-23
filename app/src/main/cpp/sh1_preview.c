@@ -272,7 +272,7 @@ static CamPose live_advance(LiveApp *A, double dt) {
          * self-view camera; the env light + snow then anchor to it exactly
          * like the engine (the light follows the active camera). The
          * non-active path is untouched — bit-identical to v22. */
-        r2view_tick(&A->r2, &cp);
+        r2view_tick(&A->r2, &cp, DMS_DT_Q12(stepT));
         if (A->r2.active || A->r2.returning)
             cp = r2view_pose(&A->r2, &cp);
         /* W82: --vcam — ONE vcExecCamera per game tick (the engine's
