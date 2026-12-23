@@ -2358,6 +2358,7 @@ static int run_window_sdl(LiveApp *A, int winW, int winH) {
         sh1_perf_exit();
         if (live_done(A)) {
             sh1_perf_exit();   /* FRAME (the terminal frame) */
+            sh1_perf_frame((now_sec() - t0) * 1000.0);   /* W146: the terminal frame joins the histogram — the benchmark loop's law */
             break;
         }
 
@@ -2628,6 +2629,7 @@ static int run_window_x11(LiveApp *A) {
         sh1_perf_exit();
         if (live_done(A)) {
             sh1_perf_exit();   /* FRAME (the terminal frame) */
+            sh1_perf_frame((now_sec() - t0) * 1000.0);   /* W146: the terminal frame joins the histogram — the benchmark loop's law */
             break;
         }
 
