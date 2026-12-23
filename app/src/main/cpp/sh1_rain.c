@@ -873,10 +873,15 @@ static void snow_init(Snow *S, const Scene *sc, const CamTrack *trk) {
      * The RNG order of the warm-up is UNCHANGED (EnvironmentSet and the
      * case-0 sync consume no draws).
      * v12 VERBATIM (D6/D9): the boot also arms the transition lock
-     * (g_SysWork.field_234A = true, SystemUpdate case 0 line 361) and
-     * leaves the density selector at its BSS value 0 (field_2349 is only
-     * written by a NO_VALUE SystemUpdate or D0B18; 0 and the map0_s00
-     * header value 2 both select density 3). */
+     * (g_SysWork.field_234A = true, SystemUpdate case 0, particle.c:409).
+     * W142 F1: the boot SETS the density selector from the map header —
+     * the boot IS the NO_VALUE SystemUpdate (game_boot.c:291:
+     * g_MapOverlayHdr.weatherParticleSystemUpdate(0, mapOvlId, NO_VALUE)),
+     * whose branch (particle.c:396-400) copies g_MapOverlayHdr.field_17
+     * (map0_s00 header.c:51 = 2) into g_SysWork.field_2349. The old "BSS
+     * 0" provenance was wrong; 0 vs 2 is behaviorally inert (both select
+     * density 3 via (field_2349 == 1) ? 1 : 3, particle.c:696/:1293 —
+     * matching the sh1_snow.c header's density=3 (field_2349=2)). */
     particle_environment_set(S, 2, 1);
     S->weatherSettings = (uint16_t)(S->weatherBits >> 12);
     S->weatherCurrent = S->weatherBits;
@@ -885,7 +890,8 @@ static void snow_init(Snow *S, const Scene *sc, const CamTrack *trk) {
     S->snowTypeEnable = 1;
     S->weatherTick = 0;
     S->transitionLock = 1;      /* field_234A = true at map load      */
-    S->snowDensitySel = 0;      /* g_SysWork.field_2349 (BSS 0)       */
+    S->snowDensitySel = 2;      /* g_SysWork.field_2349 = map header field_17
+                                 * (the boot's NO_VALUE call, game_boot.c:291) */
     S->prevPosY = 0;            /* g_Particle_PrevPosition.vy (BSS 0) */
     snow_reset(S);
 }
