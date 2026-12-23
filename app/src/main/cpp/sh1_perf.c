@@ -131,7 +131,8 @@ void sh1_perf_report(void) {
         printf("[perf] %-12s %10lld %12.1f %10.1f %7.1f%%\n",
                g_perfZone[z].name, g_perfZone[z].calls,
                g_perfZone[z].totalMs, g_perfZone[z].maxMs,
-               wall > 0.0 ? g_perfZone[z].totalMs / wall * 100.0 : 0.0);
+               wall > 0.0 ? g_perfZone[z].totalMs / (wall * 1000.0) * 100.0
+                          : 0.0);
     }
     printf("[perf] wall %.1f ms | frames %lld | avg %.2f ms | max %.1f ms "
            "@frame %lld\n",
