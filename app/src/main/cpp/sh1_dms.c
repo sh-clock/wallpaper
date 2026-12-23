@@ -713,6 +713,7 @@ static int dms_character_transform_get(int32_t posQ12[3], int32_t rotQ12[3],
 #include "sh1_dms_dr_tab.h"
 /* W123/E1: the generated NPC SetState->anim map (gen_npc_state_map.py) */
 #include "sh1_npc_state_map.h"
+#include "sh1_player_state_map.h"   /* W137: Harry's states */
 /* W130: the controller state-map SUPPLEMENT (the generator's three filter
  * gaps — the bare-numeric case label, the numeric anim arg, the non-switch
  * controller; hand-audited against the decomp, gated by tools/tests/
@@ -974,6 +975,10 @@ typedef struct Sh1DmsPlayer {
      * = the active Event_WaitTimer's g_DeltaTimeRaw accumulator
      * (sysStateStepData[1], events_util.c:88-95). msg = the embedded
      * Gfx_MapMsg_Draw state (sh1_mapmsg.c). */
+    /* W137: PLAYER_EXTRA().state as the steps set it and the status it writes
+     * (New: 1 = not written yet, 2 = the idle pose without a blend); an
+     * AnimReset's request; the state his own state machine enters next tick */
+    int      semPlState, semPlStatus, semPlNew, semPlReset, semPlNext;
     int      drvPhase;
     double   phaseWait;
     Sh1MapMsg msg;
@@ -1179,6 +1184,8 @@ static void sh1_dms_player_init(Sh1DmsPlayer *p, double rate) {
     p->semMsgIdx = -1;
     p->semAudioIdx = 0;
     p->semWaitAcc = p->semFadeAcc = p->semCrossAcc = p->semHoldAcc = 0.0;
+    p->semPlState = p->semPlStatus = p->semPlNew = 0;   /* W137: Harry's state (PlayerState_None) */
+    p->semPlReset = p->semPlNext = 0;
     p->semJumpsN = 0;
     p->semAGatesN = 0;
     /* W135-A1: the skip-gate state (the walk's own; the data loads at
@@ -3607,6 +3614,7 @@ int sh1_dms_driver_anim_status(const Sh1DmsPlayer *p, int row) {
  * player instance; sh1_main.c:3956 precedes the anmCharaCount loop).
  * W102: the TABLE file's own map-ANM name/base (the files whose resolved
  * statuses are >= the map range 76; NULL = base-only statuses). */
+static const char *sem_player_map_anm(const Sh1DmsPlayer *p);
 const char *sh1_dms_driver_map_anm(const Sh1DmsPlayer *p, int *baseKf) {
     if (!p->driver) {
         /* W114-R2: the GLB driver's own map-ANM name/base FIRST. */
@@ -3614,14 +3622,15 @@ const char *sh1_dms_driver_map_anm(const Sh1DmsPlayer *p, int *baseKf) {
             if (baseKf) *baseKf = p->glbMapAnmBaseKf;
             return p->glbMapAnmName;
         }
-        if (p->tabIdx >= 0) {
+        if (p->tabIdx >= 0 && k_dmsTabFiles[p->tabIdx].mapAnmName) {
             const Sh1DmsTabFile *tf = &k_dmsTabFiles[p->tabIdx];
-            if (!tf->mapAnmName) { if (baseKf) *baseKf = 0; return NULL; }
             if (baseKf) *baseKf = tf->mapAnmBaseKf;
             return tf->mapAnmName;
         }
-        if (baseKf) *baseKf = 0;
-        return NULL;
+        /* W137: a cutscene without a timer row needs it for its states alone */
+        const char *anm = sem_player_map_anm(p);
+        if (baseKf) *baseKf = anm ? 676 : 0;
+        return anm;
     }
     if (!p->driver->mapAnmName) { if (baseKf) *baseKf = 0; return NULL; }
     if (baseKf) *baseKf = p->driver->mapAnmBaseKf;
@@ -3971,6 +3980,84 @@ static const char *sem_slot_chara(const Sh1DmsPlayer *p, int slot) {
     return p->semSlots[slot][0] ? p->semSlots[slot] : NULL;
 }
 
+/* W137: HARRY'S STATES. A SetState on the player changes PLAYER_EXTRA().state
+ * at its step (Player_AnimStateSet, player.c:597-629); the overlay's
+ * sharedFunc_800CDAA8_0_s02 runs that state's case on the same tick and
+ * writes the status once (k_playerStateMap; -1 = it writes nothing). */
+static int sem_is_drv(const Sh1DmsPlayer *p, const char *name, int fnGroup) {
+    const Sh1SemCDriver *cd = sem_cdrv(p);
+    return cd && fnGroup == p->semFnIdx && !strcmp(name, cd->name);
+}
+
+/* the map ANM his states play, HB_M<map>.ANM (NULL = none of them needs it) */
+static const char *sem_player_map_anm(const Sh1DmsPlayer *p) {
+    for (int i = 0; k_playerStateMap[i].name; i++)
+        if (k_playerStateMap[i].status >= 76 &&
+            sem_is_drv(p, k_playerStateMap[i].name, k_playerStateMap[i].fnGroup))
+            return k_playerStateMap[i].mapAnm;
+    return NULL;
+}
+
+static void sem_player_write(Sh1DmsPlayer *p, int step, int status, int pose) {
+    if (getenv("FOGPOC_CUTTRACE"))
+        printf("[cuttrace] step %d: the player's status %d%s\n", step, status,
+               pose ? " (the idle pose)" : "");
+    p->semPlStatus = status;
+    p->semPlNew = pose ? 2 : 1;
+}
+
+static void sem_player_state(Sh1DmsPlayer *p, int step, int state) {
+    p->semPlState = state;
+    p->semPlReset = p->semPlNext = 0;   /* g_Player_AnimResetRequest = false, :607 */
+    for (int i = 0; k_playerStateMap[i].name; i++)
+        if (k_playerStateMap[i].state == state && k_playerStateMap[i].status >= 0 &&
+            sem_is_drv(p, k_playerStateMap[i].name, k_playerStateMap[i].fnGroup)) {
+            sem_player_write(p, step, k_playerStateMap[i].status, 0);
+            return;
+        }
+}
+
+/* the calls that change his state without a SetState (k_playerControlCalls):
+ * once at the step's entry, or (AnimReset) on every tick of the step. 0 = none */
+static int sem_player_calls(Sh1DmsPlayer *p, int step, int everyTick) {
+    int n = 0;
+    for (int i = 0; k_playerControlCalls[i].name; i++) {
+        const Sh1PlayerCallRow *r = &k_playerControlCalls[i];
+        if (r->step != step || (r->kind == 1) != everyTick || !sem_is_drv(p, r->name, r->fnGroup))
+            continue;
+        n++;
+        if (r->kind == 0) {                /* Player_ControlFreeze, player.c:266 */
+            sem_player_state(p, step, 52);
+        } else if (r->kind == 1) {         /* Player_AnimReset, :631 */
+            p->semPlReset = 1;
+        } else {                           /* Player_ControlUnfreeze, :295-324 */
+            sem_player_state(p, step, 0);
+            sem_player_write(p, step, r->kind == 3 ? 53 : 52, r->kind == 3);
+        }
+    }
+    return n;
+}
+
+/* the player's half of the tick, before the animation update: the status to
+ * write (-1 = none). *steps = 0: no driver semantics, the timer rows stand. */
+int sh1_dms_player_step_status(Sh1DmsPlayer *p, int keyframeIdx, int *steps, int *pose) {
+    *steps = sem_cdrv(p) && (p->semMsgsN > 0 || p->semTimersN > 0 || p->semStatesN > 0);
+    if (!*steps) return -1;
+    if (p->semPlNext && !p->semPlNew) sem_player_state(p, p->semAtStep, p->semPlNext);
+    /* what the running case leaves for the next tick: Player_AnimStateReset
+     * grants a reset (player.h:569), a state may pass itself on */
+    p->semPlNext = p->semPlReset ? 52 : 0;
+    p->semPlReset = 0;
+    for (int i = 0; k_playerStateNext[i].name; i++)
+        if (k_playerStateNext[i].state == p->semPlState && k_playerStateNext[i].keyframe == keyframeIdx &&
+            sem_is_drv(p, k_playerStateNext[i].name, k_playerStateNext[i].fnGroup))
+            p->semPlNext = k_playerStateNext[i].next;
+    if (!p->semPlNew) return -1;
+    *pose = p->semPlNew == 2;
+    p->semPlNew = 0;
+    return p->semPlStatus;
+}
+
 /* the SetState application — the engine's write: Chara_AnimStateSet
  * (chara_util.c:58-66 — the CONTROL state + model.stateStep = 0, the
  * one-shot gate). W127/F5: NPCn resolves through THE SLOT TABLE (the
@@ -4038,17 +4125,7 @@ static void sem_setstate_apply(Sh1DmsPlayer *p, int step, const char *target,
                     "supplement) — the print-only law\n",
                     step, target, charaName, state);
     } else {
-        /* F14's honest note: the PLAYER SetState rows fire at their CASE
-         * steps, but the engine's own player anim-status writes ride the
-         * TIMER-THRESHOLD schedule the drivers' Event_CharaAnimCmdExecute
-         * sites drive (the resolved statuses at the wall moments the
-         * walk's timer law reaches — sh1_dms_driver_anim_state's
-         * last-atQ12<=timer law, the pre-W122 path that still stands
-         * below); the walk prints the case-step site and the anim rows
-         * own the write — a documented divergence, no behavior change
-         * (both fire at the same wall moment for the timer-advance
-         * steps; the class that differs is the msg-gated holds, where
-         * the engine's own SetState ALSO waits for the step). */
+        sem_player_state(p, step, state);   /* W137 */
         if (sh1_dms_step_trace()) printf("[cutscene] step %d: %s SetState %d (Chara_AnimStateSet,"
                " chara_util.c:58-66 — the anim row via the controller)\n",
                step, target, state);
@@ -4128,6 +4205,7 @@ static const Sh1SemLnHook k_semLnHooks[] = {
 static void sem_enter_step(Sh1DmsPlayer *p) {
     int step = p->semStep;
     p->semAtStep = step;   /* W137: this case's body runs now */
+    sem_player_calls(p, step, 1);
     if (step < 0 || step >= SH1_DMS_SEM_STEPS) return;
     if (p->semEntered[step]) return;
     p->semEntered[step] = 1;
@@ -4265,6 +4343,7 @@ static void sem_enter_step(Sh1DmsPlayer *p) {
                          c->vxQ12, c->vyQ12, c->vzQ12);
         }
     }
+    sem_player_calls(p, step, 0);   /* W137 */
     for (int i = 0; i < p->semStatesN; i++) {
         const Sh1DmsSemState *s = &p->semStates[i];
         if (s->fnGroup != fn || s->step != step) continue;
@@ -4543,6 +4622,8 @@ static void sem_end(Sh1DmsPlayer *p) {
     sh1_lightning_reset();
     if (p->ended) return;
     p->ended = 1;
+    if (!sem_player_calls(p, -1, 0) && p->semChain)
+        sem_player_write(p, -1, 53, 1);   /* W137: the finale's wrapper, :5494 */
     /* --- the ordered restore chain (map7_s03_3.c:5493-5522) ---------- */
     /* 1. Player_ControlUnfreeze(true) — :5494 (the false form AMUSE2's
      *     own default runs, map6_s04_2.c:3148) + the state hand-back */
@@ -5247,7 +5328,8 @@ static void sh1_dms_sem_walk(Sh1DmsPlayer *p, double dt) {
         if (aw) {
             int pb = -1;              /* 1 = End, 0 = active, -1 = no chara */
             if (!strcmp(aw->target, "PLAYER")) {
-                pb = sh1_anm_player_playback_end();
+                /* W137: sub-step 0 only sets the state (events_util.c:719-722) */
+                pb = p->semPlNew ? 0 : sh1_anm_player_playback_end();
             } else if (!strncmp(aw->target, "NPC", 3)) {
                 const char *chara = sem_slot_chara(
                     p, atoi(aw->target + 3));
@@ -5480,10 +5562,8 @@ static void sh1_dms_player_step(Sh1DmsPlayer *p, double dt) {
      * W122 fields (msgs/charaStates/timerSteps/...), the walk OWNS the
      * step machine + the timer + the `ended` flag (the engine's own
      * switch replay, message-gated — the audioCmds dialogue fires on each
-     * message Finish). The anim-status rows (the map-ANM writes — the
-     * timer-driven anims[] + the NPC rows) keep firing below UNCHANGED
-     * (their own timer-driven law: the statuses resolve at the same wall
-     * moments the walk's timer law reaches). The old timer-row walks
+     * message Finish). The walk fires the anim statuses at their steps too
+     * (sem_setstate_apply). The old timer-row walks
      * (the compiled driver / the GLB rows / the generated tables) stand
      * down — they are the no-semantics fallback. */
     int semWalk = (p->semMsgsN > 0 || p->semTimersN > 0 ||
