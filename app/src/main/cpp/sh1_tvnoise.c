@@ -5,7 +5,7 @@
 /* D_800DB874 were decoded VERBATIM from the compiled overlay            */
 /* VIN/MAP4_S03.BIN (load base g_OvlDynamic = 0x800C9578) — emitted as   */
 /* _TV_PAINT_SCREENS/_TV_PAINT_STYLES + the SH1X.tvPaint block          */
-/* (tools/ipd2gltf.py:457-496, _tv_paint_extras :750). The paint itself */
+/* (tools/ipd2gltf.py:485-514, _tv_paint_extras :768). The paint itself */
 /* is sh_tvpaint_collect (src/sh1_water.c — func_800D88C8: the GTE       */
 /* corner projections, the cross-wired corner pairs func_800D761C, the */
 /* 188/164/(pad&0xB) flicker, the LCG UV windows) sampling TV1/2/3.TIM  */
@@ -18,7 +18,8 @@
 /* per-state sub-walks (func_800D78F4:608-678 state 1, func_800D7AE0:   */
 /* 681-827 state 2, func_800D7F1C:830-958 state 3) and the duration/UV  */
 /* helpers (func_800D81FC/8230/826C/8354/84C0/85E4/8620/87AC/8874:     */
-/* 833-1230), for ONE tracked screen — the REF_NEAR near screen         */
+/* 964-1251), for the ALL-TEN-SCREEN master/channel machine + the      */
+/* tracked screen's quad paint — the REF_NEAR near screen              */
 /* (field_8[9], the D_800DB7D4-bound 3x3-subdivided one,                */
 /* func_800D7548:472).                                                  */
 /*                                                                      */
@@ -31,7 +32,7 @@
 /* and tvSlot cycles the TIM-slot index (the TV1/2/3.TIM slot->TIM      */
 /* binding itself is part of the blocked D_800DB874 data). The engine   */
 /* interleaves 10 screens (each painting 3 LCG draws per frame,        */
-/* func_800D88C8:1273-1276); this port draws the tracked screen's own   */
+/* func_800D88C8:1285-1287, re-lined); this port draws the tracked    */
 /* 3 paint-mirror LCG advances per tick so the single-screen sequence  */
 /* stays engine-shaped.                                                 */
 /* ==================================================================== */
@@ -53,7 +54,7 @@ static int sh_tv_lcg(Sh1xPropAnim *a, int dtRaw) {
     return (int)((unsigned short)a->lcgS1 & 0x7FFF);
 }
 
-/* func_800D81FC — the blank/off slot (map4_s03.c:833-843) */
+/* func_800D81FC — the blank/off slot (map4_s03.c:964-976) */
 static int sh_tv_81FC(Sh1xPropAnim *a, int si, int arg1, int dtRaw) {
     (void)dtRaw;
     if (a->tvTimer[si] == 0) a->tvDur[si] = arg1;
@@ -61,7 +62,7 @@ static int sh_tv_81FC(Sh1xPropAnim *a, int si, int arg1, int dtRaw) {
     return a->tvTimer[si] >= a->tvDur[si];
 }
 
-/* func_800D8230 — the picture-segment slot (map4_s03.c:845-858) */
+/* func_800D8230 — the picture-segment slot (map4_s03.c:978-990) */
 static int sh_tv_8230(Sh1xPropAnim *a, int si, int arg1, int arg2, int dtRaw) {
     (void)dtRaw;
     if (a->tvTimer[si] == 0) a->tvDur[si] = arg2;
@@ -70,7 +71,7 @@ static int sh_tv_8230(Sh1xPropAnim *a, int si, int arg1, int arg2, int dtRaw) {
 }
 
 /* func_800D826C — the static-noise slot with the v-offset ramp
- * (map4_s03.c:860-1003)                                                       */
+ * (map4_s03.c:992-1027)                                                       */
 static int sh_tv_826C(Sh1xPropAnim *a, int si, int arg1, int arg2, int dtRaw) {
     (void)dtRaw;
     if (a->tvTimer[si] == 0) a->tvDur[si] = arg2;
@@ -92,7 +93,7 @@ static int sh_tv_826C(Sh1xPropAnim *a, int si, int arg1, int arg2, int dtRaw) {
     return a->tvTimer[si] >= a->tvDur[si];
 }
 
-/* func_800D8354 — the signal-search segment (map4_s03.c:1005-1058)     */
+/* func_800D8354 — the signal-search segment (map4_s03.c:1029-1099)     */
 static int sh_tv_8354(Sh1xPropAnim *a, int si, int arg1, int arg2, int dtRaw) {
     int var_t0, sp10[4], var_v1, temp_a0;
     if (arg1 != 0) var_t0 = 1;
@@ -122,7 +123,7 @@ static int sh_tv_8354(Sh1xPropAnim *a, int si, int arg1, int arg2, int dtRaw) {
     return a->tvTimer[si] >= arg2;
 }
 
-/* func_800D84C0 — the rolling-brightness segment (map4_s03.c:1060-1130) */
+/* func_800D84C0 — the rolling-brightness segment (map4_s03.c:1101-1131) */
 static int sh_tv_84C0(Sh1xPropAnim *a, int si, int arg1, int arg2, int dtRaw) {
     if (a->tvTimer[si] == 0) a->tvDur[si] = arg2;
     a->tvU[si] = 0;
@@ -142,7 +143,7 @@ static int sh_tv_84C0(Sh1xPropAnim *a, int si, int arg1, int arg2, int dtRaw) {
     return !(a->tvTimer[si] < a->tvDur[si]);
 }
 
-/* func_800D85E4 — the blank hold slot 15 (map4_s03.c:1132-1144)        */
+/* func_800D85E4 — the blank hold slot 15 (map4_s03.c:1133-1145)        */
 static int sh_tv_85E4(Sh1xPropAnim *a, int si, int arg1, int dtRaw) {
     (void)dtRaw;
     if (a->tvTimer[si] == 0) a->tvDur[si] = arg1;
@@ -150,14 +151,14 @@ static int sh_tv_85E4(Sh1xPropAnim *a, int si, int arg1, int dtRaw) {
     return a->tvTimer[si] >= a->tvDur[si];
 }
 
-/* func_800D8874 — the pattern-change interval (map4_s03.c:1218-1230):
+/* func_800D8874 — the pattern-change interval (map4_s03.c:1242-1251):
  * Q12_MULT_PRECISE(Q12(0.5), Q12_FRACT(lcg)) + Q12(1.0) = 1.0..1.5 s   */
 static int sh_tv_8874(Sh1xPropAnim *a, int si, int dtRaw) {
     int temp2 = sh_tv_lcg(a, dtRaw) & 0xFFF;      /* Q12_FRACT */
     return fx_q12_mul(2048, temp2) + 4096;
 }
 
-/* func_800D87AC — the picture-pattern random walk (map4_s03.c:1188-1216) */
+/* func_800D87AC — the picture-pattern random walk (map4_s03.c:1197-1240) */
 static int sh_tv_87AC(Sh1xPropAnim *a, int si, int dtRaw) {
     int cond = 0, temp;
     if (a->tvTimer[si] == 0) {
@@ -178,7 +179,7 @@ static int sh_tv_87AC(Sh1xPropAnim *a, int si, int dtRaw) {
     return a->tvPat[si];
 }
 
-/* func_800D8620 — the wobble/picture slots (map4_s03.c:1146-1186)      */
+/* func_800D8620 — the wobble/picture slots (map4_s03.c:1147-1195)      */
 static int sh_tv_8620(Sh1xPropAnim *a, int si, int arg1, int arg2, int dtRaw) {
     if (a->tvTimer[si] == 0) a->tvDur[si] = arg2;
     if (arg1 == -1 /* NO_VALUE */) arg1 = sh_tv_87AC(a, si, dtRaw);
@@ -209,7 +210,7 @@ static int sh_tv_8620(Sh1xPropAnim *a, int si, int arg1, int arg2, int dtRaw) {
 }
 
 /* D_800CACA8 — the state-1 attract-sequence durations per screen
- * (map4_s03.c:601-609; the tracked near screen is index 9 = 0x4CC)     */
+ * (map4_s03.c:603-614; the tracked near screen is index 9 = 0x4CC)     */
 static const int sh_tv_caca8[10] = {
     0x00000B33, 0x00001E66, 0x00001999, 0x00001B33, 0x00002333,
     0x00000E66, 0x00001E66, 0x00001800, 0x00001CCC, 0x000004CC,
@@ -404,7 +405,7 @@ static void sh1x_waterfall_tick(Sh1x *sx, const CamPose *cam,
                     idxX, idxZ, gateX, gateZ, inChunk, a->gated,
                     a->seeded, a->wfDrops);
         if (!inChunk || a->gated) {
-            /* the despawn (water.c:94-107 / map1_s02.c:1560-1563)      */
+            /* the despawn (water.c:94-107 / map1_s02.c:1550-1557)      */
             if (a->seeded) {
                 for (int q = 0; q < 16; q++) a->wfAlive[q] = 0;
                 a->seeded = 0;
@@ -539,7 +540,7 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
             if (a->driver == 11)
                 g_sh1xLightFlicker = 1.0f;  /* fresh: Q12(1.0) identity */
             /* v32 (S18): the waterfall despawns when the gate closes
-             * (map1_s02.c:1560-1563 — leaving chunk (-1,-2) runs
+             * (map1_s02.c:1550-1557 — leaving chunk (-1,-2) runs
              * sharedFunc_800CBD58_1_s02; the tick's gate-continue skips
              * gated anims, so the clear lives HERE) */
             if (a->driver == 22 && a->seeded) {
@@ -740,7 +741,7 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
                     * one discrete step per 30Hz frame; the fall velocity
                     * D_800E9ED0 += g_GravitySpeed (= Q12_MULT(vCount,
                     * 10419) = 1337 raw at the 30Hz tick, vCount 526 —
-                    * game_main.c:295; v27.2 (B-5): was 10419 = 7.8x),
+                    * game_main.c:294; v27.2 (B-5): was 10419 = 7.8x),
                     * clamped Q12(5.0)=20480; PER-INSTANCE scatter
                     * (map7_s02_2.c:1179-1180): vy += Q12_MULT_PRECISE(dt,
                     * vel + FP_FROM(amp[i]*sin(ang[i]),12)); vz +=
@@ -879,7 +880,7 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
                     * above for the full citations). v36: ALL TEN SCREENS
                     * tick (func_800D7718's loop map4_s03.c:554-558), each
                     * drawing its 3 paint LCG values per frame
-                    * (temp_s6/spB0/temp_s4, map4_s03.c:1284-1286) in loop
+                    * (temp_s6/spB0/temp_s4, map4_s03.c:1285-1287) in loop
                     * order — the shared LCG stream (D_800DB914/918) is
                     * consumed exactly at the engine's per-screen rate.
                     * The SCREEN QUAD PAINT itself is sh_tv_paint (below). */
@@ -913,7 +914,7 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
                 }
                 /* the paint LCG draws: func_800D88C8 draws 3 LCG values
                  * per screen per frame (temp_s6 / spB0 / temp_s4,
-                 * map4_s03.c:1284-1286) — the u0 draw, the u1 draw and the
+                 * map4_s03.c:1285-1287) — the u0 draw, the u1 draw and the
                  * v0 draw, in the engine's own evaluation order; the
                  * values are STORED (tvR1/R2/R3) for the render pass's
                  * UV windows (sh_tvpaint_collect).                        */
