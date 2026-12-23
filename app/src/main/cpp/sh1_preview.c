@@ -131,9 +131,9 @@ typedef enum {
  * oscillation, not motion crawl).
  *
  * THE ENGINE NEVER DOES THIS. The in-game MainLoop iteration is ONE game
- * tick: GameState_InGame_Update (game_sys_states.c:93) sets
+ * tick: GameState_InGame_Update (game_sys_states.c:90) sets
  * g_IntervalVBlanks = 2 -> the loop waits 2 VBlanks per tick (30 fps
- * in-game; menus use the screen_data.c:71 default of 1 = 60 fps), and
+ * in-game; menus use the screen/data.c:67 default of 1 = 60 fps), and
  * per iteration the state update (vcMoveAndSetCamera -> camera,
  * Gfx_EffectsUpdate -> Gfx_FlashlightPositionUpdate -> light pose,
  * particleSystemUpdate -> snow) and the OT build + GsDrawOt ALL run once,
@@ -148,7 +148,7 @@ typedef enum {
  * LAST tick state (byte-identical duplication at 60 fps: F(2k)==F(2k+1)),
  * exactly the real game's 30 fps content on a 60 Hz display. The pending
  * accumulator is capped at 2 ticks (the engine's V_BLANKS_MAX = 4
- * catch-up clamp, game_main.c:280-282).
+ * catch-up clamp, game_main.c:284 — the define is :136).
  * v22: the DEFAULT presentation is now the authentic 30 fps cadence
  * (maxFps=30 — one present per tick, the engine's own rate); --fps 60
  * selects the 60 Hz display-duplicate model described above.             */
@@ -312,7 +312,7 @@ static CamPose live_advance(LiveApp *A, double dt) {
         A->R.snow = A->snow.enabled ? &A->snow : NULL;
         /* W77: the fire family ticks on the same whole-tick grid (the
          * engine's func_8005E89C runs once per game frame alongside the
-         * weather particle update, game_sys_states.c:171/184) */
+         * weather particle update, game_sys_states.c:168/184) */
         if (A->fire.enabled) {
             if (stall) fire_sync_live_stall(&A->fire, A->play.t);
             else       fire_sync_live(&A->fire, A->play.t);
