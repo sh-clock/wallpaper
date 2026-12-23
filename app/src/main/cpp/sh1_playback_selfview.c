@@ -1018,7 +1018,12 @@ static void r2view_tick(R2View *V, const CamPose *body, int32_t dtQ12) {
             int32_t dist = (int32_t)llround(sqrt((double)dx * dx +
                                                  (double)dy * dy +
                                                  (double)dz * dz));
-            V->mvSpd = (int32_t)((int64_t)dist * 4096 / dtQ12);
+            /* the engine gates the whole camera update on g_DeltaTime != 0
+             * (vc_main.c:802); a sub-Q12 boundary step truncates to dtQ12
+             * 0 (DMS_DT_Q12 is (int32_t)(dt*4096)), so keep the previous
+             * speed rather than divide by zero.                       */
+            if (dtQ12 > 0)
+                V->mvSpd = (int32_t)((int64_t)dist * 4096 / dtQ12);
         }
         V->prevHead[0] = hx; V->prevHead[1] = hy; V->prevHead[2] = hz;
         V->hasPrevHead = 1;
