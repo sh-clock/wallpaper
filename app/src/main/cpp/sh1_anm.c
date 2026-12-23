@@ -3776,7 +3776,8 @@ void sh1_anm_npc_set_status(const char *charaName, int packedStatus) {
 /*     otherwise    -> Invalid                                        */
 /* Anim_DurationGet (anim.c:213-221): the constant duration, or the     */
 /* variable duration when the row flags it. Returns 1 = End, 0 =        */
-/* Active/Blend, -1 = Invalid (no chara / no table / status past it).   */
+/* Active, -2 = Blend, -1 = Invalid (no chara / no table / status      */
+/* past it) — the e_AnimPlaybackState values (anim.h:20-23).           */
 /* ==================================================================== */
 static int anm_playback_state_of(const AnmModel *model,
                                   const AnmInfo *infos, int infoCount) {
@@ -3792,11 +3793,12 @@ static int anm_playback_state_of(const AnmModel *model,
             return (kf == info->endKeyframeIdx) ? 1 : 0;
         return (kf == info->startKeyframeIdx) ? 1 : 0;
     }
-    if (info->playbackFunc == anm_play_loop) return 0;   /* PlayLoop: never End (the engine loop class)
-     * W127/F8 note: the PoC AnmInfo table has no BlendLinear playback twin
-     * (the blend class is the player two-pass, anm_player_two_pass) - the
-     * honest mapping: loop -> not-End, anything else -> Invalid. */
-    return -1;                                             /* Invalid */
+    if (info->playbackFunc == anm_blend_linear)
+        return -2;   /* AnimPlaybackState_Blend (chara_util.c:211-214) */
+    return -1;      /* PlayLoop/BlendEaseOut/other -> Invalid
+                     * (chara_util.c:214 — the engine never returns Active
+                     * for a loop; the old PoC returned 0 here and made an
+                     * AwaitAnimEnd wait on a loop that never reaches End) */
 }
 
 int sh1_anm_player_playback_end(void) {
