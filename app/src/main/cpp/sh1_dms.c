@@ -6243,13 +6243,28 @@ int sh1_dms_light_sample(const Sh1DmsPlayer *p, int32_t posQ12[3],
     return have;
 }
 
-/* the aim math's magnitude term — Math_Vector2MagCalcSafeQ6 (the decomp's
- * safe 2D magnitude the drivers pass the XZ delta through; the Q6-safe
- * form's overflow guard only matters at the engine's 2^25 headroom, far
- * beyond any cutscene light pair — the plain integer form is used here,
- * documented at the caller) */
+/* the aim math's magnitude term — Math_Vector2MagCalcSafeQ6 VERBATIM
+ * (math.h:184-185): Q6_TO_Q12(SquareRoot0(SQUARE(Q12_TO_Q6(x)) +
+ * SQUARE(Q12_TO_Q6(z)))) — Q12_TO_Q6 is >>6 (fixed_point.h:391-392),
+ * SQUARE is (x)*(x) (arithmetic.h:9-10), SquareRoot0 is the GTE floor
+ * sqrt on u32 (libgte.h:429; the vc_sqrt0 idiom, sh1_vcam.c:175-181),
+ * Q6_TO_Q12 is <<6 (fixed_point.h:343-344). The products/sum are
+ * computed in uint32 to spell the engine's s32 wrap without UB (the
+ * DMS_S32_ADD idiom above); on the rip the Q6 square-sum peaks at
+ * 710573 (AMUSE2 keyframe deltas; <2^31 even under the Ending-state
+ * <2x extrapolation), so no wrap is reachable there. The old
+ * double-sqrt+0.5 form rounded the FULL-precision magnitude and
+ * differed from the engine on 87.9% of sampled LIGHT/L_IN pairs
+ * (pitch up to 22 Q12 units = 1.93 deg) — measured by the
+ * dms_light_aim harness (harnesses repo), 202795 pairs over the
+ * 25 rip DMS files carrying the pair. */
 static int32_t dms_vec2_mag(int32_t x, int32_t z) {
-    return (int32_t)(sqrt((double)x * (double)x + (double)z * (double)z) + 0.5);
+    uint32_t a = (uint32_t)(x >> 6), b = (uint32_t)(z >> 6);
+    uint32_t s = a * a + b * b;
+    uint32_t r = (uint32_t)sqrt((double)s);
+    while (r > 0 && (uint64_t)r * (uint64_t)r > (uint64_t)s) r--;
+    while ((uint64_t)(r + 1) * (uint64_t)(r + 1) <= (uint64_t)s) r++;
+    return (int32_t)(r << 6);
 }
 
 /** The VERBATIM light aim from the LIGH/L_IN pair (map7_s01_2.c:450-454):
