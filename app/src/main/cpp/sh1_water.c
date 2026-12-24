@@ -2858,8 +2858,11 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
             float wy = S->datumM - sh_particle_pos_q8_snap((float)(p->pos[1])) * (1.0f / 4096.0f);
             float wz = sh_particle_pos_q8_snap((float)(S->boxZ + p->pos[2])) * (1.0f / 4096.0f);
             /* W80-a3: the flake center — the console's own rtps
-             * (particle.c:2024-2032: gte_ldv0(Q12_TO_Q8(p)), gte_rtps,
-             * gte_stsxy, gte_stszotz) with the world view matrix
+             * (particle.c:2562-2588 — Particle_SnowDraw's GTE chain:
+             * Q12_TO_Q8(pos), gte_ldv0, gte_rtps, gte_stsxy,
+             * gte_stszotz; W142: re-pointed from 2024-2032, which is the
+             * identical chain inside func_800CD8E8, the FIRE-family draw)
+             * with the world view matrix
              * (particle.c:879-885): the integer SXY2 center-relative +
              * the Q8 SZ3; NO cw/depth guard (the engine has none — the
              * zHalf bucket cull below is its own test; a behind-camera
@@ -2917,7 +2920,7 @@ static void render_frame(Frame *fb, const Renderer *R, const CamPose *cam) {
             } else {
                 /* particle.c:2594-2599 — the colored path verbatim: full
                  * SnowColor r/g/b, no fog term. SNOW_PRIM_BASE fallback =
-                 * MAP_EFFECTS_INFOS[1].field_21 {48,48,48} (all-equal —
+                 * WORLD_ENV_PRESETS[1].snowColor {48,48,48} (all-equal —
                  * the no-env boot is gray either way).                    */
                 const uint8_t *snowCol = R->env ? sh_env_snow_base(R->env)
                                                : NULL;
