@@ -408,6 +408,17 @@ static void acid_spray_advance(Acid *A, int idx, int32_t dt) {
  * BEFORE func_8005E89C on the same frame), then the per-slot dispatch
  * (func_8005E89C's loop order, buffer index 0..count-1) */
 static void acid_tick(Acid *A, int32_t dt) {
+    /* the collect's c == 0 verdict retires BEFORE the throw event: the
+     * engine's field_A = 0 latch (acid.c:134-137) lands mid-dispatch of
+     * frame N, and Game_NpcUpdate's frame N+1 throw (which runs BEFORE
+     * func_8005E89C, game_sys_states.c:183-184) may reuse the slot the
+     * same frame — FreeSlotGet reads field_A == 0 (env_effects.c:364) */
+    for (int i = 0; i < A->count; i++) {
+        if (A->p[i].killNext) {
+            A->p[i].type = 0;
+            A->p[i].killNext = 0;
+        }
+    }
     if (A->throwTick >= 0) {
         /* the staged throw(s): once at throwTick, then every everyTicks */
         int fireAt = A->throwTick + (A->everyTicks > 0 ? A->throwsDone * A->everyTicks : 0);
@@ -421,11 +432,6 @@ static void acid_tick(Acid *A, int32_t dt) {
         AcidPart *p = &A->p[i];
         p->draw = 0;
         if (p->type == 0) continue;
-        if (p->killNext) {                        /* the collect's c == 0 verdict */
-            p->type = 0;
-            p->killNext = 0;
-            continue;
-        }
         if (p->type == ACID_TYPE) acid_stream_advance(A, i, dt);
         else                      acid_spray_advance(A, i, dt);
         if (p->type != 0) live++;
