@@ -833,6 +833,10 @@ void sh1_bgm_crossfade_begin(void);
 void sh1_bgm_new_song_now(void);
 /* W135-A7: the SD_Call(23) fade-to-silence law (sh1_bgm.c) */
 void sh1_bgm_fade_to_silence(void);
+/* W149: the XA voice-line duck — sd_call.c:861-866 (the line started, the
+ * BGM master target 24/40) / :1128-1133 (the XA stop cleanup, back to
+ * 40/40). Guarded inside sh1_bgm.c by the engine's own bgmFadeSpeed. */
+void sh1_bgm_xa_duck(int on);
 const char *sh1_bgm_track(void);
 void sh1_audio_beep_start(double seconds);
 
@@ -4277,6 +4281,14 @@ int sh1_audio_dialogue_xa_fire(int sfxId) {
         }
     }
     Sh1AudioVoice *v = &g_voices[vi];
+    /* W149: THE VOICE-LINE DUCK — Sd_XaAudioPlay's XaLoadState_Initialize
+     * drops the BGM master target to 24 of the 0..40 scale for the life
+     * of the line (sd_call.c:861-866; the gate there is `bgmFadeSpeed ==
+     * 0`, honoured inside sh1_bgm_xa_duck). The engine reaches this arm
+     * only for a line with a real XA row (`xaFileIdx != 0`,
+     * sd_call.c:832) — i.e. exactly the payload-bound path above; the
+     * data-only early return stays silent, as the engine does.        */
+    sh1_bgm_xa_duck(1);
     v->counter = 0;                            /* the SPU key-on reset */
     v->playing = 1;                             /* (spu.cpp:975)         */
     sh1_adsr_key_on(&v->adsr);                  /* Attack from 0 (:986) */
@@ -4297,6 +4309,12 @@ int sh1_audio_dialogue_xa_fire(int sfxId) {
 /* the page-advance STOP — SD_Call(19) (map_msg.c:236/:178): the XA stop
  * task releases the CURRENT dialogue line before the next fires        */
 void sh1_audio_dialogue_xa_stop(void) {
+    /* W149: the XA stop task's CLEANUP state restores the BGM master to
+     * 40/40 when no SD fade is in flight (sd_call.c:1128-1133). The
+     * port's stop is synchronous, so the cleanup lands here (the
+     * engine's FadeOut -> Mute -> PauseDisc -> Cleanup states collapse
+     * to this one call — the established W122 collapse).              */
+    sh1_bgm_xa_duck(0);
     g_dlgStreamLeft = -1.0;
     for (int i = 0; i < g_dlgBindCount; i++) {
         int vi = g_dlgBind[i].voiceIdx;

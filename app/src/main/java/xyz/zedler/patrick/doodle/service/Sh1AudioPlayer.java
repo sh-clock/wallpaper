@@ -1060,6 +1060,14 @@ final class Sh1AudioPlayer {
        * — flush it too: the new start silences the old outright. */
       stopBgmLocked();
       finishBgmFadeLocked();
+      /* W149: a new song resets BOTH master variables to 40/40 —
+       * func_80046A70 (sd_call.c:726-727), clearing any prior duck. */
+      sBgmDuckTarget = BGM_VOL_FULL;
+      sBgmDuckSet = BGM_VOL_FULL;
+      sBgmDuckPassPosted = false;
+      if (sBgmHandler != null) {
+        sBgmHandler.removeCallbacks(sBgmDuckPass);
+      }
       long now = SystemClock.uptimeMillis();
       song.wallBase = now;
       song.songBase = 0.0;
@@ -1089,6 +1097,115 @@ final class Sh1AudioPlayer {
    *  game_sys_states.c:90), so the engine's 10 updates take 0.333 s. */
   private static final double BGM_STOP_RATE_PER_S = 3.0; // 4/40 * 30 Hz
   private static final long BGM_STOP_FADE_MS = 30L;
+
+  /** W149: the XA voice-line BGM duck — gSDVolConfig.volumeBgm /
+   *  volumeBgmToSet on the engine's own 0..40 scale (sd_call.c:375-376).
+   *  Sd_XaAudioPlay's XaLoadState_Initialize drops the BGM master target
+   *  to 24 while a line streams (sd_call.c:861-866); Sd_XaAudioStop's
+   *  Cleanup restores 40 when the line ends (sd_call.c:1128-1133). The
+   *  smoothed value moves ONE whole unit per 30 Hz task update with
+   *  VOL_EPSILON = Q7(1/64) = 2 units of the 0..40 scale (sd_call.c:1688,
+   *  :1764-1781), guarded by the SD fade variable (bgmFadeSpeed == 0,
+   *  sd_call.c:863/:1130 — Java's sBgmFading owns the ramp while armed).
+   *  A new song resets BOTH to 40 (sd_call.c:726-727). */
+  private static final int BGM_VOL_FULL = 40;
+  private static final int BGM_VOL_XA = 24;
+  private static final int BGM_VOL_EPS = 2;
+  private static final long BGM_DUCK_STEP_MS = 33L; /* 30 Hz task update */
+  private static int sBgmDuckTarget = BGM_VOL_FULL; /* volumeBgm */
+  private static int sBgmDuckSet = BGM_VOL_FULL;    /* volumeBgmToSet */
+  private static boolean sBgmDuckPassPosted = false;
+  private static final Runnable sBgmDuckPass = new Runnable() {
+    @Override
+    public void run() {
+      bgmDuckPassStep();
+    }
+  };
+
+  /** the W149 BGM master factor (volumeBgmToSet / 40), multiplied on
+   *  EVERY BGM voice on top of the layer/slot gains (sd_call.c:804) */
+  private static double bgmDuckMaster() {
+    return (double) sBgmDuckSet / (double) BGM_VOL_FULL;
+  }
+
+  /** the W149 duck's two arms (sd_call.c:861-866 / :1128-1133). The
+   *  engine reaches the duck arm only for a line with a real XA row;
+   *  the guard is the SD fade variable (Java's in-flight stop fade). */
+  private static void bgmDuckSetLocked(int target) {
+    if (sBgmFading != null) {
+      return;               /* bgmFadeSpeed != 0: the fade owns the master */
+    }
+    sBgmDuckTarget = target;
+    if (sBgmDuckSet != sBgmDuckTarget && !sBgmDuckPassPosted) {
+      Handler handler = sBgmHandler;
+      if (handler != null) {
+        sBgmDuckPassPosted = true;
+        handler.removeCallbacks(sBgmDuckPass);
+        handler.postDelayed(sBgmDuckPass, BGM_DUCK_STEP_MS);
+      }
+    }
+  }
+
+  /** one 30 Hz task update of the volumeBgm -> volumeBgmToSet smoothing
+   *  (sd_call.c:1764-1781): a whole unit toward the target, snapping
+   *  under VOL_EPSILON, then live re-apply on every BGM track. 40 -> 24
+   *  lands on the 15th update (40-15 = 25, |25-24| = 1 < 2 -> snap 24). */
+  private static void bgmDuckPassStep() {
+    synchronized (sBgmLock) {
+      sBgmDuckPassPosted = false;
+      if (sBgmFading != null) {
+        return;             /* the fade branch owns the master */
+      }
+      if (sBgmDuckSet != sBgmDuckTarget) {
+        if (sBgmDuckSet < sBgmDuckTarget) {
+          sBgmDuckSet++;
+          if (sBgmDuckTarget - sBgmDuckSet < BGM_VOL_EPS) {
+            sBgmDuckSet = sBgmDuckTarget;
+          }
+        } else {
+          sBgmDuckSet--;
+          if (sBgmDuckSet - sBgmDuckTarget < BGM_VOL_EPS) {
+            sBgmDuckSet = sBgmDuckTarget;
+          }
+        }
+        bgmApplyDuckLocked();
+      }
+      if (sBgmDuckSet != sBgmDuckTarget && !sBgmDuckPassPosted) {
+        Handler handler = sBgmHandler;
+        if (handler != null) {
+          sBgmDuckPassPosted = true;
+          handler.postDelayed(sBgmDuckPass, BGM_DUCK_STEP_MS);
+        }
+      }
+    }
+  }
+
+  /** live re-apply of the W149 master to every BGM track (the C's
+   *  Sd_BgmVolumeSet per task update, sd_call.c:1765-1781) */
+  private static void bgmApplyDuckLocked() {
+    BgmSong song = sBgm;
+    if (song != null) {
+      for (int p = 0; p < song.pool.size(); p++) {
+        BgmTrack tone = song.pool.get(p);
+        try {
+          tone.track.setVolume((float) (tone.lastGain * sMasterVol
+              * bgmVoiceLayerGainLocked(song, tone.lastChannel)));
+        } catch (IllegalStateException ignored) {
+        }
+      }
+    }
+    BgmSong fading = sBgmFading;
+    if (fading != null) {
+      for (int p = 0; p < fading.pool.size(); p++) {
+        BgmTrack tone = fading.pool.get(p);
+        try {
+          tone.track.setVolume((float) (tone.lastGain * sMasterVol
+              * bgmDuckMaster() * bgmSlotLayerLocked(fading, tone.lastChannel)));
+        } catch (IllegalStateException ignored) {
+        }
+      }
+    }
+  }
   private static BgmSong sBgmFading = null;
   private static double sBgmFadeMaster0 = 0.0;
   private static long sBgmFadeStartMs = 0L;
@@ -1274,7 +1391,10 @@ final class Sh1AudioPlayer {
    *  and the master-volume re-apply multiply in (read at the call's own
    *  moment: the fire moment / the re-apply moment — the fade is live) */
   private static double bgmVoiceLayerGainLocked(BgmSong song, int channel) {
-    return bgmMasterLayerLocked(song) * bgmSlotLayerLocked(song, channel);
+    /* W149: the XA voice-line duck (volumeBgmToSet / 40) multiplies the
+     * whole BGM on top of the layer/slot gains (sd_call.c:804/:1765-1781) */
+    return bgmMasterLayerLocked(song) * bgmSlotLayerLocked(song, channel)
+        * bgmDuckMaster();
   }
 
   /** an event's wall-moment posting — the runnable fires at the exact
@@ -1571,7 +1691,9 @@ final class Sh1AudioPlayer {
      * (the C mixer applies g_masterVol after the sum, sh1_audio.c:2769),
      * and the ramped master REPLACES the layer master while stopping
      * (sh1_bgm.c:689) — the slot factor still rides (bgm_layer_factor) */
-    sBgmFadeMaster0 = Math.max(bgmMasterLayerLocked(song), 0.0);
+    /* W149: the fade decrements the CURRENT master, duck included
+     * (sd_call.c:1750) */
+    sBgmFadeMaster0 = Math.max(bgmMasterLayerLocked(song) * bgmDuckMaster(), 0.0);
     sBgmFadeStartMs = SystemClock.elapsedRealtime();
     if (sBgmFadeMaster0 <= 0.0 || sBgmHandler == null) {
       finishBgmFadeLocked();   /* a silent master (or no looper yet): the hard form */
@@ -1671,13 +1793,15 @@ final class Sh1AudioPlayer {
     final int sfxId;
     final double at;       /* the DMS timeline second (diagnostics) */
     final AudioTrack track;
+    final int frames;      /* one-shot length, for the W149 stream-end */
     boolean played;        /* the observed flip consumed */
 
-    XaLine(int index, int sfxId, double at, AudioTrack track) {
+    XaLine(int index, int sfxId, double at, AudioTrack track, int frames) {
       this.index = index;
       this.sfxId = sfxId;
       this.at = at;
       this.track = track;
+      this.frames = frames;
     }
   }
 
@@ -1775,8 +1899,14 @@ final class Sh1AudioPlayer {
         }
         AudioTrack track = buildVoice(voiceIdx, builtGains);
         if (track != null) {
+          int frames = 0;
+          try {
+            frames = new JSONObject(Sh1Native.nativeAudioVoiceGet(voiceIdx))
+                .optInt("frames", 0);
+          } catch (Throwable ignored) {
+          }
           built.add(track);
-          lines.add(new XaLine(i, sfxId, r[0], track));
+          lines.add(new XaLine(i, sfxId, r[0], track, frames));
         }
       }
       if (dataOnly > 0) {
@@ -1893,6 +2023,11 @@ final class Sh1AudioPlayer {
       boolean play = shouldPlay();
       try {
         if (play) {
+          /* W149: Sd_XaAudioPlay's XaLoadState_Initialize ducks the BGM
+           * master to 24/40 for the life of the line (sd_call.c:861-866) */
+          synchronized (sBgmLock) {
+            bgmDuckSetLocked(BGM_VOL_XA);
+          }
           line.track.play();
         }
         Log.i(TAG, "xa: sfxId " + line.sfxId + " fires at t=" + line.at
@@ -1901,7 +2036,26 @@ final class Sh1AudioPlayer {
         Log.w(TAG, "xa: fire failed", e);
       }
     }
+    /* W149: Sd_TaskPoolExecute's tail auto-stops the stream once
+     * xaAudioPlayCurrentTime > audioLength + 32 (sd_call.c:1785-1797 ->
+     * Sd_XaAudioStop's Cleanup, :1128-1133 restoring volumeBgm = 40).
+     * A one-shot AudioTrack reports its own played position; the pass
+     * stays alive until the last fired line finishes. */
+    for (XaLine line : arm.lines) {
+      if (!line.played) continue;
+      try {
+        if (line.track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING
+            && (line.frames <= 0
+                || line.track.getPlaybackHeadPosition() < line.frames)) {
+          keep = true;
+        }
+      } catch (IllegalStateException ignored) {
+      }
+    }
     if (!keep) {
+      synchronized (sBgmLock) {
+        bgmDuckSetLocked(BGM_VOL_FULL);
+      }
       synchronized (sXaLock) {
         if (sXa == arm) {
           sXa = null;          /* every line fired — the chain ends */
@@ -1922,7 +2076,18 @@ final class Sh1AudioPlayer {
     synchronized (sXaLock) {
       sXa = null;
     }
+    /* W149: SD_Call(19) -> Sd_XaAudioStop's Cleanup restores volumeBgm
+     * to 40/40 when no SD fade is in flight (sd_call.c:1128-1133) */
     Handler handler = sBgmHandler;
+    synchronized (sBgmLock) {
+      if (handler == null) {
+        sBgmDuckTarget = BGM_VOL_FULL;
+        sBgmDuckSet = BGM_VOL_FULL;
+        sBgmDuckPassPosted = false;
+      } else {
+        bgmDuckSetLocked(BGM_VOL_FULL);
+      }
+    }
     if (handler != null) {
       handler.removeCallbacks(sXaPass);
     }
