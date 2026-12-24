@@ -473,11 +473,13 @@ static void snow_position_randomize_r(Snow *S, SnowPart *p, uint16_t *randv, int
     int x = t - r;
     p->pos[0] = x;
     int rr = r - (x < 0 ? -x : x);
-    if (rr <= 0) { p->pos[2] = 0; return; }  /* rr==0 (both mods 0): MIPS DIV
-                                              * by zero is UNPREDICTABLE (no
-                                              * hardware exception) — the x86
-                                              * build must not SIGFPE; guard
-                                              * only, p(r) ~ 3.7e-9 per call  */
+    /* rr==0 (both mods 0): MIPS DIV by zero is UNPREDICTABLE (no hardware
+     * exception) — the x86 build must not SIGFPE, but the engine's
+     * Rng_Rand16() (particle.c:3494) still DRAWS on this path (the stream
+     * advances regardless): draw-and-discard — the W139 precedent
+     * (sh1_lightning.c:2244) — keeps the PoC stream aligned; the
+     * unpredictable vz gets 0; p(r) ~ 3.7e-9 per call. */
+    if (rr <= 0) { (void)snow_rand16(S); p->pos[2] = 0; return; }
     p->pos[2] = (int)(*randv % (uint32_t)rr) + (int)((uint32_t)snow_rand16(S) % (uint32_t)rr) - rr;
 }
 static void snow_position_randomize(Snow *S, SnowPart *p, uint16_t *randv) {
