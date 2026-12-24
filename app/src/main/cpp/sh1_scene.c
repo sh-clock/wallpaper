@@ -302,7 +302,7 @@ typedef struct {
 } Sh1xMapLinkNb;
 /* v39: one waterfall stream segment — the s_MapOverlayHdr_94 emitter
  * table VERBATIM (include/bodyprog/map/map.h:341-360; the values from
- * map1_s02.c:1488-1522 Map_WorldObjectsInit). All raw Q12 (game y-down
+ * map1_s02.c:1488-1521 Map_WorldObjectsInit). All raw Q12 (game y-down
  * frame); heading = raw Q12 angle (4096/rev; 0=+Z, 90=+X). Fields follow
  * the decomp struct (field_0/10/18/28/30/34/3C/44/4C/5C/64/6c). */
 typedef struct {
@@ -336,7 +336,7 @@ typedef struct {
      * _room_prop_anims: "consumers render the driver effects regardless
      * of room cell — the engine updates them per overlay, not per room").
      * The room-cell chunk gate (the engine's PLAYER_IN_MAP_CHUNK,
-     * func_800DA3E0:1783-1786 for the TVs) is a PLAYER-position gate a
+     * func_800DA3E0:1779-1780 for the TVs) is a PLAYER-position gate a
      * single-room viewer cannot express — for manifest entries the
      * gate does not apply; the event gate still does. */
     int manifestLevel;
@@ -364,7 +364,7 @@ typedef struct {
                                      * temp_s6/spB0/temp_s4's rnd terms */
     char timNames[3][12];           /* the TV1/2/3.TIM slot list (catalog)   */
     int nTims;
-    /* ---- v31 rngWalk (map6_s03.c:375-444 VERBATIM — SITAI_NE, the only
+    /* ---- v31 rngWalk (map6_s03.c:266-336 VERBATIM — SITAI_NE, the only
      * rngWalk in the game; UNGATED ambient in chunk (1,0)):
      *   rwVy D_800DFEF0 rot offset (raw Q12 angle) + rwRotBase 0x800
      *   rwVz D_800DFEF2 vz offset (raw Q12 m) + rwVzBaseQ12 Q12(19.7)
@@ -389,7 +389,7 @@ typedef struct {
                                      * sharedRot re-walk must index the JSON
                                      * by this, not by the compacted k      */
     int count;                      /* v27: multi-instance count             */
-    /* lightFlicker (map1_s05.c:371-396 verbatim, raw Q12 state) */
+    /* lightFlicker (map1_s05.c:287-305 init, 336-360 update, raw Q12 state) */
     int flT0, flT1, flPer0, flPer1, flAmp;
     float flBase, flAmpA, flAmpB;
     int flRampThresh;
@@ -466,7 +466,7 @@ typedef struct {
      * strict <). Engine literals: ferris (vx,8.0,20.0)/(vz,-28.0,22.0)
      * (:3494), lissajous (vx,-16.0,20.0)/(vz,-64.0,20.0) (:3501); the
      * ripper emits them in the ferris entries' driveGate doc string
-     * (ipd2gltf.py:1441-1443). Stored as engine Q12 raw counts (the
+     * (ipd2gltf.py:1816-1818). Stored as engine Q12 raw counts (the
      * rects' decimal bases/tols are exact 1/4096 multiples). */
     int dgNear;                     /* 1 = both PLAYER_NEAR_POS rects parsed */
     int dgBaseXQ12, dgTolXQ12;      /* |vx - base| < tol (raw Q12)           */
@@ -486,11 +486,11 @@ typedef struct {
     int wrT[16], wrSel[16];
     int wrX[16], wrZ[16];
     /* waterfall droplets (water.c:20-107 logic): alive, x/y/z raw Q12,
-     * vy velocity, emitter idx 0..1 (map1_s02.c:1488-1526 VERBATIM)     */
+     * vy velocity, emitter idx 0..1 (map1_s02.c:1488-1521 VERBATIM)     */
     int wfAlive[16], wfX[16], wfY[16], wfZ[16], wfVy[16], wfEm[16];
     /* v39: the VERBATIM school waterfall (water.c:20-107 + 109-444 +
      * 446-711). The stream table (s_MapOverlayHdr_94, map1_s02.c:1488-
-     * 1522) parsed from the GLB's propAnims[].stream block (the v39
+     * 1521) parsed from the GLB's propAnims[].stream block (the v39
      * ripper) — wfSegCount/wfDrops default to the SAME verbatim values
      * so pre-v39 GLBs render identically. All positions/lengths raw Q12
      * (game y-down frame); headings raw Q12 angles (4096/rev).       */
@@ -522,7 +522,7 @@ typedef struct {
 /* decoded VERBATIM from VIN/MAP4_S03.BIN (the compiled map overlay,     */
 /* load base g_OvlDynamic 0x800C9578, main.c:26):                        */
 /*   D_800DB7C8  = (Q12(164), Q12(0), Q12(52))    the REF_NEAR worldobj */
-/*   anchor      = (Q12(160), Q12(0), Q12(40))    func_800D7718:535     */
+/*   anchor      = (Q12(160), Q12(0), Q12(40))    func_800D7718:536     */
 /*   D_800DB7D4  = {1847,-728,3423 | 1440,-295,3016} Q8 (the near big)  */
 /*   D_800DB7E4[3][3] (Q8 pairs) + D_800DB874[16] (see the ripper's      */
 /*   tvPaint emission). The corner cross-wiring is func_800D761C        */
@@ -886,7 +886,9 @@ static void sh_acidtex_default(void) {
  * smoke.c:111-114). smoke_tim_data.h carries the compiled-in VERBATIM region
  * (tools/extract_smoke_tim.py); a GLB SH1X.smokeTex EXTRAs block can OVERRIDE
  * it at load — the fireTex contract. g_smokeTexIdx[v][u] = the nibble at
- * sheet texel (u, v) = (VRAM x - 928, VRAM y - 160) of the 32x96 region. */
+ * page-local sheet texel (224+u, 160+v) of the 32x96 region — page-local
+ * texels (224..255, 160..255) = VRAM halfwords 760..767 (tpage 11 base
+ * 704 + 224/4..255/4), y 160..255. */
 #define SMOKE_TEX_W   32
 #define SMOKE_TEX_H   96
 static unsigned char g_smokeTexIdx[SMOKE_TEX_H][SMOKE_TEX_W];
@@ -1211,7 +1213,7 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
          * q11_4, map_info.c:389-401 raw 8) — convert Q4 -> ENGINE meters
          * here (Q4_TO_Q12 = <<8, so 4096 Q12 = 1 m => illum/16; the
          * engine posY = Q4_TO_Q12(waterZone->illumination), lens_flare.c:
-         * 88). The glTF use site NEGATES it (the engine frame is y-down).
+         * 93). The glTF use site NEGATES it (the engine frame is y-down).
          * The v30 code consumed the RAW 8 as glTF meters = a 16x plane. */
         sx->waterZones[sx->nWaterZones].illumination =
             (float)jnum(z, "illumination", 0.0) / 16.0f;
@@ -1602,7 +1604,7 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
                 /* W89 F-F hardening: clamp lensFlareIdx to the engine's
                  * e_LensFlareType range 0..5 (0 Default | 1 Custom |
                  * 2..5 Preset1..4 — the enum the --lensflare CLI guards,
-                 * sh1_main.c:1847-1853: out-of-range is rejected there;
+                 * sh1_main.c:3372-3383: out-of-range is rejected there;
                  * a hand-edited GLB must not index past the flare tables
                  * here, so out-of-range folds to 0 like the CLI's "bad
                  * --lensflare (0..5)" reject -> Default). */
@@ -1902,7 +1904,7 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
         a->kickPhase = 0;
         a->sharedLeader = -1;
         a->count = jint(e, "count", jint(e, "arms", jint(e, "bladeCount", 1)));
-        /* lightFlicker verbatim (map1_s05.c:319-341 init, 371-396 update):
+        /* lightFlicker verbatim (map1_s05.c:287-305 init, 336-360 update):
          * periods D_800D86FC[0..1] = 0x40 = 64, amplitude D_800D86FE = 48;
          * v27.2 (B-3): the v27 parse zeroed both periods (never flickered)
          * and mis-rounded the Q12 constants (5534/2458 vs the engine's
@@ -1951,9 +1953,9 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
                               !strcmp(pol, "clear-or") ? 2 : 0;
             /* v31: the tvNoise family is LIVE-WHILE-CLEAR in the engine —
              * Map_WorldObjectsInit inits the TV system only while flag
-             * 324 is CLEAR (map4_s03.c:1630 !Get(324) -> func_800D7408)
+             * 324 is CLEAR (map4_s03.c:1631 !Get(324) -> func_800D7408)
              * and the tick runs ambient while in chunk (3|4,1)
-             * (func_800DA3E0:1783-1786). The catalog entry omits the
+             * (func_800DA3E0:1779-1780). The catalog entry omits the
              * polarity field (a ripper data gap — it writes plain
              * "eventGate": 324); default driver-2 to CLEAR so the state
              * machine is live at engine-fresh exactly like the engine.
@@ -1962,7 +1964,7 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
                 a->eventGatePol = 1;
         }
         /* v31 rngWalk params (catalog: rotBase 0x800, vzBase 19.7,
-         * dirMask 0x1F, dirBias 0x20 — map6_s03.c:375-444 verbatim).
+         * dirMask 0x1F, dirBias 0x20 — map6_s03.c:266-336 verbatim).
          * v45 (audit D-2): the vz base is the ENGINE runtime constant
          * Q12(19.7f) = 80691 — float32(19.7) = 19.700000762939453125,
          * *4096 = 80691.203125 -> (s32) = 80691 (TO_FIXED truncation).
@@ -2090,7 +2092,7 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
          * emits the engine literals verbatim in the driveGate doc string
          * ("!Get(452) && PLAYER_NEAR_POS(vx,8.0,20.0) &&
          * PLAYER_NEAR_POS(vz,-28.0,22.0) && AABB visible", ipd2gltf.py:
-         * 1441-1443 — the exact map6_s04_2.c:3493-3495 literals). The
+         * 1816-1818 — the exact map6_s04_2.c:3493-3495 literals). The
          * !Get(452/453) half is the eventGate (parsed above); the AABB
          * screen test is a camera-frustum check (not ported); the RECTS
          * gate the ride tick (sh1x_anims_tick). Bases/tols quantized to
@@ -2112,9 +2114,10 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
             }
         }
         /* The ripper catalog carries the driveGate field ONLY on the five
-         * FERRIS entries (FW1/FW2/FW3WIR/FWBOX1/FWBOX2, ipd2gltf.py:1441/
-         * 1452/1464/1488/1511) — the lissajous WHEEL_BA entry (:1515-1525)
-         * was never given one, and pre-field GLBs would lack it entirely.
+         * FERRIS entries (FW1/FW2/FW3WIR/FWBOX1/FWBOX2, ipd2gltf.py:1816/
+         * 1827/1839/1864/1888) — the lissajous WHEEL_BA entry (:1892-1902,
+         * no driveGate field) was never given one, and pre-field GLBs would
+         * lack it entirely.
          * Default BOTH ride families to their ENGINE literals (verbatim,
          * map6_s04_2.c:3494 ferris / :3501 lissajous); an explicit
          * driveGate field always wins (the !dgNear guard above). */
@@ -2182,7 +2185,7 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
         /* v32 (S18): the movement drivers start at the authored pose —
          * slideDoor z = resetZ (sharedFunc_800D15F0_3_s01.h:385-391),
          * fallOnce vy = the fence base, stoneChoreo y/z = the ledge pose
-         * (map7_s01_2.c:2192 STONE1_H -139.5,-1.35,-140.6 rot (0,90,0))
+         * (map7_s01_2.c:2152 STONE1_H -139.5,-1.35,-140.6 rot (0,90,0))
          * + rotZ slot cur[0] = rot0[2], binSpin vx = rot0[0], the belt
          * base z = pos[2] (g_WorldObject_UnkPos (100,0,-140)). */
         if (a->driver == 16) a->cur[2] = a->pos[2];
