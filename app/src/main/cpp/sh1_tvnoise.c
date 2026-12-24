@@ -1022,8 +1022,9 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
                     * falls after EventFlag_320): first armed frame does
                     * D_800E05AE += Q12(1.0); then timer += dt;
                     * var = ratan2(Q12_ANGLE(360), FP_FROM(g_GravitySpeed*
-                    * Math_Cos(rot.vx), 12)) with g_GravitySpeed = 1337
-                    * raw (game_main.c Q12_MULT(526,10419)); damping
+                    * Math_Cos(rot.vx), 12)) with g_GravitySpeed LIVE
+                    * (game_main.c:294; the fallGrav split below; the
+                    * consumers at map4_s03.c:1701/:1706); damping
                     * var_a0 = MAX(0, Q12(1) - timer*2); torque =
                     * MULT_PRECISE(var_a0, torque + var); rot.vx +=
                     * MULT_PRECISE(dt, torque); fallVel = MIN(Q12(15),
@@ -1036,10 +1037,21 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
                 a->fallVel += 4096;                     /* Q12(1.0f)   */
             }
             a->mvTimer += (float)dt;   /* D_800E05A8 raw Q12 accumulator */
+            /* W145: g_GravitySpeed is LIVE per frame — Q12_MULT(vCount,
+             * 10419) (game_main.c:294; vCount = MIN(GsGetVcount(), 1052)
+             * at :287): 1337 at the nominal 30Hz tick (vCount 526), 2675
+             * at the V_BLANKS_MAX stall frame (vCount 1052). Both
+             * consumers take it live (map4_s03.c:1701 the ratan2 torque
+             * draw, :1706 D_800E05AE = MIN(Q12(15), (D_800E05AE +
+             * g_GravitySpeed) + (g_GravitySpeed >> 4))) — the same split
+             * the waterfall already carries in this file (:464-474,
+             * dtRaw 136 => 1337 / 273 => 2675). The old pinned 1337 ran
+             * the stall frame at half the engine's rate. */
+            int fallGrav = (dtRaw > 204) ? 2675 : 1337;
             {
                 int rotVx = (int)(a->cur[0] * (4096.0f / 360.0f));
                 int cosV = sh_math_cos(rotVx);
-                int gx = (int)(((int64_t)1337 * cosV) >> 12);
+                int gx = (int)(((int64_t)fallGrav * cosV) >> 12);
                 /* engine map4_s03.c:1701: var = ratan2(Q12_ANGLE(360)=4096,
                  * gx) — the PSX BIOS A(8F) 257-entry quarter-wave arc-tan
                  * table. That table is EXTERN-ONLY in the decomp
@@ -1049,8 +1061,9 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
                  * truncated to the same Q12 grid, sub-count) — V44 C-7
                  * documented deviation (identical policy to the R2
                  * self-view trackers that use the helper).
-                 * (The 1337 = the C-3 gravity fix, g_GravitySpeed =
-                 * Q12_MULT(526,10419), game_main.c:294.) */
+                 * (fallGrav = the C-3 gravity law, g_GravitySpeed =
+                 * Q12_MULT(vCount,10419), game_main.c:294 — LIVE per
+                 * frame, the 1337/2675 stall split above.) */
                 int var = r2_ratan2(4096, gx);
                 int varA0 = 4096 - (int)(a->mvTimer * 2.0f * 4096.0f);
                 if (varA0 < 0) varA0 = 0;
@@ -1060,7 +1073,7 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
                 if (rotVx > 1024) rotVx = 1024;          /* Q12_ANGLE(90) */
                 a->cur[0] = (float)rotVx * (360.0f / 4096.0f);
             }
-            a->fallVel += 1337 + (1337 >> 4);            /* MIN(Q12(15),..) */
+            a->fallVel += fallGrav + (fallGrav >> 4);  /* MIN(Q12(15),..) */
             if (a->fallVel > 61440) a->fallVel = 61440;
             a->cur[1] += (float)(((int64_t)dtRaw * a->fallVel) >> 12)
                          / 4096.0f;
@@ -1081,6 +1094,14 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
                     * Q12(-0.05), Q12(-140.0)) rotZ Q12(-0.25). v27 shipped
                     * driver 10 with NO tick case (A_SWEEP §4b-2).        */
             if (!g_animsDemo) break;   /* engine: cutscene case 13 only */
+            /* W145: g_GravitySpeed is LIVE per frame — Q12_MULT(vCount,
+             * 10419) (game_main.c:294; vCount = MIN(GsGetVcount(), 1052)
+             * at :287): 1337 at the nominal 30Hz tick, 2675 at the
+             * V_BLANKS_MAX stall frame. Both stone consumers take it
+             * live (map7_s01_2.c:1507 D_800E168E += g_GravitySpeed >> 1,
+             * :1539 D_800E168E += g_GravitySpeed) — the same split the
+             * waterfall already carries in this file (:464-474). */
+            int stoneGrav = (dtRaw > 204) ? 2675 : 1337;
             switch (a->stoneStep) {
             case 0:
                 a->stoneStep = 1;                     /* sfx 1647 kick  */
@@ -1101,7 +1122,7 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
                 break;
             }
             case 2: {
-                a->stoneVel += 1337 >> 1;             /* D_800E168E += g_GravitySpeed>>1 (1337>>1=668; the old "1336>>1" comment text was the same 668) */
+                a->stoneVel += stoneGrav >> 1;        /* D_800E168E += g_GravitySpeed>>1 (map7_s01_2.c:1507; 668 at the 30Hz tick / 1337 at the stall frame; the old "1336>>1" comment text was the same 668) */
                 int vyQ = (int)(a->cur[1] * 4096.0f);
                 if (vyQ < -4300) {   /* vy < Q12(-1.05): the stone RISES */
                     vyQ += (int)(((int64_t)dtRaw * a->stoneVel) >> 12);
@@ -1133,7 +1154,7 @@ static void sh1x_anims_tick(Sh1x *sx, double dt, const v3 *camGltf) {
                 break;
             }
             case 4: {
-                a->stoneVel += 1337;
+                a->stoneVel += stoneGrav;  /* D_800E168E += g_GravitySpeed (map7_s01_2.c:1539) */
                 int rz = (int)(a->cur[0] * (4096.0f / 360.0f));
                 rz += (int)(((int64_t)dtRaw * -1365) >> 12);
                 /* dt*Q12_ANGLE(-120) = -1365 raw */
