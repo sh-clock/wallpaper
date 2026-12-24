@@ -304,7 +304,7 @@ static int camdat_load_track(const JValue *raw, CamTrack *t) {
      * hand-edited "weatherTarget": 1e999 (JSON -> strtod inf, JV_NUM) is
      * DROPPED there (the track inherits models[].env.weatherTarget) while
      * the old JV_NUM-only gate took it: jint32(inf) = js_toint32(inf) = 0
-     * (the ECMA-262 ToInt32 rule, sh1_json.c:288-296) clamped to 0, so the
+     * (the ECMA-262 ToInt32 rule, sh1_json.c:396-405) clamped to 0, so the
      * engine armed a D0B18(0) transition-to-NONE against the SAME file the
      * editor previews with the inherited env weather. Drop the non-finite
      * exactly like the fixCam isFinite rule below (well-formed camdats
