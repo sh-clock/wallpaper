@@ -499,6 +499,17 @@ static void snow_spawn(Snow *S, SnowPart *p, uint16_t *randv) {
     p->mv[2]  = 0;
     p->mv[1]  = SNOW_Y_START_SPEED;
     snow_position_randomize(S, p, randv);
+    /* W142 F3: the engine zeroes position1 after the XZ randomize
+     * (particle.c:3538-3540 — 'Second position unused for snow.'):
+     *   localPart->position1.vz = Q12(0.0f);
+     *   localPart->position1.vy = Q12(0.0f);
+     *   localPart->position1.vx = Q12(0.0f);
+     * The chained assignment below stores vz, then vy, then vx — the
+     * engine's own order. No reader in the snow bank (position1 is only
+     * touched for HeavyWindy types 3/243, particle.c:3399-3403, and the
+     * pass-0 policing at particle.c:1321-1325 zeroes type >= 2) — a
+     * latent verbatim-parity store. */
+    p->pos1[0] = p->pos1[1] = p->pos1[2] = 0;
     p->state  = 1;              /* step to Active                     */
 }
 
