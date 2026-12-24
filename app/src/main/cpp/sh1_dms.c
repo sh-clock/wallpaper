@@ -6270,8 +6270,8 @@ static int32_t dms_vec2_mag(int32_t x, int32_t z) {
 /** The VERBATIM light aim from the LIGH/L_IN pair (map7_s01_2.c:450-454):
  *  out rotQ12 = { -ratan2(dy, mag2D(dx,dz)), ratan2(dx, dz), 0 } — the
  *  Q3.12-angle pair aimed at the interest. The PoC's ratan2 policy is the
- *  atan2f-based form (the r2_ratan2 policy, sh1_playback_selfview.c:227-235
- *  / sh1_vcam.c:133-137 — the engine's ratan2 is a BIOS table lookup in
+ *  atan2f-based form (the r2_ratan2 policy, sh1_playback_selfview.c:840-848
+ *  / sh1_vcam.c:169-174 — the engine's ratan2 is a BIOS table lookup in
  *  the same 0..4095 range, signed-normalized here the same way). */
 static int32_t dms_ratan2_light(int32_t y, int32_t x) {
     if (x == 0 && y == 0) return 0;
