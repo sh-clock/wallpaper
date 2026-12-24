@@ -821,7 +821,7 @@ extern void sh1_anm_timer_c6_clear(void);
 typedef struct { int step; int fnGroup; char target[12]; int state; } Sh1DmsSemState;
 typedef struct { int step; int fnGroup; char chara[24]; int kind; } Sh1DmsSemSpawn;
 typedef struct { int step; int fnGroup; double seconds; } Sh1DmsSemWait;
-typedef struct { int step; int fnGroup; int sfxId; } Sh1DmsSemSfx;
+typedef struct { int step; int fnGroup; int sfxId; int form; } Sh1DmsSemSfx;  /* W157: form 0 SD_Call / 1 Sd_SfxStop / 2 WithFlagsPlay(NULL,Mono|NoDistAtten) */
 typedef struct {
     int step; int fnGroup; int32_t fromQ12, rateQ12, capQ12; int clamp, autoAdv;
 } Sh1DmsSemTimer;
@@ -1745,16 +1745,22 @@ static int sh1_dms_glb_tab_load(Sh1DmsPlayer *p, const char *glbPath,
                     int step = jint(fv, "step", 0);
                     int fg = jint(fv, "fnGroup", 0);
                     int id = jint(fv, "sfxId", 0);
+                    /* W157: the row form (absent = the SD_Call form) */
+                    const char *formS = jstr(fv, "form", "");
+                    int form = !strcmp(formS, "stop") ? 1
+                               : !strcmp(formS, "withFlagsMonoNoDist") ? 2 : 0;
                     int dup = 0;
                     for (int e = 0; e < p->semSfxN && !dup; e++)
                         if (p->semSfx[e].fnGroup == fg &&
                             p->semSfx[e].step == step &&
-                            p->semSfx[e].sfxId == id) dup = 1;
+                            p->semSfx[e].sfxId == id &&
+                            p->semSfx[e].form == form) dup = 1;
                     if (dup) continue;
                     Sh1DmsSemSfx *s = &p->semSfx[p->semSfxN++];
                     s->step = step;
                     s->fnGroup = fg;
                     s->sfxId = id;
+                    s->form = form;
                 }
                 const JValue *tmJ = jarr(drv, "timerSteps");
                 for (int i = 0; i < jcount(tmJ); i++) {
@@ -2901,7 +2907,7 @@ static void sh1_dms_sem_load_compiled(Sh1DmsPlayer *p,
     for (int i = 0; i < d->nSfx && p->semSfxN < SH1_DMS_SEM_SFX; i++) {
         Sh1DmsSemSfx *s = &p->semSfx[p->semSfxN++];
         s->step = d->sfx[i].step; s->fnGroup = d->sfx[i].fnGroup;
-        s->sfxId = d->sfx[i].sfxId;
+        s->sfxId = d->sfx[i].sfxId; s->form = d->sfx[i].form;
     }
     for (int i = 0; i < d->nTimers && p->semTimersN < SH1_DMS_SEM_TIMERS;
          i++) {
@@ -3960,6 +3966,10 @@ extern int  sh1_anm_npc_rebind(const char *from, const char *to);
 /* W122-A4: the dialogue XA fire/stop (sh1_audio.c — the unity order puts
  * sh1_audio.c before sh1_dms.c, so the externs resolve) */
 extern int  sh1_audio_dialogue_xa_fire(int sfxId);
+/* W157: the driver SFX sinks (sh1_audio.c — the sh1_audio_sfx.h surface:
+ * the SD_Call-rows' play + the Sd_SfxStop row's stop) */
+extern int  sh1_audio_sfx_play(int sfxId, int sdVol, int balance);
+extern void sh1_audio_sfx_stop(int sfxId);
 extern void sh1_audio_dialogue_xa_stop(void);
 /* W127: the streaming query — Sd_AudioStreamingCheck's PoC twin (the
  * engine's CD-XA drive state; the walk's audio-gate rows key on it) */
@@ -4069,6 +4079,18 @@ static void sem_fire_next(Sh1DmsPlayer *p, const Sh1DmsSemMsg *m) {
                 "past the array end)\n", p->semAudioIdx, id);
     sh1_audio_dialogue_xa_fire(id);
     p->semAudioIdx++;
+}
+/* W157: THE SFX ROW DISPATCH — the three engine forms the sfxCalls rows
+ * carry: SD_Call(id) (the sd_call.c:105-149 task map, sh1_audio_sd_call);
+ * Sd_SfxStop(id) (sd_call.c:658-660 -> Sd_SfxStopStep :663-678, the
+ * sh1_audio_sfx_stop sink); Sfx_WithFlagsPlay(id, NULL, Q8_CLAMPED(1.0f),
+ * SfxFlag_Mono|SfxFlag_NoDistAtten) (sfx.c:151-202: Mono -> balance
+ * Q7(0); NoDistAtten -> adjVol = vol = 255; Sd_SfxPlay(id, 0, ~255 = 0)
+ * — the sh1_audio_sfx_play(id, 0, 0) sink). */
+static void sem_sfx_dispatch(int form, int sfxId) {
+    if (form == 1) sh1_audio_sfx_stop(sfxId);
+    else if (form == 2) sh1_audio_sfx_play(sfxId, 0, 0);
+    else sh1_audio_sd_call(sfxId);
 }
 /* W127/F5: the live slot's chara (NULL = the slot is free) */
 static const char *sem_slot_chara(const Sh1DmsPlayer *p, int slot) {
@@ -4538,12 +4560,19 @@ static void sem_enter_step(Sh1DmsPlayer *p) {
         const Sh1DmsSemSfx *s = &p->semSfx[i];
         if (s->fnGroup != fn || s->step != step) continue;
         if (sem_exit_call(p, step, 0, s->sfxId, "")) continue;
-        if (sh1_dms_step_trace()) printf("[cutscene] step %d: SD_Call(%d)\n", step, s->sfxId);
+        /* W157: the trace names the row's own engine form */
+        if (sh1_dms_step_trace())
+            printf("[cutscene] step %d: %s(%d%s)\n", step,
+                   s->form == 1 ? "Sd_SfxStop"
+                   : s->form == 2 ? "Sfx_WithFlagsPlay" : "SD_Call",
+                   s->sfxId,
+                   s->form == 2 ? ", NULL, Q8_CLAMPED(1.0f), Mono|NoDistAtten" : "");
         /* W134-A9: the task map's own twin (sd_call.c:105-149 — the XA
          * stop 19 / XA play [4096,5887] / the SFX play [1280,1791] /
          * the stop / last-sfx / stop-all rows: the SFX ids PLAY now,
-         * the W123 one-authority suppression law intact) */
-        sh1_audio_sd_call(s->sfxId);
+         * the W123 one-authority suppression law intact); W157: the
+         * stop / withFlagsMono forms route through sem_sfx_dispatch. */
+        sem_sfx_dispatch(s->form, s->sfxId);
     }
     /* W135-A6: THE BGM CROSSFADE / NEW-SONG rows — the ending family's
      * Bgm_* driver calls fire at the step ENTRY (the engine's own case
@@ -4711,9 +4740,15 @@ static void sem_default_sfx_rows(Sh1DmsPlayer *p) {
     for (int i = 0; i < p->semSfxN; i++) {
         const Sh1DmsSemSfx *s = &p->semSfx[i];
         if (s->fnGroup != p->semFnIdx || s->step != -1) continue;
-        printf("[cutscene] the DEFAULT clause: SD_Call(%d) (the "
-               "default-clause row, sd_call.c:105-149)\n", s->sfxId);
-        sh1_audio_sd_call(s->sfxId);
+        /* W157: the DEFAULT clause's own form (the AMUSE1/ENDBA-family
+         * Sd_SfxStop rows ride step -1 beside the SD_Call(19) rows) */
+        printf("[cutscene] the DEFAULT clause: %s(%d) (the "
+               "default-clause row%s)\n",
+               s->form == 1 ? "Sd_SfxStop"
+               : s->form == 2 ? "Sfx_WithFlagsPlay" : "SD_Call", s->sfxId,
+               s->form == 1 ? ", sd_call.c:658-660"
+               : s->form == 2 ? ", sfx.c:151-202" : ", sd_call.c:105-149");
+        sem_sfx_dispatch(s->form, s->sfxId);
     }
 }
 
