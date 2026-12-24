@@ -511,13 +511,38 @@ static CamPose playback_step(Playback *P, const CamTrack *tr, double dt,
              * the border tick below can override it with the no-flag
              * 224->377 zoom (cutscene_border.c:179-182). PURE like the
              * compose (also runs at dt=0 — the held/boot frame carries
-             * the DMS sample at the current timer). */
+             * the DMS sample at the current timer).
+             *
+             * W151-A1 (THE FEED GATE): the write stands INSIDE the
+             * driver's feed block, not beside it. map0_s00_2.c:225-233 —
+             *      if (g_Cutscene_Timer >= Q12(0.0f))
+             *      {
+             *          Dms_CharacterTransformGet(...);
+             *          vcChangeProjectionValue(Dms_CameraTargetsGet(...));
+             *          vcUserCamTarget(...); vcUserWatchTarget(...);
+             *      }
+             * so on every OTHER tick the engine writes nothing and
+             * vcWork.geom_screen_dist HOLDS (A5 §4's hold law). The old
+             * form sampled dms_camera_targets_get() unconditionally and
+             * so diverged three ways: (a) the timer's NO_VALUE off-window
+             * (`timerQ12 < 0`, e.g. GARAGE1's boot frame) wrote a
+             * keyframe-0 sample where the engine still holds
+             * SCREEN_GEOM_DIST; (b) the drivers WITHOUT a feed tail
+             * (HIDDEN1, func_800DE1FC, map7_s02_2.c:1778-2085 — actor
+             * TRS only, no Dms_CameraTargetsGet) had a DMS projection
+             * written for the whole scene; (c) the END overwrote
+             * vcam_cutscene_end's own vcReturnPreAutoCamWork reset
+             * (vc_main.c:269, SCREEN_GEOM_DIST) IN THE SAME FRAME,
+             * because sh1_dms_player_step runs before this block.
+             * sh1_dms_camera_targets() returns 1 exactly on the block's
+             * ticks (sh1_dms.c:6015's feedTick, and its own contract:
+             * "*projOut = -1 — the feed did NOT run, the caller skips
+             * the write"), so gating on it is the engine's own law. */
             {
-                int32_t projPos[3], projLook[3];
-                int32_t proj = dms_camera_targets_get(projPos, projLook,
-                                                      ovr->cut->timerQ12,
-                                                      &ovr->cut->dms);
-                sh1_vcam_change_projection_value(proj);
+                int32_t projPos[3], projLook[3], proj;
+                if (sh1_dms_camera_targets(ovr->cut, projPos, projLook,
+                                           &proj) == 1)
+                    sh1_vcam_change_projection_value(proj);
             }
             if (!P->paused && dt > 0) {
                 /* B3-F6: TRUNCATE like the engine's own g_DeltaTime
