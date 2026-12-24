@@ -833,3 +833,65 @@ fix (`app/build.gradle`: unit-test JVM `maxHeapSize = "4g"`, credited to
 that run) plus the manifest-exact PRUNE (a stale staged .glb that left the
 manifest is removed at staging, so every workspace converges to exactly
 what CI stages and the orphan-GLB check keeps its meaning).
+
+## W155 addendum — the voice-stack freshness carry (the fresh chara corpus + the KAU/ICU speakers)
+
+**The audit root (W155-4b):** "the deployed twins ship STALE chara GLBs /
+no voice_index sidecar — the app-side symptom persists while PoC HEAD's
+corpus is complete (the pre-W110 vintages lack payloads)". On THIS twin
+the missing-dialogue root is two-fold: the staged chara vintages
+predate the payload laws, and the corpus shape (the 199-name manifest)
+never carried KAU/ICU — two of the ten speakers the PoC's own corpus law
+(`tools/chara_voice_table.json`: counts {charas 10, lines 617}) demands.
+
+**The carry (data only — ZERO engine-code edits):** the FRESH
+complete-rip corpus (the W149 voiceline-coverage harness's emission,
+617/617 voice rows payloaded) staged into
+`app/src/main/assets/sh1/` — the flat Android staging the cpp's W115 law
+reads (`sh1_audio.c`'s `cs_xa_corpus_scan`: the chara GLBs sit BESIDE
+the booted room GLB; the assets dir is the booted-GLB dir on-device):
+the 11 manifest chara GLBs refreshed + KAU.glb/ICU.glb NEW (the 63-row
+Kaufmann + 22-row ICU speaker sets) + ER04FD.glb (NURSE2's authored
+room, a manifest room — the verification boot's GLB). All gitignored
+under the W120-E1a factory law (`app/src/main/assets/sh1/*.glb`) — the
+feed remains the only git-side source; the staged bytes are the local
+build workspace's corpus.
+
+**The manifest:** `tools/glbc_manifest.txt` +2 lines (KAU.glb, ICU.glb —
+199 → 201 names; sorted place between HUFF02 and LISA). The newest
+factory release glbc-0edf83960e8b carries all 38 chara GLBs — its
+central directory's speaker members are byte-size-identical to the fresh
+vintages for 12/13 (HERO +167,592 B) — so the CI feed stages the same
+fresh speaker set the local staging carries; KAU/ICU pass the APK's
+orphan-GLB check structurally (both embed `extras.chara.anm.anmRaw` —
+the W111 self-contained chara class).
+
+**The parity + build:** the twin's `app/src/main/cpp/sh1_*.{c,h}` are
+md5-IDENTICAL to the PoC main 8e38b1e8's (40 .c + 15 .h, all SAME —
+untouched by this carry; the NDK is absent from this sandbox, so the
+task's substitute proof applies) and the host gcc build
+(`bench/build_host_engine.sh`, the same fog_poc.c the APK's libsh1.so
+compiles) builds clean.
+
+**The proof (the PoC HEAD binary, run FROM the twin's staged asset
+dir):** `/home/z/my-project/repos/poc/fog_poc` (md5 363d1f55… == the
+clean rebuild of the PoC main 8e38b1e8 sources)
+`--glb <abs>/ER04FD.glb --cutscene NURSE2 --audio-dump 115 s` boots
+rc=0 with the corpus-scan summaries registering **617 rows / 0
+data-only** (SIBYL 203, LISA 136, HERO 132, KAU 63, DARIA 39, ICU 22,
+TAR 16, BLISA 2, MAR 2, BAR 2 — every row payloaded), the DMS-roster
+auto-actors binding ./BLISA.glb + ./HERO.glb from the flat staging, and
+the dialogue XA firing sfxId 4662 (the 9.23 s Lisa line) — the
+missing-dialogue root closed on the app layout.
+
+**NOT carried (the branch-availability law):** PR #759
+(w155-lazyvoice — the voice_index.json sidecar emission + the lazy
+targeted corpus scan) is NOT merged at the PoC main
+(origin/main..origin/w155-lazyvoice carries its 2 commits) — the sidecar
+can ride a later twin carry once the PoC merges it; the engine's corpus
+scan sweeps the flat assets staging fine without it.
+
+**Remains:** the deployed APK vintage rides CI's feed run (the newest
+glbc- corpus fingerprint moves the corpus check to a PATCH/MINOR bump by
+the CI's own law — version.properties is the bump job's to write);
+the voice_index.json sidecar + the lazy scan ride PR #759's merge.
