@@ -255,7 +255,9 @@ static int inflate_dynamic(InflateState *s) {
 /* raw DEFLATE stream decode (zlib wrapper: 2-byte hdr + adler32 trailer) */
 static uint8_t *inflate_zlib(const uint8_t *in, size_t inN, size_t *outN) {
     if (inN < 6) return NULL;
-    /* zlib header: CMF/FLG — check CM=8, FCHECK (ignore FDICT: rips never use it) */
+    /* zlib header: CMF/FLG — check CM=8, FCHECK (FDICT is REJECTED below:
+     * a preset-dictionary stream cannot be decoded without the dictionary —
+     * zlib itself errors; the rips never set it) */
     if ((in[0] & 0x0F) != 8 || ((in[0] << 8) | in[1]) % 31 != 0) return NULL;
     if (in[1] & 0x20) return NULL; /* FDICT unsupported (not produced by encoders) */
     InflateState s;
