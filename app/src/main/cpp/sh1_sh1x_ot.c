@@ -671,7 +671,7 @@ static int scene_merge(Scene *dst, Scene *src) {
          * VALID destination index, so the render-time skip (matIdx < 0 ||
          * matIdx >= matCount) never fired and the quad drew with the
          * destination map's last material. First-party GLBs always emit
-         * "material" on every primitive (ipd2gltf.py:4566/:5559) — this
+         * "material" on every primitive (ipd2gltf.py:7133/:7721) — this
          * is the hand-edited/malformed-input class.                        */
         it.matIdx = (it.matIdx >= 0) ? it.matIdx + matOff : -1;
         it.vbase += vertOff;
@@ -894,7 +894,7 @@ static int sh1x_load_neighbors(Scene *sc, const char *glbPath) {
      * GLB ever sits) and EVERY neighbour probed missed: Windows boots
      * merged NOTHING and the street showed the map-edge cliff, while
      * the same build on POSIX (forward slashes) merged the full ring.
-     * The codebase's own Windows idiom (sh1_main.c:225-229,
+     * The codebase's own Windows idiom (sh1_main.c:333-335,
      * sh1_platform.c:244-247, sh1_camdat.c:584-588) takes the LAST
      * separator of EITHER kind; this TU was simply missed. The mingw
      * twin byte-copies this TU, so the fix carries bytewise. */
