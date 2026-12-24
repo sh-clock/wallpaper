@@ -9,7 +9,7 @@ static float v3_dot(v3 a, v3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 /* W139: cam_normal_from_tangent now runs its cross chain in double (the
  * JS's cross3, camtrack.html:7457), so this float32 twin has no caller
  * in the unity build — kept for the v3 API's completeness (the same
- * __attribute__((unused)) pattern as sh1_drool.c:656). */
+ * __attribute__((unused)) pattern as sh1_drool.c:664-665). */
 __attribute__((unused))
 static v3 v3_cross(v3 a, v3 b) {
     v3 r = {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
