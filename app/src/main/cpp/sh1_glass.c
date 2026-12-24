@@ -106,14 +106,23 @@
 /*              two MAP0_S01 breaks 53 ticks apart (the cutscene timer  */
 /*              115 -> 146 at 18/s, map0_s01_events.c:693).            */
 /*                                                                      */
-/* DECOMP AMBIGUITY (ported as noted): the spawn walk's two `continue`s  */
-/* (glass.c:103 / :108) sit in a `for (var_s5 = -var_s1; var_s1 >= var_s5;)` */
-/* whose increment the decompiler moved into the body tail (:149-151) — a */
-/* literal `continue` would re-test the same var_s5 forever (the game    */
-/* hangs on the first rim skip). The original was a `for` header         */
-/* increment (the decompiler hoists header expressions that use body     */
-/* temporaries into the tail and renders `continue` as the jump to the  */
-/* condition), so the skip paths ADVANCE the walk here.                  */
+/* THE WALK'S CONTINUE LAW (binary-proven — MAP0_S01.BIN @ 0x800CCB8C,  */
+/* sha1 83a43c7f vs the decomp's splat map0_s01.yaml; the disasm      */
+/* re-derived in harness/glass_spawn_disasm.txt): BOTH skip paths      */
+/* RETRY the same cell — the disc cull's continue (glass.c:103) and     */
+/* the rim roll's continue (glass.c:108) branch straight to the loop   */
+/* condition (0x800CCDA8 / 0x800CCE04 -> 0x800CD154, the beqz after    */
+/* slt $v0, $fp, $s5 in the delay slot) and NOT through the increment  */
+/* (0x800CD12C-0x800CD14C, glass.c:149-151), which is the spawn path's  */
+/* fall-through ONLY. The rim roll consumes Rng_Rand16 (jal            */
+/* 0x800120E4) BEFORE its remainder test, so a skipped cell re-rolls   */
+/* with fresh RNG — the roll NEVER culls; every walk cell spawns (it   */
+/* only burns extra draws). The RNG-free DISC continue would re-test   */
+/* the same cell forever — but no shipped break uses disc mode (all    */
+/* three calls pass arg5 != 0 -> field_4C = 0, glass.c:64-69), so it    */
+/* never fires on the shipped corpus; the PoC ports the continue       */
+/* verbatim (a hypothetical disc pane would hang exactly like the       */
+/* binary).                                                            */
 /*                                                                      */
 /* PoC architecture (the fire family's split): the TICK (30 Hz) runs the */
 /* break events, the per-slot advance and the corner build (the fused    */
@@ -349,19 +358,22 @@ static void glass_break(Glass *G, const GlassBreakCfg *c) {
     for (int32_t var_s7 = -c->halfW; c->halfW >= var_s7; ) {
         for (int32_t var_s5 = -var_s1; var_s1 >= var_s5; ) {
             int32_t sp20 = GLASS_SQUARE(var_s7 >> 6);
-            int skip = 0;
             if (disc && GLASS_SQUARE(c->halfW >> 6) < sp20 + GLASS_SQUARE(var_s5 >> 6)) {
-                skip = 1;                             /* the disc cull (:101-104) */
-            } else {
+                continue;              /* the disc cull (:101-104) — RNG-free, no advance */
+            }
+            {
                 /* the rim sparsity roll (:106-109): 1/32 at the centre ->
                  * ~1/8 at the rim. The modulus 0x20 - X is positive for every
                  * pane the game ships (X <= 24); guarded against the MIPS
                  * divide-by-zero otherwise. */
                 int32_t mod = 0x20 - (int32_t)(((int64_t)(glass_sqrt0((uint32_t)(sp20 + GLASS_SQUARE(var_s5 >> 6))) << 6) * 24) / field44);
                 if (mod <= 0) mod = 1;
-                if ((glass_rand16(G) % mod) == 0) skip = 1;
+                /* a failed roll re-rolls the SAME cell with fresh RNG
+                 * (the retry: 0x800CCE04 -> 0x800CD154, no increment) —
+                 * the roll never culls, it only delays + burns a draw   */
+                if ((glass_rand16(G) % mod) == 0) continue;
             }
-            if (!skip) {
+            {
                 int partIdx = glass_free_slot(G);
                 if (partIdx < 0) return;              /* NO_VALUE -> stop the walk */
                 GlassPart *p = &G->p[partIdx];
@@ -401,7 +413,10 @@ static void glass_break(Glass *G, const GlassBreakCfg *c) {
                 p->rotX = glass_s16(glass_add_gen(G, ang48, -255, 256));
                 p->rotY = glass_s16(glass_add_gen(G, ang4A, -255, 256));
             }
-            /* the walk step (:149-151; see the DECOMP AMBIGUITY note) */
+            /* the walk step (:149-151) — the increment is the spawn path's
+             * fall-through ONLY: both continues (0x800CCDA8 disc / 0x800CCE04
+             * rim) branch to the condition (0x800CD154) and bypass it — the
+             * skip paths retry the same cell (the header's continue law)   */
             var_s5 = var_s5 + ((GLASS_ABS((var_s5 * c->step) / var_s1) + sp24) >> 2);
         }
         var_s7 = var_s7 + ((GLASS_ABS((var_s7 * c->step) / c->halfW) + sp24) >> 2);
