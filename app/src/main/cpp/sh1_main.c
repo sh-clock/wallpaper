@@ -7681,8 +7681,9 @@ int main(int argc, char **argv) {
                     /* W130 (the lens-flare gate): the light DIRECTION —
                      * the func_8003F4DC product the zone's flare type
                      * drives in Directional rooms (the preset rot math,
-                     * sh1_billboard.c:364-390; asserted verbatim by
-                     * tools/tests/w130_lens_flare_gate.py). */
+                     * sh1_billboard.c:364-390; the zone-default containment
+                     * is tools/tests/w94e_zone_flare_audit.mjs — the full
+                     * law gate stays WORKLOG-REMAINS planned). */
                     Es.light.dir[0], Es.light.dir[1], Es.light.dir[2]);
         if (getenv("FOGPOC_POSEDUMP")) {
             fprintf(stderr, "[posedump] t=%.3f useFixed=%d eye=(%.3f, %.3f, %.3f) "
