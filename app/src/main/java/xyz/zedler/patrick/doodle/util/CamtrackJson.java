@@ -290,18 +290,22 @@ public final class CamtrackJson {
       if (pos < len && s.charAt(pos) == '-') {
         pos++;
       }
-      boolean digits = false;
-      while (pos < len) {
-        char c = s.charAt(pos);
-        if (c >= '0' && c <= '9') {
-          pos++;
-          digits = true;
-        } else {
-          break;
-        }
-      }
-      if (!digits) {
+      /* W146 (the W121-prescribed carry, PoC #482 merged): the engine's
+       * json_number_valid law — the integer part takes '0' only alone:
+       * '-'? (0 | [1-9][0-9]*). The old any-digit-run scan accepted
+       * '01'/'-01'/'00' where the C parser (and JSON.parse) reject. */
+      if (pos >= len || s.charAt(pos) < '0' || s.charAt(pos) > '9') {
         throw err("invalid number");
+      }
+      if (s.charAt(pos) == '0') {
+        pos++;
+        if (pos < len && s.charAt(pos) >= '0' && s.charAt(pos) <= '9') {
+          throw err("invalid number");
+        }
+      } else {
+        while (pos < len && s.charAt(pos) >= '0' && s.charAt(pos) <= '9') {
+          pos++;
+        }
       }
       if (pos < len && s.charAt(pos) == '.') {
         pos++;
