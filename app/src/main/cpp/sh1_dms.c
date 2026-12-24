@@ -1092,6 +1092,9 @@ typedef struct Sh1DmsPlayer {
     int             semAtStep;   /* W137: the step whose case body ran last
                                   * (-1 = none): the step-exit calls fire
                                   * once semStep has moved off it */
+    int             semXaPending; /* sd_call.c:834 g_Sd_XaTaskPending: true on
+                                   * the tick SD_Call queues an XA play [4096,5887]
+                                   * before xaAudioIdx becomes non-zero (XaPlaying) */
     unsigned char   semEntered[SH1_DMS_SEM_STEPS];
     int             semMsgIdx;
     int             semAudioIdx;
@@ -1220,6 +1223,7 @@ static void sh1_dms_player_init(Sh1DmsPlayer *p, double rate) {
     p->semPlReset = p->semPlNext = 0;
     p->semJumpsN = 0;
     p->semAGatesN = 0;
+    p->semXaPending = 0;
     /* W135-A1: the skip-gate state (the walk's own; the data loads at
      * the attach) */
     p->semSkipGatesN = 0;
@@ -4544,6 +4548,12 @@ static void sem_enter_step(Sh1DmsPlayer *p) {
          * the stop / last-sfx / stop-all rows: the SFX ids PLAY now,
          * the W123 one-authority suppression law intact) */
         sh1_audio_sd_call(s->sfxId);
+        /* sd_call.c:139-148, 828-835: Sd_XaAudioPlayTaskAdd sets
+         * g_Sd_XaTaskPending = true, NOT g_Sd_AudioWork.xaAudioIdx, so
+         * Sd_AudioStreamingCheck() is != AudioStreamingState_XaPlaying
+         * until the next tick promotes the queued XA play. */
+        if (s->sfxId >= 4096 && s->sfxId <= 5887)
+            p->semXaPending = 1;
     }
     /* W135-A6: THE BGM CROSSFADE / NEW-SONG rows — the ending family's
      * Bgm_* driver calls fire at the step ENTRY (the engine's own case
@@ -4969,6 +4979,7 @@ static void sh1_dms_sem_walk(Sh1DmsPlayer *p, double dt) {
      * the stored dt */
     sh1_lightning_set_dt(dt);
     sh1_audio_dialogue_xa_clock(dt);
+    p->semXaPending = 0;   /* previous tick's queued XA task promoted */
     /* W143 (the owner's LAST5 report — "starts ok, then the voicelines
      * skip and the app crashes"): THE STAND-DOWN. The engine's own exit
      * law — the ending fn's `default:` body runs SysWork_StateSetNext(
@@ -5667,8 +5678,16 @@ static void sh1_dms_sem_walk(Sh1DmsPlayer *p, double dt) {
         const Sh1DmsSemAudioGate *ag = sem_agate_at(p, step);
         if (ag) {
             int active = sh1_audio_dialogue_xa_active();
-            if (ag->cls == 0) {                 /* none: hold while active */
-                if (!active) {
+            int xaNotPlaying = p->semXaPending || !active;
+            int xaPlaying = active && !p->semXaPending;
+            if (ag->cls == 0) {
+                /* LAST3 case 31 (map7_s03_3.c:6319) tests != XaPlaying, NOT
+                 * == None: on the tick case 30 calls SD_Call(4702), the drive
+                 * is XaLoadPending (sd_call.c:155-171, 834) -> passes straight
+                 * into case 32 instead of blocking for the whole 8.5s scream. */
+                int open = (sem_is_drv(p, "LAST3", 0) && step == 31)
+                           ? xaNotPlaying : (!active && !p->semXaPending);
+                if (open) {
                     if (getenv("FOGPOC_CUTTRACE"))
                         fprintf(stderr, "[cuttrace] step %d: the audio gate "
                                 "opens (no stream) — advance\n", step);
@@ -5678,7 +5697,7 @@ static void sh1_dms_sem_walk(Sh1DmsPlayer *p, double dt) {
                     continue;
                 }
             } else {                             /* playing: wait-for-start */
-                if (active) {
+                if (xaPlaying) {
                     p->semStep = step + 1;
                     p->semWaitAcc = 0.0;
                     p->semFadeAcc = p->semHoldAcc = 0.0;
