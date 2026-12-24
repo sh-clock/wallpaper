@@ -490,9 +490,13 @@ static void sh1_worldobj_mapdata_tick(Scene *sc) {
         /* AABB_BUFFER collect at the subject (the port:                 */
         /* sh1_mapdata.c:550-573). Logged on the count change.           */
         static int lastNearby = -1;
-        int nearTrig[16];
+        /* the engine scratch is s_ActiveCollisionTriggers.             */
+        /* collisionTriggers[20] (trigger.h:50); the collect walk is     */
+        /* UNCAPPED (collision.c:54-78: collisionTriggers[count++]) —   */
+        /* outMax is the ONLY cap, so it must carry the engine's 20     */
+        int nearTrig[20];
         int n = sh1x_collision_triggers_nearby(md, (int)posX, (int)posZ,
-                                               nearTrig, 16);
+                                               nearTrig, 20);
         if (n != lastNearby) {
             lastNearby = n;
             printf("[worldobj] collision triggers nearby: %d of %d "
