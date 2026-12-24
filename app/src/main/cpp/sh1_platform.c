@@ -401,7 +401,8 @@ static int write_png_rgb(const char *path, const uint8_t *rgb, int w, int h) {
     png_chunk(f, "IDAT", zbuf, zlen);
     free(zbuf); free(raw);
     png_chunk(f, "IEND", NULL, 0);
+    int ok = !ferror(f);
     fclose(f);
-    return 1;
+    return ok;
 }
 
