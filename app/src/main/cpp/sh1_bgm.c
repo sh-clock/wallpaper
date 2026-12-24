@@ -117,6 +117,18 @@ int  sh1_bgm_pending_is(const char *track);
 void sh1_bgm_crossfade_begin(void);
 void sh1_bgm_new_song_now(void);
 const char *sh1_bgm_track(void);
+/* W153-A: the SD_BranchCTRL BGM rows + the [768,1279] family — the task
+ * map's own dispatch (sh1_audio_sd_call routes here):
+ *   sh1_bgm_stop_task_add          — task 18 (Sd_BgmStopTaskAdd ->
+ *       the pool task 8's -Q7(1/32)/update ramp, sd_call.c:733-755);
+ *   sh1_bgm_fade_to_silence_speed1 — task 22 (bgmFadeSpeed = 1 — the
+ *       0.75/s master ramp, sd_call.c:232-236);
+ *   sh1_bgm_setup_midi_channels    — the [768,1279] family (Sd_Setup-
+ *       BgmMidiChannels -> the pool task 7's song-start step,
+ *       sd_call.c:711-731). */
+void sh1_bgm_stop_task_add(void);
+void sh1_bgm_fade_to_silence_speed1(void);
+void sh1_bgm_setup_midi_channels(int task);
 
 /* the FOGPOC_BGMDUMP self-check (the last section) — called from
  * sh1_bgm_parse before its definition */
@@ -318,6 +330,18 @@ static double g_bgmVolAccum  = 0.0;           /* the 30 Hz update clock  */
 /* SD_Call(23) = 2, cleared by Sd_BgmStopStep (sd_call.c:762). This is  */
 /* NOT g_bgmFadeSpeed above (the KDT layer fade speed, bgm_update.c).   */
 static int g_bgmSdFadeSpeed = 0;
+
+/* W153-A: the [768,1279] family's work pair — the engine's own g_Sd_
+ * AudioWork.midiChannelsVolTask / midiChannelsVolTaskToSet (SD_InitStruct
+ * zeroes both, sd_call.c:368-369): Sd_SetupBgmMidiChannels's guard reads
+ * the pair (sd_call.c:713) and the pool task 7's body Sd_MidiChannelTask-
+ * Update writes them (:704-708). The PoC's corpus BGM switches ride the
+ * W135-A6 surface (sh1_audio_bgm_track_switch — the engine's own Bgm_*
+ * driver rows, bgm_utils.c), so at sh1_audio_sd_call's surface the family
+ * is corpus-LATENT; the pair + the guard are carried verbatim for the
+ * record (the port's dispatch accepts the engine's whole task map). */
+static int g_bgmMidiTask = 0;        /* midiChannelsVolTask            */
+static int g_bgmMidiTaskToSet = 0;  /* midiChannelsVolTaskToSet       */
 
 static double bgm_vol_master(void) {
     return (double)g_bgmVolSet / (double)BGM_VOL_FULL;
@@ -981,6 +1005,103 @@ void sh1_bgm_fade_to_silence(void) {
 }
 
 int sh1_bgm_playing(void) { return g_bgmPlaying; }
+
+/* ==================================================================== */
+/* W153-A: THE SD_BranchCTRL BGM ROWS (the task map's case-0 family —     */
+/* the dispatch in sh1_audio.c routes the raw tasks here)                */
+/* ==================================================================== */
+/* Sd_BgmStopTaskAdd (sd_call.c:733-737): midiChannelsVolTask = NO_VALUE
+ * (the hold latch — Sd_MidiChannelTaskGet's == 0 gate at song_control.c:
+ * 77 holds the pending set-up until the ramp completes and Sd_BgmStopStep
+ * zeroes it, sd_call.c:763) + the pool task 8 = Sd_BgmStop (:739-755):
+ * volumeBgmToSet -= Q7(1/32) = 4 per task update until <= 0 -> the hard
+ * stop (Sd_BgmStopStep :757-764 — Sd_BgmVolumeSet(0,0) + SdSeqStop(0) +
+ * bgmFadeSpeed = 0). The PoC's twin of the task 8 body IS sh1_bgm_stop
+ * (the W2-D law: the 4/40-per-update ramp from the CURRENT master, duck
+ * included — the engine's own ToSet semantics). The NO_VALUE latch has
+ * no PoC twin (the PoC's BGM change waits via the crossfade's own pending
+ * state, the W135-A6 surface) — the write is documented, not faked.
+ * CORPUS: 4 engine sites fire task 18 — bgm_utils.c:83 (Bgm_SongStop),
+ * bgm_update.c:327, song_control.c:68 (Sd_BgmControl's step 1 — the
+ * song-change stop), credits.c:179. */
+void sh1_bgm_stop_task_add(void) {
+    sh1_bgm_stop();   /* the pool task 8's body (the W2-D ramp law) */
+    printf("[bgm] SD_Call(18): the BGM stop task (Sd_BgmStopTaskAdd, "
+           "sd_call.c:733-737 -> the task 8 ramp, the -Q7(1/32)/update "
+           "master walk to Sd_BgmStopStep, :739-755)%s\n",
+           g_bgmStopping ? " - the ramp arms"
+                         : " - nothing sounding (the hard form)");
+}
+
+/* W153-A: SD_BranchCTRL case 22 (sd_call.c:232-236) — the bgmFadeSpeed = 1
+ * form. The switch's own quirk: the arm falls through to `default: break`
+ * (a no-op tail — :235-236 with case 23 sitting AFTER the default), so the
+ * net behavior is `bgmFadeSpeed = 1; break`. The consumer (Sd_TaskPool-
+ * Execute's tail, sd_call.c:1739-1763) owns the master while the speed is
+ * nonzero: volumeBgmToSet falls by 1 per task update on the 0..40 scale —
+ * 1/40 * 30 Hz = 0.75/s on the 0..1 master (HALF the case-23 rate) — and
+ * Sd_BgmStopStep runs at <= 0. The arm's shape is sh1_bgm_fade_to_
+ * silence's twin (the same W2-D stop ramp, the speed-1 rate).
+ * CORPUS: map0_s00_2.c:1179 (func_800DBE00 — the OPEN cutscene's end:
+ * three Sd_SfxStop rows + SD_Call(22) + the state back to Gameplay) +
+ * bgm_utils.c:113 (Bgm_SongFadeOut's !useSlowFade branch — no corpus
+ * caller: the fn is defined, unreferenced). */
+void sh1_bgm_fade_to_silence_speed1(void) {
+    if (!g_bgmPlaying || g_bgmDisabled) return;   /* nothing to fade —
+                                     * the engine's consumer has no
+                                     * master to move (the <= 0 branch
+                                     * is the hard-stop form below) */
+    if (!g_bgmStopping) {
+        /* W149: the fade decrements the CURRENT master, duck included
+         * (sd_call.c:1750).                                           */
+        g_bgmStopVol = bgm_master_factor() * bgm_vol_master();
+        if (g_bgmStopVol <= 0.0) {
+            g_bgmStopping = 0;
+            g_bgmPlaying = 0;
+            bgm_all_off();
+            return;
+        }
+        g_bgmStopping = 1;
+    }
+    g_bgmStopRate = 0.75;         /* 1/40 * 30 Hz — the speed-1 law    */
+    g_bgmSdFadeSpeed = 1;         /* SD_Call(22), sd_call.c:232-236   */
+    printf("[bgm] the fade-to-silence engages (SD_Call(22): "
+           "bgmFadeSpeed = 1 — the 0.75/s master ramp to Sd_BgmStopStep,"
+           " sd_call.c:232-236/:1739-1763 — HALF the SD_Call(23) rate)\n");
+}
+
+/* W153-A: Sd_SetupBgmMidiChannels (sd_call.c:711-718) — the [768,1279]
+ * family's dispatch (SD_Call's case 3/4, :115-119). The guard: the task
+ * differs from BOTH work values -> midiChannelsVolTaskToSet = task + the
+ * pool task 7. The pool task 7's body (func_80046A70, :720-731):
+ * Sd_MidiChannelTaskUpdate (bgmFadeSpeed = 0, ToSet = 0, Task = task,
+ * :704-708) + SdSeqPlay(0,1,0) + volumeBgm = volumeBgmToSet = 40 +
+ * Sd_BgmVolumeSet(40,40) — the song START step. The PoC's twin of that
+ * body IS sh1_bgm_start (the armed bed's fresh session: the 40/40 master
+ * reset — the W149 cite at :726-727 — + the fade-speed clear, the Sd_
+ * MidiChannelTaskUpdate cite at :704-706; the clock/cursor reset is the
+ * SdSeqPlay's own restart). CORPUS: the family is corpus-reachable in the
+ * ENGINE (song_control.c:134 — Sd_BgmSet's own channel-set row, the
+ * table g_BgmChannelSetTask[42] = SD_TASK_CHANNEL_SET(1..40) = 769..808,
+ * sd_call.h:81-82 — every BGM change walks it) but LATENT at the PoC's
+ * sd_call surface: the PoC's BGM switches ride the W135-A6 surface
+ * (sh1_audio_bgm_track_switch). A task with no armed song = the engine's
+ * SdSeqPlay on an empty slot — nothing sounds (the no-events guard). */
+void sh1_bgm_setup_midi_channels(int task) {
+    if (g_bgmMidiTaskToSet != task && g_bgmMidiTask != task) {  /* :713 */
+        g_bgmMidiTaskToSet = task;                              /* :715 */
+        /* the pool task 7's body — func_80046A70 (:720-731) */
+        g_bgmMidiTask = task;      /* Sd_MidiChannelTaskUpdate, :704-708 */
+        g_bgmMidiTaskToSet = 0;
+        sh1_bgm_start();           /* SdSeqPlay(0,1,0) + the 40/40 reset */
+        printf("[bgm] SD_Call(%d): the MIDI channel set-up task "
+               "(Sd_SetupBgmMidiChannels, sd_call.c:711-718 -> func_"
+               "80046A70 :720-731 — SdSeqPlay(0,1,0) + volumeBgm = "
+               "volumeBgmToSet = 40)%s\n", task,
+               g_bgmPlaying ? " — the armed song starts" :
+                             " — no armed song (the empty-slot form)");
+    }
+}
 
 /* ==================================================================== */
 /* W135-A6: THE PENDING SONG + THE CROSSFADE / NEW-SONG LAWS            */

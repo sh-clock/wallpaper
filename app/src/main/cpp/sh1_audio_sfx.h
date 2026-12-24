@@ -29,12 +29,14 @@
  * W134-A9 by contract): the cutscene walk's SD_Call dispatch
  * (src/sh1_dms.c sem_enter_step, the "[cutscene] step %d: SD_Call(%d)"
  * site) routes the task through sh1_audio_sd_call(task) — the twin
- * carries the listed families: the XA stop task 19 + the XA play family
- * [4096,5887] (the W122 forms), the SFX play family [1280,1791], the
- * stop family [1792,2303] (the target sfxId = task - 0x200), the
- * last-sfx stop [2816,3327], the stop-all tasks 16/17, and task 23
- * (the BGM fade, sh1_bgm_fade_to_silence — W135-A7). Tasks 18/20/21/22
- * are NOT carried (20/21 fall through to the all-sfx/BGM/XA stops).
+ * carries the engine's WHOLE task map (W153-A, sd_call.c:105-149): the
+ * high-byte category switch with the raw BranchCTRL tasks 1/2/3/4/
+ * 16/17/18/19/20/21/22/23 (the fall-through chains verbatim, sd_call.
+ * c:194-262), the [768,1279] channel-set family, the SFX play family
+ * [1280,1791], the stop family [1792,2303] (the target sfxId =
+ * task - 0x200), the last-sfx stop [2816,3327], and the XA play
+ * family [4096,5887] ONLY — a task > 5887 is the engine's own SILENT
+ * no-op (no default arm, sd_call.c:148).
  * A bank that is not loaded REJECTS with a print (the engine's own
  * failed-task form — never a crash).
  */
@@ -100,9 +102,16 @@ void sh1_audio_sfx_stop_all(void);
 
 /* ---- THE SD_Call TASK MAP TWIN (sd_call.c:105-149) -------------------
  * One surface for the walk / the harness / any future caller; see the
- * banner for the task families it carries. Task 23 (the BGM fade) is
- * routed to sh1_bgm_fade_to_silence (W135-A7); the other load/control/
- * BGM families are outside the SFX dispatch (the BGM lives in sh1_bgm.c). */
+ * banner for the task families it carries. W153-A: the map is COMPLETE —
+ * the engine's own high-byte category switch (sd_call.c:108): case 0 ->
+ * SD_BranchCTRL (the raw tasks 1/2/3/4/16/17/18/19/20/21/22/23, the
+ * fall-through chains verbatim), case 3/4 -> the [768,1279] channel-set
+ * family (sh1_bgm_setup_midi_channels), case 5/6 / 7/8 / 11/12 -> the
+ * SFX play/stop/last-stop families, and case 16..22 -> the XA play
+ * family [4096,5887] ONLY. > 5887: the engine's own silent no-op (no
+ * default arm, sd_call.c:148). The BGM rows route to sh1_bgm.c's own
+ * laws (W135-A7 + the W153-A block); the load families ([32,72) KDT,
+ * [160,245) VAB) are the PoC's staged-payload arm's own surface. */
 void sh1_audio_sd_call(int task);
 
 /* ---- THE BGM CROSSFADE / NEW-SONG ROWS (W135-A6, bgm_utils.c) --------
