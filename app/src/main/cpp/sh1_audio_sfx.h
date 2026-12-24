@@ -17,10 +17,11 @@
  *                          volumeMin} -> the volume switch chains
  *   SdVoKeyOn              smf_snd.c:1217-1295  the ALL-TONES-IN-RANGE
  *                          walk + the first-SPU_OFF voice allocation
- *   SdUtKeyOnV             smf_snd.c:1371-1450  the VAG address law
- *                          (the size-table prefix sum * 8), the ADSR
- *                          pair verbatim, the pan/mvol volume chain,
- *                          Note2Pitch
+ *   SdUtKeyOnV             smf_snd.c:1371-1537  the VAG address law
+ *                          (the size-table prefix sum * 8, :1428-1439),
+ *                          the ADSR pair verbatim (:1443-1446), the
+ *                          pan/mvol volume chain (:1469-1501),
+ *                          Note2Pitch (:1512)
  *   Sfx_DistanceAttenuatedVolumeGet  sfx.c:98-149  the 2^-x dual
  *                          distance attenuation
  *
@@ -28,12 +29,14 @@
  * W134-A9 by contract): the cutscene walk's SD_Call dispatch
  * (src/sh1_dms.c sem_enter_step, the "[cutscene] step %d: SD_Call(%d)"
  * site) routes the task through sh1_audio_sd_call(task) — the twin
- * carries the whole map: the XA stop task 19 + the XA play family
+ * carries the listed families: the XA stop task 19 + the XA play family
  * [4096,5887] (the W122 forms), the SFX play family [1280,1791], the
  * stop family [1792,2303] (the target sfxId = task - 0x200), the
- * last-sfx stop [2816,3327], the stop-all tasks 16/17.  A bank that is
- * not loaded REJECTS with a print (the engine's own failed-task form —
- * never a crash).
+ * last-sfx stop [2816,3327], the stop-all tasks 16/17, and task 23
+ * (the BGM fade, sh1_bgm_fade_to_silence — W135-A7). Tasks 18/20/21/22
+ * are NOT carried (20/21 fall through to the all-sfx/BGM/XA stops).
+ * A bank that is not loaded REJECTS with a print (the engine's own
+ * failed-task form — never a crash).
  */
 
 #ifndef SH1_AUDIO_SFX_H
@@ -44,7 +47,7 @@
  * engine returns the key-on voice index; the port fires EVERY tone of
  * the program whose key range covers the note — the ALL-TONES-IN-RANGE
  * law, smf_snd.c:1250-1257 — so the count is the faithful form).
- *   sfxId    1280..1699 (Sfx_Base = 1280, sfx_ids.h:7; 420 rows)
+ *   sfxId    1281..1699 (1280 = Sfx_Base, NO_VALUE; the 420-row table)
  *   sdVol    Sd_SfxPlay's q0_8 attenuation arg — SUBTRACTED
  *            (targetVol = 127 + volumeMin; targetVol -= targetVol*sdVol/
  *            255 — sd_call.c:427-428; SD_Call passes 0)
@@ -62,9 +65,10 @@ int sh1_audio_sfx_play(int sfxId, int sdVol, int balance);
  * Sd_SfxPlay's balance arg (sfx.c:168 -> :202).
  *   volQ8  the source volume in the engine's loudness domain
  *          (255 = 1.0; the SFX layer's own volume)
- *   x,y,z  the source position (the PoC's listener is the camera, so
- *          the engine's camera-to-player term collapses to its own
- *          >= Q12(1.0) clamp — the source term carries the law) */
+ *   x,y,z  the camera(listener)-relative offset (soundPos - camPos,
+ *          vc_util.c:378-380); the port uses |offset| and its direction
+ *          directly (the engine's camera-to-player term collapses to
+ *          its own >= Q12(1.0) clamp — the source term carries the law) */
 int sh1_audio_sfx_play_at(int sfxId, int volQ8, double x, double y, double z);
 
 /* W136-T3: the pan law's listener basis — the view matrix's FIRST
@@ -96,8 +100,9 @@ void sh1_audio_sfx_stop_all(void);
 
 /* ---- THE SD_Call TASK MAP TWIN (sd_call.c:105-149) -------------------
  * One surface for the walk / the harness / any future caller; see the
- * banner for the task families it carries. Load/control/BGM families
- * are outside the SFX dispatch (the BGM lives in sh1_bgm.c). */
+ * banner for the task families it carries. Task 23 (the BGM fade) is
+ * routed to sh1_bgm_fade_to_silence (W135-A7); the other load/control/
+ * BGM families are outside the SFX dispatch (the BGM lives in sh1_bgm.c). */
 void sh1_audio_sd_call(int task);
 
 /* ---- THE BGM CROSSFADE / NEW-SONG ROWS (W135-A6, bgm_utils.c) --------
@@ -114,11 +119,11 @@ void sh1_audio_bgm_track_switch(const char *track, int law);
 
 /* ---- THE VOICELINE PRODUCTION FIX (the page-gate law) ----------------
  * The decoded payload's duration — frames/rate, populated at REGISTRA-
- * TION time (never lazily mid-cutscene: the eager speaker pass pulls
- * the corpus scan at the room/cutscene BOOT — the A4 root-cause-D
- * 266 MB re-scan freeze/OOM family). Returns the seconds (0.0 when the
- * line is data-only/absent — the caller's gate treats 0 as "no length
- * evidence: keep the extracted ~J seconds"). */
+ * TION time. The eager speaker pass pulls the corpus scan at the room/
+ * cutscene BOOT (the A4 root-cause-D 266 MB re-scan freeze/OOM family);
+ * the fire-time scan remains for a genuine payload gap (W128-F).
+ * Returns the seconds (0.0 when the line is data-only/absent — no
+ * production consumer yet; the walk's ~J gate remains). */
 double sh1_audio_dialogue_xa_length(int sfxId);
 
 /* The existing W122 dialogue surface (declared here for the one-header
