@@ -1824,13 +1824,12 @@ static int sfx_keyon_volume(const Sh1VabBankDb *bank, int prog,
 #define SH1_AUDIO_MAX_SFX_BIND 96
 static struct { int sfxId; int voiceIdx; } g_sfxBind[SH1_AUDIO_MAX_SFX_BIND];
 static int g_sfxBindN = 0;
-static int g_sfxLastId = 0;      /* Sd_LastSfxStop's target (voice 23's twin) */
 
 /* the W123 SFX extension: the cutscene bed rows suppressed because the
  * W122 walk fires the same sfxId (the double-fire law, sh1_dms.c) */
 static int g_csSup[SH1_AUDIO_MAX_BED];
 
-static void sfx_bind_reset(void) { g_sfxBindN = 0; g_sfxLastId = 0; }
+static void sfx_bind_reset(void) { g_sfxBindN = 0; }
 
 static void sfx_bind_record(int sfxId, int voiceIdx) {
     for (int i = 0; i < g_sfxBindN; i++)
@@ -1839,7 +1838,6 @@ static void sfx_bind_record(int sfxId, int voiceIdx) {
     g_sfxBind[g_sfxBindN].sfxId = sfxId;
     g_sfxBind[g_sfxBindN].voiceIdx = voiceIdx;
     g_sfxBindN++;
-    g_sfxLastId = sfxId;
 }
 
 /* W136-T3: Sd_SfxPlay's unconditional clear (sd_call.c:477-484) — the
@@ -2501,15 +2499,12 @@ void sh1_audio_sfx_stop(int sfxId) {
            sfxId, stopped);
 }
 
-/* Sd_LastSfxStop (sd_call.c:653-656) = SdUtKeyOffV(23) — the radio
- * static's reserved voice. The port's twin: the LAST fired sfxId's binds
- * (the engine's voice 23 is exactly the last radio loop's hard-bind). */
+/* Sd_LastSfxStop (sd_call.c:653-656) = SdUtKeyOffV(23) — the RADIO-STATIC
+ * reserved voice (Sfx_RadioStaticLoop 1322, sd_call.c:463-469), NOT the
+ * last fired sfx. The old port stopped g_sfxLastId (any last sfx); the
+ * engine's voice 23 is the radio-static bind's slot. */
 void sh1_audio_sfx_stop_last(void) {
-    if (g_sfxLastId > 0)
-        sh1_audio_sfx_stop(g_sfxLastId);
-    else
-        printf("[sfx] last-sfx stop: nothing fired (Sd_LastSfxStop, "
-               "sd_call.c:653-656)\n");
+    sh1_audio_sfx_stop(1322);
 }
 
 /* Sd_AllSfxWithRRStop (sd_call.c:690-698): every SPU voice keyed off —

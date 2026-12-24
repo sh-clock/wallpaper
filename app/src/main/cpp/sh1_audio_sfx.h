@@ -83,8 +83,9 @@ void sh1_audio_sfx_listener_view(double colX, double colY, double colZ);
  * g_Sd_AudioPlayingIdxList, sd_call.c:477-484). */
 void sh1_audio_sfx_stop(int sfxId);
 
-/* Sd_LastSfxStop (sd_call.c:653-656 = SdUtKeyOffV(23)): stops the LAST
- * fired sfxId's binds (the radio-static reserved-voice form). */
+/* Sd_LastSfxStop (sd_call.c:653-656 = SdUtKeyOffV(23)): releases the
+ * RADIO-STATIC reserved voice (Sfx_RadioStaticLoop 1322; the special-case
+ * key-on at sd_call.c:463-469 binds voice 23), NOT the last fired sfx. */
 void sh1_audio_sfx_stop_last(void);
 
 /* Sd_AllSfxWithRRStop (sd_call.c:690-698): keys off every SPU voice —
