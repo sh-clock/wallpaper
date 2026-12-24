@@ -117,7 +117,7 @@
 /*                                                                      */
 /* THE WALK'S CONTINUE LAW (binary-proven — MAP0_S01.BIN @ 0x800CCB8C,  */
 /* sha1 83a43c7f vs the decomp's splat map0_s01.yaml; the disasm      */
-/* re-derived in evidence/w151/glass_spawn_disasm.txt): BOTH skip paths      */
+/* re-derived in harness/glass_spawn_disasm.txt): BOTH skip paths      */
 /* RETRY the same cell — the disc cull's continue (glass.c:103) and     */
 /* the rim roll's continue (glass.c:108) branch straight to the loop   */
 /* condition (0x800CCDA8 / 0x800CCE04 -> 0x800CD154, the beqz after    */

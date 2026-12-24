@@ -206,37 +206,6 @@ static void hud_panel(Frame *fb, int x, int y, int w, int h) {
 /* apply Gfx_MapEnvSet(idx, idx) — the single-preset view; the engine
  * itself boots identical pairs this way ({16,16}, {13,13}, ...). The
  * isFlashlightUnavailable auto-off rule stays engine-exact.           */
-/* v33.8-WP (v10_7 graft): the GRADUAL env transition authoring path
- * (the Android Auto-Mode boundary seam consumes it). W74-a5: the ONLY
- * caller is the Android Auto-Mode boundary seam (sh1_main.c, inside the
- * #ifdef __ANDROID__ block), so the definition is __ANDROID__-gated —
- * a plain host-bench build (bench/build_host_engine.sh, no __ANDROID__)
- * otherwise warns "'live_apply_env_transition' defined but not used".
- * (live_pair_entry_of stays ungated: live_apply_preset and the boot
- * path call it on every platform.) */
-static int live_pair_entry_of(int p0, int p1);   /* fwd: defined later */
-#ifdef __ANDROID__
-static void live_apply_env_transition(LiveApp *A, int idx, const char *why) {
-    if (idx < 0 || idx >= SH_PRESET_COUNT) return;
-    A->modeCursor = idx;
-    A->pairCursor = live_pair_entry_of(idx, idx);
-    sh_env_transition_start(&A->env, idx, idx);
-    const ShEffectsInfo *p = &SH_MAP_EFFECTS_INFOS[idx];
-    printf("[env] Gfx_MapEnvUpdate(%d,%d,PrimitiveType_S32) via %s — %s\n"
-           "      gradual blend: %s -> %s over ~3 s (raised-cosine, "
-           "func_8003F6F0 + func_8003F838)\n"
-           "      target spot %d/4096  wLI %d/4096  tint %d/%d/%d  fog %s %d "
-           "(%d,%d,%d)  maxB 0x%02X  enum-%d\n",
-           idx, idx, why, SH_MODE_NAMES[idx],
-           "current live env", SH_MODE_NAMES[idx],
-           p->spotLightIntensity, p->worldLightIntensity,
-           p->worldTintQ12[0], p->worldTintQ12[1], p->worldTintQ12[2],
-           p->field_E ? (p->field_E == 3 ? "DYN" : "ON ") : "OFF",
-           p->fogDistance, p->fogColor[0], p->fogColor[1], p->fogColor[2],
-           p->flags[1], p->flags[2]);
-}
-#endif /* __ANDROID__ (the Android Auto-Mode boundary seam is the only caller) */
-
 static void live_apply_preset(LiveApp *A, int idx, const char *why) {
     if (idx < 0 || idx >= SH_PRESET_COUNT) return;
     A->modeCursor = idx;

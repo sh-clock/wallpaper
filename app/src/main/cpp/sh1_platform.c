@@ -175,6 +175,15 @@
  * (tools/extract_drool_tim.py on input/EF.TIM + input/BLD.TIM; there is no
  * SH1X.droolTex override — see sh1_drool.c's header). */
 #include "drool_tim_data.h"
+/* W149 (ufo): the UFO family's sheet = ENBAN.TIM (the effect texture the
+ * five Channeling-Stone cutscene drivers load per map — map1_s03.c:1479 /
+ * map4_s05.c:360 / map5_s01.c:830 / map6_s01_2.c:725 / map6_s02_2.c:423):
+ * the 128x128-texel 4bpp sheet at VRAM (896,0) page 12 (page-local u 128
+ * — the prim's u 128..255 window, ufo.c:146) + the ONE 16-entry CLUT row
+ * at (768,128) (the draw's tpage word 44 / clut getClut(768,128),
+ * ufo.c:145-146); VERBATIM (tools/extract_ufo_tim.py on the rip's
+ * TIM/ENBAN.TIM; a SH1X.ufoTex EXTRAs block overrides it at load). */
+#include "ufo_tim_data.h"
 /* the engine's VERBATIM sine LUT (g_SineTable from libkmath.s) — v8:
  * Math_Sin/Math_Cos are RAW 4096-entry lookups (no interpolation); needed
  * for the weather-transition sine driver (Particle_SystemUpdate) and the

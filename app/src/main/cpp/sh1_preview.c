@@ -20,6 +20,10 @@ typedef struct {
     Smoke smoke;             /* W83: the smoke particle family (30Hz ticks) */
     Drool drool;             /* W102 A1-F2: the drool family (drool.c, 30Hz
                               * ticks — the Split Head's drool, MAP1_S05/S06) */
+    Ufo ufo;                 /* W149: the UFO family (ufo.c, 30Hz ticks — the
+                              * ENBAN saucers of the five Channeling-Stone
+                              * cutscene overlays MAP1_S03/M4S05/M5S01/
+                              * M6S01/M6S02) */
     ShEnv env;               /* v4: night/flashlight env (30Hz ticks)    */
     Frame fb;
     uint32_t *argb;          /* fb.w*fb.h; DIB / ZPixmap pixel layout    */
@@ -367,6 +371,15 @@ static CamPose live_advance(LiveApp *A, double dt) {
             else       drool_sync_live(&A->drool, A->play.t);
         }
         A->R.drool = A->drool.enabled ? &A->drool : NULL;
+        /* W149: the UFO family ticks on the same whole-tick grid (the same
+         * func_8005E89C slot loop as the fire/glass/acid/smoke/drool; the
+         * emitter cadence is the cutscene's per-frame spawn — the module's
+         * POST-event stand-in fires it every tick) */
+        if (A->ufo.enabled) {
+            if (stall) ufo_sync_live_stall(&A->ufo, A->play.t);
+            else       ufo_sync_live(&A->ufo, A->play.t);
+        }
+        A->R.ufo = A->ufo.enabled ? &A->ufo : NULL;
         sh_pose_lookat_set(&cp.ev);   /* V53: the frame's look-at */
         /* W136: the env family's stall variant — ONE WorldEnv_Update with
          * g_DeltaTime = 273 on the 2-tick catch-up frame (the same v43

@@ -1699,6 +1699,11 @@ static int32_t g_Cut_ProjDistNoFlag = 0;
     ((g_Screen_FadeStatus & 0x7) == ScreenFadeState_FadeOutComplete)
 #define Screen_IsFadeNone() \
     (g_Screen_FadeStatus == CUT_SCREEN_FADE_STATUS(ScreenFadeState_None, 0))
+/** fade.h:48-55's live-state predicates exposed for the walk's Wait/Auto
+ *  completion poll — Event_ScreenFadeCmd's Wait branch (events_util.c:
+ *  276-291) polls exactly these macros against g_Screen_FadeStatus. */
+int sh1_screen_is_fade_finished(void) { return Screen_IsFadeFinished(); }
+int sh1_screen_is_fade_none(void)     { return Screen_IsFadeNone(); }
 /** Screen_FadeStart(reset, fadeIn, isWhite) (fade.h:66-69) — verbatim. */
 static void Screen_FadeStart(int reset, int fadeIn, int isWhite) {
     g_Screen_FadeStatus =
@@ -1927,6 +1932,20 @@ void sh1_screen_fade_start(int reset, int fadeIn, int isWhite)
 void sh1_screen_fade_timestep_reset(void)
 {
     Screen_FadeTimestepReset();
+}
+
+/** GameState_InGame_Update case 0 (game_sys_states.c:79-81) — VERBATIM:
+ *  the state-entry reveal the engine runs every time gameplay resumes
+ *  after an event/cutscene (the driver's default clause StateSetNext(
+ *  SysState_Gameplay) lands here): Screen_FadeStart(true, true, false)
+ *  + g_ScreenFadeTimestep = Q12(3.0f) — the 1/3 s default-speed reveal
+ *  out of whatever black the cutscene's fades left standing. The walk's
+ *  W148 fade fires make mid-cutscene black-outs real; without this site
+ *  the port stayed black after every cutscene that ended on one. */
+void sh1_gamestate_ingame_reveal(void)
+{
+    Screen_FadeStart(1 /*true*/, 1 /*true*/, 0 /*false*/);
+    g_ScreenFadeTimestep = 3 * 4096;
 }
 
 /** The Event_ScreenFadeCmd triggers the map drivers actually call

@@ -1220,6 +1220,12 @@ typedef struct {
      * scene_merge realloc rule: recorded AFTER the final merge) */
     float   *sceneVerts;        /* the Scene.verts pointer (8 floats/v) */
     int      sceneVertBase;     /* this instance's first vertex index */
+    /* W148: the SubCharacter's OWN timer_C6 fade factor (chara.h:160 —
+     * the ending drivers' per-tick ramp; npc_main.c:364 passes the
+     * slot's own value at EVERY WorldGfx_CharaDraw). The renderer's
+     * vcol dim consumes it (draw.c:1250-1292: the chara dims to
+     * (1 - timer) * the tint while timer != 0). */
+    int32_t  timerC6;
 } AnmCharaInst;
 
 static AnmChara     g_anmCharas[ANM_MAX_CHARAS];
@@ -3012,6 +3018,12 @@ static int sh1_chara_add(const char *glbPath, const char *anmPath,
         }
         int vertBase = dst->vertCount;
         if (!scene_merge(dst, &tmp)) {
+            /* W149: the loader now ACCEPTS a nodeful-but-meshless GLB
+             * (the empty-cell law) — scene_merge's itemCount<=0 refusal
+             * leaves tmp's fields allocated, so free them before the
+             * refusal returns (the sh1x_load_neighbors twin of this
+             * leak class). */
+            scene_free(&tmp);
             fprintf(stderr, "chara %s: scene merge failed\n", glbPath);
             return -1;
         }
@@ -3857,6 +3869,58 @@ int sh1_anm_player_playback_end(void) {
     return -1;
 }
 
+/* ==================================================================== */
+/* W148: THE timer_C6 FADE SURFACE — the SubCharacter's own fade factor  */
+/* (chara.h:160 `q3_12 timer_C6`), set per tick by the ending drivers'  */
+/* ramp rows (sh1_dms.c's (b1.5) block) and consumed at the item draw   */
+/* (sh1_render.c's WorldGfx_CharaDraw dim law, draw.c:1250-1292: the    */
+/* chara's lighting dims to (1 - timer) * worldTintColor while timer != 0 */
+/* — LAST5 fn1 case 6's NPC4 0.25/s ramp to 1.0 = THE GOD'S BIRTH       */
+/* FADE-TO-BLACK, map7_s03_3.c:7147-7150).                              */
+/* ==================================================================== */
+static int32_t g_anmC6Any;   /* any instance faded — the render fast gate */
+
+void sh1_anm_npc_timer_c6(const char *charaName, int32_t c6Q12) {
+    if (!charaName || !charaName[0]) return;
+    int row = -1;
+    AnmChara *c = sh1_anm_chara_find(charaName, &row);
+    if (!c) return;
+    for (int k = 0; k < g_anmInstCount; k++) {
+        AnmCharaInst *inst = &g_anmInsts[k];
+        if (inst->c != c) continue;      /* every instance of the chara —
+                                          * the SubCharacter IS the slot */
+        inst->timerC6 = c6Q12;
+        if (c6Q12 != 0) g_anmC6Any = 1;
+    }
+}
+
+void sh1_anm_timer_c6_clear(void) {
+    for (int k = 0; k < g_anmInstCount; k++)
+        g_anmInsts[k].timerC6 = 0;
+    g_anmC6Any = 0;
+}
+
+int sh1_anm_timer_c6_active(void) {
+    return g_anmC6Any;
+}
+
+/* the fade factor owning a Scene item — the chara's render slice (the
+ * item's vbase/vcount span [inst->sceneVertBase, +vertCount)). 0 = no
+ * fade (a room item / an unfaded chara — the engine's timer == 0 law
+ * leaves the draw's tint untouched). */
+int32_t sh1_anm_item_timer_c6(int vbase) {
+    if (!g_anmC6Any) return 0;
+    for (int k = 0; k < g_anmInstCount; k++) {
+        const AnmCharaInst *inst = &g_anmInsts[k];
+        if (inst->timerC6 == 0 || !inst->c) continue;
+        int base = inst->sceneVertBase;
+        int span = inst->c->vertCount;
+        if (vbase >= base && vbase < base + span)
+            return inst->timerC6;
+    }
+    return 0;
+}
+
 int sh1_anm_npc_playback_end(const char *charaName) {
     if (!charaName || !charaName[0]) return -1;
     int row = -1;
@@ -3984,7 +4048,12 @@ int sh1_anm_npc_rebind(const char *from, const char *to) {
             return 0;
         }
         int vertBase = sc->vertCount;
-        if (!scene_merge(sc, &tmp)) return 0;
+        if (!scene_merge(sc, &tmp)) {
+            /* W149: same meshless-src refusal class as sh1_chara_add
+             * above — tmp's fields must be freed, not leaked. */
+            scene_free(&tmp);
+            return 0;
+        }
         inst->c = dst;
         inst->sceneVertBase = vertBase;
         /* W134-A3: the TO identity row + its CURRENT ANM set (the cell

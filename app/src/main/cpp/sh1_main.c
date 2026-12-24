@@ -2935,6 +2935,11 @@ int main(int argc, char **argv) {
      * window --drool-strand/--drool-strand-close/--drool-strand-width, and
      * the verbatim idle drip's speed/heading --drool-speed/--drool-heading). */
     int droolForced = -1;               /* -1 CLI-silent (--drool / --no-drool) */
+    int ufoForced = -1;                 /* W149: -1 CLI-silent (--ufo / --no-ufo) */
+    int ufoBeam = 0;                    /* --ufo-beam: the close-up variant */
+    int ufoAtSet = 0;                    /* --ufo-at X,Y,Z (glTF m)            */
+    float ufoAt[3] = { 0.0f, 0.0f, 0.0f };
+    unsigned ufoSeed = UFO_SEED_DEFAULT; /* W149: --ufo-seed                  */
     unsigned droolSeed = DROOL_SEED_DEFAULT;   /* --drool-seed             */
     int droolAtSet = 0;                 /* --drool-at X,Y,Z (glTF m)     */
     float droolAt[3] = { 0.0f, 0.0f, 0.0f };
@@ -3738,6 +3743,31 @@ int main(int argc, char **argv) {
             }
             droolHeadingL = n;
         }
+        /* W149: the UFO family's debug surfaces — the flags sh1_ufo.c's
+         * header documents (the --drool/--acid discipline: the --ufo force
+         * pair, the seed validation form, the --ufo-at triple the
+         * --drool-at cli_xyz form, and the beam arm switch). */
+        else if (!strcmp(a, "--no-ufo")) { ufoForced = 0; }
+        else if (!strcmp(a, "--ufo")) { ufoForced = 1; }
+        else if (!strcmp(a, "--ufo-seed") && i + 1 < argc) {
+            const char *v = argv[++i];
+            char *end = NULL;
+            unsigned long n = strtoul(v, &end, 0);
+            if (*v == '-' || end == v || *end != '\0') {
+                fprintf(stderr, "bad --ufo-seed (not a number: '%s')\n", v);
+                return 1;
+            }
+            ufoSeed = (unsigned)n;
+        }
+        else if (!strcmp(a, "--ufo-at") && i + 1 < argc) {
+            i++;                               /* the triple's first argument */
+            if (!cli_xyz(argc, argv, &i, ufoAt)) {
+                fprintf(stderr, "bad --ufo-at (expect X,Y,Z glTF metres)\n");
+                return 1;
+            }
+            ufoAtSet = 1;
+        }
+        else if (!strcmp(a, "--ufo-beam")) { ufoBeam = 1; }
         else if (!strcmp(a, "--glass-seed") && i + 1 < argc) {
             const char *v = argv[++i];
             char *end = NULL;
@@ -7122,6 +7152,47 @@ int main(int argc, char **argv) {
     else
     printf("[drool] disabled (overlay=%s)\n",
            sc.sh1x.droolOverlay == 0 ? "MAP1_S05" : sc.sh1x.droolOverlay == 1 ? "MAP1_S06" : "none");
+    /* ---- W149: the UFO particle family (ufo.c — the ENBAN saucer sprite
+     * of the five Channeling-Stone cutscenes: MAP1_S03, MAP4_S05, MAP5_S01,
+     * MAP6_S01, MAP6_S02; the W148 census's C3 gap — the family was
+     * catalog-only). Gated on the overlay binding (SH1X.env.overlay -> the
+     * five map headers' func_B4 slot = sharedFunc_800CE688_1_s03); --ufo
+     * forces it on for the overlay (the test-render switch), --no-ufo
+     * forces it off. The staging globals are set BEFORE the init (the
+     * --glass seed discipline, v41-ENGFX bug 2): --ufo-at pins the debug
+     * emitter origin (the MAP1_S03/MAP5_S01/MAP6_S02 origins are binary
+     * overlay .data — the documented stand-in; MAP4_S05's (155,-16,28) and
+     * MAP6_S01's ring center (-23,-1,18) are code-verbatim), --ufo-beam
+     * arms the close-up variant (the step-8 call's arg3&1 — the full-
+     * screen beam overlay + the bigger close-up sprite). */
+    g_ufoSeed = ufoSeed;
+    g_ufoAtSet = ufoAtSet;
+    for (int c = 0; c < 3; c++) g_ufoAt[c] = ufoAt[c];
+    ufo_init(&A.ufo, sc.sh1x.ufoOverlay);
+    A.ufo.beam = ufoBeam;
+    ufo_reset(&A.ufo);   /* rebind the emitter table to the --ufo-beam set */
+    A.ufo.enabled = sc.sh1x.ufoOverlay >= 0;
+    if (ufoForced >= 0) A.ufo.enabled = ufoForced && sc.sh1x.ufoOverlay >= 0;
+    if (A.ufo.enabled || g_verbose)
+    printf("[ufo] %s (overlay=%s, buffer=%d, emitters=%d, sheet=%s, seed=%u, "
+           "beam=%s, at=%s)\n",
+           A.ufo.enabled ? "enabled" : "disabled",
+           sc.sh1x.ufoOverlay == 0 ? "MAP1_S03" : sc.sh1x.ufoOverlay == 1 ? "MAP4_S05" :
+           sc.sh1x.ufoOverlay == 2 ? "MAP5_S01" : sc.sh1x.ufoOverlay == 3 ? "MAP6_S01" :
+           sc.sh1x.ufoOverlay == 4 ? "MAP6_S02" : "none",
+           A.ufo.count, A.ufo.nEmitters,
+           g_ufoTexSrc ? "SH1X.ufoTex" : "ufo_tim_data.h",
+           g_ufoSeed,
+           A.ufo.beam ? "on (the close-up arg3&1 variant)" : "off",
+           A.ufo.atSet ? "(debug --ufo-at origin)" :
+           A.ufo.nEmitters > 0 && A.ufo.em[0].binOnly ?
+           "(BINARY-ONLY .data origin — the documented (0,0,0) stand-in)" :
+           "(the verbatim decomp emitter origin)");
+    else
+    printf("[ufo] disabled (overlay=%s)\n",
+           sc.sh1x.ufoOverlay == 0 ? "MAP1_S03" : sc.sh1x.ufoOverlay == 1 ? "MAP4_S05" :
+           sc.sh1x.ufoOverlay == 2 ? "MAP5_S01" : sc.sh1x.ufoOverlay == 3 ? "MAP6_S01" :
+           sc.sh1x.ufoOverlay == 4 ? "MAP6_S02" : "none");
     /* the env light anchors to the virtual camera (HERO, per the task
      * spec); establish the initial env state (the engine runs
      * Gfx_EffectsUpdate on the first frame; dt = 0 keeps the flashlight
@@ -7238,6 +7309,7 @@ int main(int argc, char **argv) {
     A.R.fire = A.fire.enabled ? &A.fire : NULL;
     A.R.glass = A.glass.enabled ? &A.glass : NULL;
     A.R.drool = A.drool.enabled ? &A.drool : NULL;   /* W102 A1-F2 */
+    A.R.ufo = A.ufo.enabled ? &A.ufo : NULL;           /* W149 */
     frame_alloc(&A.fb, w, h);
     A.argb = (uint32_t *)malloc((size_t)w * h * 4);
     A.play.t = tStart; A.play.speed = 1.0;
@@ -7291,6 +7363,10 @@ int main(int argc, char **argv) {
         Drool Dd = A.drool;
         Dd.ticksDone = 0; Dd.lastTickT = 0;
         drool_reset(&Dd);
+        /* W149: the UFO copy for the deterministic shot */
+        Ufo Us = A.ufo;
+        Us.ticksDone = 0; Us.lastTickT = 0;
+        ufo_reset(&Us);
         /* v41-ENGFX bug 2: the CLI seed goes INTO the reset (the old
          * pre-reset assignment was clobbered by the default re-seed) */
         snow_reset_seed(&Ss, snowSeed);
@@ -7308,6 +7384,7 @@ int main(int argc, char **argv) {
         R.acid = As.enabled ? &As : NULL;     /* W83 */
         R.smoke = Sm.enabled ? &Sm : NULL;    /* W83 */
         R.drool = Dd.enabled ? &Dd : NULL;    /* W102 A1-F2 */
+        R.ufo = Us.enabled ? &Us : NULL;      /* W149 */
         R.env = &Es;
         R.fog = &Es.fog;
         R2View Vr = A.r2;
@@ -7356,6 +7433,7 @@ int main(int argc, char **argv) {
             if (As.enabled) acid_sync_live(&As, P.t);     /* W83 */
             if (Sm.enabled) smoke_sync_live(&Sm, P.t);    /* W83 */
             if (Dd.enabled) drool_sync_live(&Dd, P.t);    /* W102 A1-F2 */
+            if (Us.enabled) ufo_sync_live(&Us, P.t);      /* W149 */
             sh_pose_lookat_set(&cp.ev);   /* V53: the frame's look-at */
             sh_env_sync_live(&Es, P.t, cp.pos, cp.q, 0);
             fx_flare_walk_tick(&R, &cp); /* W60: the per-tick flare exec+ease */
@@ -7550,6 +7628,10 @@ int main(int argc, char **argv) {
         Drool Dd = A.drool;
         Dd.ticksDone = 0; Dd.lastTickT = 0;
         drool_reset(&Dd);
+        /* W149: the UFO copy for the deterministic shot */
+        Ufo Us = A.ufo;
+        Us.ticksDone = 0; Us.lastTickT = 0;
+        ufo_reset(&Us);
         /* v41-ENGFX bug 2: the CLI seed goes INTO the reset (the old
          * pre-reset assignment was clobbered by the default re-seed) */
         snow_reset_seed(&Ss, snowSeed);
@@ -7573,6 +7655,7 @@ int main(int argc, char **argv) {
         R.acid = As.enabled ? &As : NULL;     /* W83 */
         R.smoke = Sm.enabled ? &Sm : NULL;    /* W83 */
         R.drool = Dd.enabled ? &Dd : NULL;    /* W102 A1-F2 */
+        R.ufo = Us.enabled ? &Us : NULL;      /* W149 */
         R.env = &Es;
         /* v8 FIX (latent v7 shot-path bug): R.fog must follow the SIMULATED
          * env (Es), not the boot-state A.env.fog. For every v7-reachable
@@ -7637,6 +7720,7 @@ int main(int argc, char **argv) {
             if (As.enabled) acid_sync_live(&As, P.t);     /* W83 */
             if (Sm.enabled) smoke_sync_live(&Sm, P.t);    /* W83 */
             if (Dd.enabled) drool_sync_live(&Dd, P.t);    /* W102 A1-F2 */
+            if (Us.enabled) ufo_sync_live(&Us, P.t);      /* W149 */
             sh_pose_lookat_set(&cp.ev);   /* V53: the frame's look-at */
             sh_env_sync_live(&Es, P.t, cp.pos, cp.q, 0);
             fx_flare_walk_tick(&R, &cp); /* W60: the per-tick flare exec+ease */

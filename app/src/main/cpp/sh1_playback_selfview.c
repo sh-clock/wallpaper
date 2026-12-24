@@ -56,6 +56,7 @@ int32_t sh1_dms_actor_shift_x(const Sh1DmsPlayer *p);
  * same EventState_Initialize form the fresh boot runs. */
 void sh1_cutscene_audio_end(void);
 void sh1_cutscene_audio_rearm(const char *dmsPath);
+void sh1_gamestate_ingame_reveal(void);   /* W148: game_sys_states.c:79-81 */
 
 /* W96: the cutscene anim-script state (the SetState row evaluation above)
  * — the active row index (-1 = none fired yet) + the one-shot map-ANM
@@ -182,7 +183,11 @@ static struct {
     float rot[3];              /* the boot g_userLightRot                  */
     int   hasRot;              /* the boot g_userLightHasRot               */
     int   line;                /* the boot g_userLightLine                 */
-} s_cutLightBoot = { 0, 0, { 0, 0, 0 }, { -15.0f, 0.0f, 0.0f }, 0, 0 };
+    /* W149: the boot bone-carrier arm state — the scripted arms NULL it
+     * (the engine's map7_s02_2.c:1841-1842 class), the restore re-arms
+     * (the Game_FlashlightAttribsSet class, e.g. map7_s01_2.c:461)   */
+    int   boneArmed;           /* the boot g_lensFlareBoneArmed            */
+} s_cutLightBoot = { 0, 0, { 0, 0, 0 }, { -15.0f, 0.0f, 0.0f }, 0, 0, 0 };
 
 /* B4-F4: the boot-light restore, exported for the disarm/re-arm/restart
  * sites in sh1_main.c — restores the snapshotted boot resolution and
@@ -200,6 +205,14 @@ void sh1_cutscene_light_restore(void) {
         g_userLightWorld[i] = s_cutLightBoot.world[i];
         g_userLightRot[i]   = s_cutLightBoot.rot[i];
     }
+    /* W149: the bone-carrier re-arm — the engine's cutscene-end
+     * Game_FlashlightAttribsSet restore class (map7_s01_2.c:457-463:
+     * LensFlare_LensFlareEnable + Game_FlashlightAttribsSet + the 0.8
+     * intensity; the HIDDEN1 end map7_s02_2.c:2055 the same) restores
+     * the bone pair (lightBoneCoord = playerBoneCoords[HarryBone_
+     * Torso], lensFlareBoneCoord = playerBoneCoords[HarryBone_Root],
+     * effects.c:214-215) after the scripted light NULLed them.      */
+    sh1_lens_flare_bone_arm(s_cutLightBoot.boneArmed);
 }
 
 /** One cutscene frame's light: sample the DMS LIGH/L_IN pair and drive the
@@ -381,6 +394,16 @@ static void sh1_cutscene_light_tick(Sh1DmsPlayer *p)
                 s_cutLightBoot.world[i] = g_userLightWorld[i];
                 s_cutLightBoot.rot[i]   = g_userLightRot[i];
             }
+            /* W149: the scripted NULL arm — the engine's cutscene arms
+             * NULL the bone pair before the free light drives the
+             * position (map7_s02_2.c:1841-1842: g_SysWork.lightBoneCoord
+             * = NULL; g_SysWork.lensFlareBoneCoord = NULL; the same
+             * every scripted arm that takes the light), so the position
+             * comes from the DMS LIGH alone (coord1 == NULL,
+             * bodyprog_80055028.c:254-259). Snapshot + NULL here; the
+             * restore above re-arms.                                 */
+            s_cutLightBoot.boneArmed = g_lensFlareBoneArmed;
+            sh1_lens_flare_bone_arm(0);
             if (cutlight_trace_on())
                 printf("[light] %s row %d: armed — the LIGH/L_IN pair "
                        "drives the light (the driver's own window)\n",
@@ -569,6 +592,12 @@ static CamPose playback_step(Playback *P, const CamTrack *tr, double dt,
                 if (!s_csAudioEnded) {
                     s_csAudioEnded = 1;
                     sh1_cutscene_audio_end();
+                    /* W148: GameState_InGame_Update case 0
+                     * (game_sys_states.c:79-81) — the state-entry
+                     * reveal on the return to gameplay (the engine runs
+                     * it every cutscene end; the W148 fade fires leave a
+                     * real black standing otherwise). */
+                    sh1_gamestate_ingame_reveal();
                 }
                 int bs = sh1_cutscene_border_state();
                 if (bs == CutsceneBorderState_FadeInStart  ||

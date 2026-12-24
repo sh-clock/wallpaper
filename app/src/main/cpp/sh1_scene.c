@@ -668,6 +668,12 @@ typedef struct {
                                      * 1 MAP1_S06 (the boiler basement) — the
                                      * Split Head's drool (drool.c's two map
                                      * headers); -1 = a non-drool overlay    */
+    int ufoOverlay;                /* W149: 0 MAP1_S03, 1 MAP4_S05, 2 MAP5_S01,
+                                     * 3 MAP6_S01, 4 MAP6_S02 — the UFO family
+                                     * (ufo.c, the five Channeling-Stone
+                                     * cutscenes' ENBAN saucers) from
+                                     * env.overlay; -1 = a non-UFO overlay  */
+    int hasUfoTex;                 /* W149: SH1X.ufoTex EXTRAs parsed        */
     int hasDrWave;                 /* v45: the waterRefract payload loaded */
     Sh1xWaterZone waterZones[4];    /* s_WaterZone, max 4 (decomp has <=2)  */
     int nWaterZones;
@@ -903,6 +909,37 @@ static void sh_smoketex_default(void) {
     g_smokeTexInit = 1;
 }
 
+/* W149 (ufo): the UFO family's sheet (ENBAN.TIM — the effect texture the
+ * five Channeling-Stone cutscene drivers load per map: map1_s03.c:1479 /
+ * map4_s05.c:360 / map5_s01.c:830 / map6_s01_2.c:725 / map6_s02_2.c:423,
+ * Fs_QueueStartReadTim(FILE_TIM_ENBAN_TIM) into each map's own s_FsImage-
+ * Desc). The draw's own constants fix the upload: the tpage word 44 =
+ * 0b0101100 = 4bpp page 12 (VRAM x 768, y 0 — dumpTPage's split,
+ * libgpu.h:266-270; fs_queue.c:657 x = u + ((tPage[1] & 0xF) << 6))
+ * with the prim UVs u 128..255 (ufo.c:146) -> the 128-texel-wide sheet
+ * sits at VRAM (896, 0) (u = 128: fs_queue.c:657 128 + 768), and the clut
+ * getClut(768, 128) (ufo.c:145) -> ONE 16-entry row at (768, 128).
+ * ufo_tim_data.h carries the
+ * compiled-in VERBATIM TIM (tools/extract_ufo_tim.py — the repo's
+ * input/ENBAN.TIM = the rip's TIM/ENBAN.TIM, the disc file
+ * TIM/ENBAN.TIM); a GLB SH1X.ufoTex EXTRAs block
+ * (the W149 ripper, _room_ufo_tex) OVERRIDES it at load — the fireTex
+ * contract. g_ufoTexIdx[v][u] = the nibble at sheet texel (u, v) =
+ * (page-12 u - 128, v). */
+#define UFO_TEX_W   128
+#define UFO_TEX_H   128
+static unsigned char g_ufoTexIdx[UFO_TEX_H][UFO_TEX_W];
+static unsigned short g_ufoTexClut[16];
+static int g_ufoTexInit = 0;   /* 0 = not yet; 1 = defaults; 2 = EXTRAs */
+static int g_ufoTexSrc = 0;    /* 0 = ufo_tim_data.h, 1 = SH1X.ufoTex */
+
+static void sh_ufoTex_default(void) {
+    if (g_ufoTexInit) return;
+    memcpy(g_ufoTexIdx, g_ufoTimIdx, sizeof(g_ufoTexIdx));
+    memcpy(g_ufoTexClut, g_ufoTimClut, sizeof(g_ufoTexClut));
+    g_ufoTexInit = 1;
+}
+
 static void sh_watertex_default(void) {
     if (g_waterTexInit) return;
     memcpy(g_waterTexIdx, g_waterTimIdx, sizeof(g_waterTexIdx));
@@ -977,6 +1014,7 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
     sx->acidOverlay = -1;          /* W83: no SH1X.env -> no acid binding (0 is MAP4_S03)   */
     sx->smokeOverlay = -1;         /* W83: no SH1X.env -> no smoke binding (0 is MAP1_S01)  */
     sx->droolOverlay = -1;         /* W84: no SH1X.env -> no drool binding (0 is MAP1_S05)  */
+    sx->ufoOverlay = -1;           /* W149: no SH1X.env -> no UFO binding (0 is MAP1_S03)   */
     const JValue *scenes = jarr(json, "scenes");
     const JValue *sceneDef = jat(scenes, jint(json, "scene", 0));
     if (!sceneDef) return;
@@ -1200,6 +1238,17 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
                  * func_6C/70/74/78) */
                 sx->droolOverlay = !strcmp(ov, "MAP1_S05") ? 0 :
                                    !strcmp(ov, "MAP1_S06") ? 1 : -1;
+                /* W149 (ufo): the five UFO overlays (ufo.c:10 — "UFO effect
+                 * included in M1S03, M4S05, M5S01, M6S01 and M6S02"; the
+                 * five map headers' func_B4 = sharedFunc_800CE688_1_s03:
+                 * map1_s03/header.c:92, map4_s05/header.c:79,
+                 * map5_s01/header.c:83, map6_s01/header.c:80,
+                 * map6_s02/header.c:80) */
+                sx->ufoOverlay = !strcmp(ov, "MAP1_S03") ? 0 :
+                                 !strcmp(ov, "MAP4_S05") ? 1 :
+                                 !strcmp(ov, "MAP5_S01") ? 2 :
+                                 !strcmp(ov, "MAP6_S01") ? 3 :
+                                 !strcmp(ov, "MAP6_S02") ? 4 : -1;
             }
         }
     }
@@ -1451,6 +1500,48 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
                 fprintf(stderr, "sh1x: smokeTex: decoded %d bytes for %dx%d "
                                 "(expect >= 32x96 4bpp + 1 clut row) — using the "
                                 "compiled-in default sheet\n", nb, sw, sh_);
+        }
+        free(sheet);
+    }
+    /* W149 (ufo): SH1X.ufoTex — the UFO family's ENBAN.TIM sheet (4bpp
+     * nibbles, low nibble = even u, row-major from the VRAM (896,0) upload
+     * origin — the prim's page-12 u 128..255 = the sheet-local u 0..127;
+     * ONE CLUT row of 16 = the (768, 128) row). Overrides the compiled-in
+     * ufo_tim_data.h (the verbatim TIM) exactly like fireTex. The addressed
+     * region is the whole 128x128 sheet; a smaller block is ignored. */
+    const JValue *utx = jget(sh, "ufoTex");
+    if (utx && utx->type == JV_OBJ) {
+        int uw = jint(utx, "width", 0), uh = jint(utx, "height", 0);
+        int bpp = jint(utx, "bpp", 4);
+        int expect = (uw > 0 && uh > 0 && uw <= 1024 && uh <= 1024) ? (uw * uh) / 2 : -1;
+        const char *b64 = jstr(utx, "pixels", "");
+        unsigned char *sheet = expect > 0 ? (unsigned char *)malloc((size_t)expect) : NULL;
+        int nb = sheet ? sh_b64_decode(b64, sheet, expect) : -1;
+        const JValue *cl = jarr(utx, "clut");
+        if (sheet && nb == expect && bpp == 4 && uw >= UFO_TEX_W && uh >= UFO_TEX_H && jcount(cl) >= 1) {
+            sh_ufoTex_default();
+            memset(g_ufoTexIdx, 0, sizeof(g_ufoTexIdx));
+            for (int v = 0; v < UFO_TEX_H; v++) {
+                const unsigned char *row = sheet + (size_t)v * (uw / 2);
+                for (int ub = 0; ub < UFO_TEX_W / 2; ub++) {
+                    g_ufoTexIdx[v][ub * 2]     = row[ub] & 0xF;
+                    g_ufoTexIdx[v][ub * 2 + 1] = row[ub] >> 4;
+                }
+            }
+            const JValue *cr = jat(cl, 0);
+            for (int k = 0; k < 16 && cr; k++) {
+                const JValue *cv = jat(cr, k);
+                if (cv)
+                    g_ufoTexClut[k] = (unsigned short)((int)cv->num & 0xFFFF);
+            }
+            g_ufoTexInit = 2;
+            g_ufoTexSrc = 1;
+            sx->hasUfoTex = 1;
+        } else if (nb >= 0 || sheet) {
+            if (!quiet)
+                fprintf(stderr, "sh1x: ufoTex: decoded %d bytes for %dx%d "
+                                "(expect >= 128x128 4bpp + 1 clut row) — using the "
+                                "compiled-in default sheet\n", nb, uw, uh);
         }
         free(sheet);
     }
@@ -1771,6 +1862,20 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
         else if (!strcmp(drv, "scrollBelt")) a->driver = 20;
         else if (!strcmp(drv, "waterRipple")) a->driver = 21; /* map5_s00 */
         else if (!strcmp(drv, "particles")) a->driver = 22;  /* waterfall */
+        else if (!strcmp(drv, "ufo")) a->driver = 24;   /* W149: the UFO
+                    family (ufo.c — the ENBAN saucers of the five
+                    Channeling-Stone cutscenes). The entry is a
+                    manifest-level row (pos None — the stateVar is
+                    cutscene .data); the family itself binds on
+                    SH1X.env.overlay (ufoOverlay, the five map headers'
+                    func_B4 slot), and the runtime lives in sh1_ufo.c —
+                    this branch carries the row so the catalog parse no
+                    longer skips the family (the W148 C3 gap: "driver
+                    ufo is catalog-only: NO current consumer"). NO tick
+                    here: the particle draw is one-shot (field_A = 0 at
+                    the draw's head, ufo.c:65) and the emitter cadence
+                    is the cutscene state machine (the glass family's
+                    event contract). */
         else if (!strcmp(drv, "cutscene"))  a->driver = 7;  /* idle default */
         else if (!strcmp(drv, "static"))   a->driver = 23; /* v40: the static
                     WorldObjects catalog — pose at rot0/pos (the pose fn's
