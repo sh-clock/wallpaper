@@ -707,7 +707,12 @@ static void snow_tick(Snow *S, v3 camPos, v3 camFwd, int dtQ12) {
         }
         switch (p->state) {
         case 0:
-            if (S->spawnCount < 10) {             /* rain density (10)     */
+            /* W132-C1 (steady state): the tick's pass-1 density —
+             * WeatherParticle_Update's default-case branch
+             * (particle.c:1299-1303): 1 for the MAP5_S00/MAP6_S03
+             * sewer overlays, 10 for every other rain compile (the
+             * snow_reset_seed warm-up carries the same law). */
+            if (S->spawnCount < (S->sewerRain ? 1 : 10)) {
                 S->spawnCount++;
                 rain_spawn(S, p, &randv);
             }
