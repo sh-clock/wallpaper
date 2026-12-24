@@ -299,6 +299,74 @@ static double g_bgmStopRate = 3.0;  /* W135-A6: the fade rate per law —
                                          * SD_Call(23) speed 2 = 2/40 @30Hz
                                          * = 1.5/s (sd_call.c:238-240) */
 static int g_bgmStopping = 0;
+
+/* ==================================================================== */
+/* W149: THE XA VOICE-LINE DUCK — THE MISSING volumeBgm PAIR            */
+/*                                                                      */
+/* The engine's BGM master is a two-variable pair, NOT one volume:      */
+/*   gSDVolConfig.volumeBgm      — the TARGET                            */
+/*   gSDVolConfig.volumeBgmToSet — the SMOOTHED value, moved toward the  */
+/*                                 target one unit per task update      */
+/* (sd_call.h:180-186; the smoothing is Sd_TaskPoolExecute's tail,      */
+/* sd_call.c:1764-1781, VOL_EPSILON = Q7(1/64) = 2 units of the 0..40  */
+/* scale, sd_call.c:1688). The full scale is 40 (SD_InitStruct's        */
+/* volumeBgmToSet = volumeBgm = 40, sd_call.c:375-376; Sd_MidiChannels- */
+/* VolumeSet's CC7 127 -> 40 route, sd_call.c:804).                     */
+/*                                                                      */
+/* TWO sites drive the TARGET and the port implemented NEITHER:         */
+/*   sd_call.c:861-866  Sd_XaAudioPlay / XaLoadState_Initialize —       */
+/*     `if (g_Sd_AudioWork.bgmFadeSpeed == 0) volumeBgm = 24;` — EVERY  */
+/*     XA voice line that actually starts DUCKS the whole BGM to 24/40  */
+/*     (60%, ≈ -4.4 dB) while it streams;                             */
+/*   sd_call.c:1128-1133 Sd_XaAudioStop / XaStopState_Cleanup —         */
+/*     `if (bgmFadeSpeed == 0) volumeBgm = 40;` — the restore when the  */
+/*     XA stop task completes.                                          */
+/* The guard is the SD fade variable: while SD_Call(22)/(23) has armed  */
+/* bgmFadeSpeed (1/2, sd_call.c:233/:239) the fade consumer owns        */
+/* volumeBgmToSet (sd_call.c:1739-1763) and the duck stays out. A new   */
+/* song resets BOTH to 40 (func_80046A70's SdSeqPlay path,              */
+/* sd_call.c:726-727) — that reset lands in sh1_bgm_start below.        */
+/*                                                                      */
+/* The port played the bed at full level under every line: the owner's  */
+/* "voice lines and background music" mix complaint. The duck is        */
+/* modelled on the engine's own 0..1 master domain (volumeBgm/40):      */
+/* g_bgmVolTarget is volumeBgm, g_bgmVolSet is volumeBgmToSet, the ramp */
+/* is the engine's 1-unit-per-30 Hz-task-update (1/40 × 30 = 0.75/s)    */
+/* with VOL_EPSILON's 2/40 snap. The Sd_BgmStop / crossfade ramps start */
+/* from the CURRENT (possibly ducked) master, exactly as the engine's   */
+/* ToSet does (sd_call.c:741-745: it decrements whatever stands).       */
+/* ==================================================================== */
+#define BGM_VOL_FULL 40              /* sd_call.c:375-376               */
+#define BGM_VOL_XA   24              /* sd_call.c:865 (the duck)        */
+#define BGM_VOL_EPS  2               /* VOL_EPSILON = Q7(1/64), :1688   */
+/* The pair lives on the ENGINE's OWN integer 0..40 scale (not a 0..1
+ * double): the smoothing is a whole-unit step per task update, so the
+ * integer domain is the only one that reproduces it tick for tick (a
+ * float 1/40 accumulator drifts into the VOL_EPSILON snap one update
+ * early — measured: 14 vs the engine's 15 updates for 40 -> 24).     */
+static int    g_bgmVolTarget = BGM_VOL_FULL;  /* volumeBgm               */
+static int    g_bgmVolSet    = BGM_VOL_FULL;  /* volumeBgmToSet          */
+static double g_bgmVolAccum  = 0.0;           /* the 30 Hz update clock  */
+/* the decomp's own bgmFadeSpeed (sd_call.h:187) — SD_Call(22) = 1,     */
+/* SD_Call(23) = 2, cleared by Sd_BgmStopStep (sd_call.c:762). This is  */
+/* NOT g_bgmFadeSpeed above (the KDT layer fade speed, bgm_update.c).   */
+static int g_bgmSdFadeSpeed = 0;
+
+static double bgm_vol_master(void) {
+    return (double)g_bgmVolSet / (double)BGM_VOL_FULL;
+}
+
+/* sd_call.c:861-866 / :1128-1133 — the duck's two arms. `on` = the XA  */
+/* line started (target 24/40); `!on` = the XA stop task's cleanup      */
+/* (target 40/40). Both honour the `bgmFadeSpeed == 0` guard.           */
+void sh1_bgm_xa_duck(int on) {
+    if (g_bgmDisabled) return;
+    if (g_bgmSdFadeSpeed != 0) return;   /* sd_call.c:863/:1130 guard    */
+    g_bgmVolTarget = on ? BGM_VOL_XA : BGM_VOL_FULL;
+}
+int sh1_bgm_vol_set(void)    { return g_bgmVolSet; }
+int sh1_bgm_vol_target(void) { return g_bgmVolTarget; }
+
 /* W135-A6: the crossfade's pending song — the target track's payload
  * (stashed at the cutscene ARM, the never-mid-cutscene law) + the
  * crossfade-in-flight latch (the fade completes -> the pending song
@@ -706,6 +774,7 @@ void sh1_bgm_tick(double dt) {
                 sh1_bgm_start();
                 g_bgmCrossPending = 0;
                 g_bgmStopping = 0;
+                g_bgmSdFadeSpeed = 0;   /* Sd_BgmStopStep, sd_call.c:762 */
                 printf("[bgm] the crossfade completes: the pending song "
                        "starts (%s -> %s, the Sd_BgmSet moment, "
                        "bgm_utils.c:51-58)\n",
@@ -715,6 +784,7 @@ void sh1_bgm_tick(double dt) {
             }
             g_bgmStopping = 0;
             g_bgmStopRate = 3.0;
+            g_bgmSdFadeSpeed = 0;       /* Sd_BgmStopStep, sd_call.c:762 */
             g_bgmPlaying = 0;
             bgm_all_off();
             return;
@@ -736,6 +806,40 @@ void sh1_bgm_tick(double dt) {
      * Q12(0.1) the game's fade-in completes in ~5 s, not 10. Layer 1
      * (slot 0) = the master — the whole-BGM fade-in at boot. The
      * target-snap clamp mirrors bgm_update.c:222-237. */
+    /* W149: the volumeBgm -> volumeBgmToSet smoothing (sd_call.c:1764-1781)
+     * — the engine moves the SMOOTHED master ONE unit per task update
+     * (30 Hz) toward the target, snapping once |diff| < VOL_EPSILON =
+     * Q7(1/64) = 2 units of the 0..40 scale (sd_call.c:1688/:1767-1781).
+     * In the 0..1 master domain: 1/40 per 30 Hz tick = 0.75/s, snap at
+     * 2/40 = 0.05. 40 -> 24 therefore lands on the 15th tick (40-15 =
+     * 25, |25-24| = 1 < 2 -> snap to 24) — 0.5 s, the engine's own
+     * duck ramp. The fade consumer's branch (sd_call.c:1739-1763) OWNS
+     * volumeBgmToSet while bgmFadeSpeed != 0, so the smoothing is the
+     * `else if` exactly as the decomp has it.                        */
+    if (g_bgmSdFadeSpeed != 0) {
+        /* the fade branch owns the master (the port's stop/crossfade
+         * ramps below); the smoothing stands down as in the engine. */
+        g_bgmVolAccum = 0.0;
+    } else {
+        /* one whole unit per 30 Hz task update — the engine runs the
+         * tail ONCE per MainLoop iteration (game_main.c:214), so a
+         * frame worth of dt is `dt * 30` updates.                    */
+        g_bgmVolAccum += dt * 30.0;
+        if (g_bgmVolAccum > 30.0) g_bgmVolAccum = 30.0;  /* a 1 s cap  */
+        while (g_bgmVolAccum >= 1.0) {
+            g_bgmVolAccum -= 1.0;
+            if (g_bgmVolSet == g_bgmVolTarget) continue;
+            if (g_bgmVolSet < g_bgmVolTarget) {
+                g_bgmVolSet++;
+                if (g_bgmVolTarget - g_bgmVolSet < BGM_VOL_EPS)
+                    g_bgmVolSet = g_bgmVolTarget;   /* VOL_EPSILON snap */
+            } else {
+                g_bgmVolSet--;
+                if (g_bgmVolSet - g_bgmVolTarget < BGM_VOL_EPS)
+                    g_bgmVolSet = g_bgmVolTarget;   /* VOL_EPSILON snap */
+            }
+        }
+    }
     if (g_bgmHaveLayerLaw && dt > 0.0) {
         double adv = dt * g_bgmFadeSpeed;
         if (adv > 1.0) adv = 1.0;              /* a huge dt clamps      */
@@ -810,6 +914,14 @@ static void bgm_all_off(void) {          /* note-off all — the key_on law */
 
 void sh1_bgm_start(void) {
     if (g_bgmDisabled || g_bgmEventCount == 0) return;
+    /* W149: a new song resets BOTH master variables to full scale —
+     * func_80046A70 (the SdSeqPlay task) writes volumeBgm = 40 and
+     * volumeBgmToSet = 40 (sd_call.c:726-727), clearing any duck that
+     * the prior song's lines left standing.                          */
+    g_bgmVolTarget   = BGM_VOL_FULL;
+    g_bgmVolSet      = BGM_VOL_FULL;
+    g_bgmVolAccum    = 0.0;
+    g_bgmSdFadeSpeed = 0;          /* Sd_MidiChannelTaskUpdate, :704-706 */
     bgm_all_off();
     g_bgmClock = 0.0;          /* the clock = 0 (the song's time domain) */
     g_bgmCursor = 0;           /* the head; t=0 events fire on tick #1   */
@@ -848,7 +960,9 @@ void sh1_bgm_stop(void) {
  * A repeated stop while stopping keeps the in-flight ramp (the task
      * re-runs the same step).                                            */
     if (!g_bgmStopping) {
-        g_bgmStopVol = bgm_master_factor();
+        /* W149: the engine decrements volumeBgmToSet from WHATEVER stands
+         * — a ducked master (24/40) included (sd_call.c:741-745).      */
+        g_bgmStopVol = bgm_master_factor() * bgm_vol_master();
         if (g_bgmStopVol <= 0.0) {
             g_bgmStopping = 0;
             g_bgmPlaying = 0;
@@ -881,7 +995,9 @@ void sh1_bgm_fade_to_silence(void) {
                                      * master to move (the <= 0 branch
                                      * is the hard-stop form below) */
     if (!g_bgmStopping) {
-        g_bgmStopVol = bgm_master_factor();
+        /* W149: the fade decrements the CURRENT master, duck included
+         * (sd_call.c:1750).                                           */
+        g_bgmStopVol = bgm_master_factor() * bgm_vol_master();
         if (g_bgmStopVol <= 0.0) {
             g_bgmStopping = 0;
             g_bgmPlaying = 0;
@@ -891,6 +1007,7 @@ void sh1_bgm_fade_to_silence(void) {
         g_bgmStopping = 1;
     }
     g_bgmStopRate = 1.5;
+    g_bgmSdFadeSpeed = 2;      /* SD_Call(23), sd_call.c:238-240        */
     printf("[bgm] the fade-to-silence engages (SD_Call(23): "
            "bgmFadeSpeed = 2 — the 1.5/s master ramp to Sd_BgmStopStep,"
            " sd_call.c:239-241/:1739-1763)\n");
@@ -1240,8 +1357,11 @@ void sh1_bgm_crossfade_begin(void) {
      * 1.0 -> 0 ramp at 1.5/s, delaying the new song by up to 0.67 s —
      * the exact divergence this removes. */
     snprintf(g_bgmPrevCmd, sizeof(g_bgmPrevCmd), "%s", g_bgmCmd);
-    g_bgmStopVol = bgm_master_factor();
+    /* W149: from the CURRENT master, duck included (sd_call.c:1750).  */
+    g_bgmStopVol = bgm_master_factor() * bgm_vol_master();
     g_bgmStopRate = 1.5;
+    g_bgmSdFadeSpeed = 2;      /* Bgm_CrossfadeToTrack's SD_Call(23),
+                                * bgm_utils.c:46 -> sd_call.c:238-240   */
     g_bgmStopping = 1;
     g_bgmCrossPending = 1;
     printf("[bgm] the crossfade fade engages: %s -> %s (the mute "
@@ -1289,7 +1409,14 @@ void sh1_bgm_mix(int *acc, int nOut) {
     /* W2-D: while the stop task is armed it OWNS the master (the engine's
      * volumeBgm = volumeBgmToSet per update) — the ramping absolute volume
      * replaces the layer master until the hard stop.                  */
-    double master = g_bgmStopping ? g_bgmStopVol : bgm_master_factor();
+    /* W149: the engine's volumeBgm pair multiplies the whole BGM output
+     * on top of the layer/slot volumes (Sd_BgmVolumeSet's master,
+     * sd_call.c:1765-1781/:783). While a stop/crossfade fade is armed
+     * g_bgmStopVol IS that master (it started from the ducked value and
+     * the engine's ToSet decrement is the same variable) — multiplying
+     * g_bgmVolSet in again would square the duck.                    */
+    double master = g_bgmStopping ? g_bgmStopVol
+                                  : bgm_master_factor() * bgm_vol_master();
     for (int i = 0; i < BGM_MAX_VOICES; i++) {
         BgmLiveVoice *v = &g_bgmVoice[i];
         if (!v->inUse || !v->playing || !v->pcm || !v->pcm->pcm) continue;
