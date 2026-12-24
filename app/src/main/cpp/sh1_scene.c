@@ -2199,7 +2199,20 @@ static void sh1x_load(Sh1x *sx, const JValue *json, int quiet) {
          * saves start at 0 and the driver is cutscene-gated). */
         if (a->driver == 5 && g_animsDemo)
             a->rawVy = jint(e, "postEventVyRaw", 91);
-        a->lcgS1 = 0; a->lcgS2 = 0;      /* engine seeds D_800DB918 static 0 */
+        /* W145: the TV-noise LCG boots with the compiled overlay's .data
+         * bytes, extracted from VIN/MAP4_S03.BIN (overlay base 0x800C9578,
+         * file-backed .data — no .bss segment, configs/USA/maps/
+         * map4_s03.yaml): offset 0x1239C (D_800DB914) = 0, offset 0x123A0
+         * (D_800DB918) = 0x0007A120 = 500000. Per func_800D7394's body
+         * (map4_s03.c:406-415) lcgS1 <-> D_800DB914 (the returned masked
+         * state, computed FROM lcgS2) and lcgS2 <-> D_800DB918; only
+         * func_800D7394 writes them (the map init func_800D7408 does NOT
+         * reset them). Same law + precedent as the map7 strike LCG
+         * (sh1_lightning.c:215-218: D_800ED73C = 0 / D_800ED740 = 500000,
+         * BIN-extracted). The old s2=0 made every draw diverge from the
+         * engine from the FIRST one (control: draw1/draw2/draw3 =
+         * 13214/6976/27002 at s2=0 vs 2282/24948/6992 at s2=500000). */
+        a->lcgS1 = 0; a->lcgS2 = 500000;  /* D_800DB914 / D_800DB918     */
         a->tvChannel = 0;
         /* v31.4 (17-FIX1): --anims-demo = the engine state AFTER the story
          * events — with flag 332 set, the engine's chunk-entry hook does
