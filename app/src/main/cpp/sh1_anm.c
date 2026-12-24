@@ -3665,6 +3665,51 @@ void sh1_anm_player_set_status(int packedStatus) {
     }
 }
 
+/* W137: Player_ControlUnfreeze(true)'s idle pose (player.c:312-319) */
+void sh1_anm_player_idle_pose(void) {
+    for (int i = 0; i < g_anmInstCount; i++) {
+        AnmCharaInst *inst = &g_anmInsts[i];
+        if (!inst->c || !inst->c->isPlayer) continue;
+        AnmModel *half[2] = { &inst->lower, &inst->upper };
+        for (int k = 0; k < 2; k++) {
+            half[k]->anim.status = 53;   /* ANIM_STATUS(HarryAnim_Idle, true) */
+            half[k]->anim.keyframeIdx = 503;
+            half[k]->anim.time = ANM_Q12(503.0f);
+            half[k]->anim.alpha = ANM_Q12(1.0f);
+        }
+    }
+}
+
+int sh1_anm_player_keyframe(void) {
+    for (int i = 0; i < g_anmInstCount; i++)
+        if (g_anmInsts[i].c && g_anmInsts[i].c->isPlayer)
+            return g_anmInsts[i].lower.anim.keyframeIdx;
+    return -1;
+}
+
+/* W137: PlayerState_Unk134's case (sharedFunc_800CDAA8_0_s02.h, HSPTL5): his
+ * animation, once active, keeps the pace of the character he sits with:
+ * time = Q12(startKeyframeIdx) + npcs[0].time - Q12(npcStartKf) */
+void sh1_anm_player_follow(const char *charaName, int npcStartKf) {
+    int row = -1;
+    const AnmChara *c = charaName ? sh1_anm_chara_find(charaName, &row) : NULL;
+    const AnmCharaInst *npc = NULL;
+    for (int i = 0; c && i < g_anmInstCount && !npc; i++)
+        if (g_anmInsts[i].c == c && g_anmInsts[i].idRow == row) npc = &g_anmInsts[i];
+    if (!npc) return;
+    for (int i = 0; i < g_anmInstCount; i++) {
+        AnmCharaInst *inst = &g_anmInsts[i];
+        if (!inst->c || !inst->c->isPlayer || !(inst->lower.anim.status & 1)) continue;
+        int32_t time = (HARRY_BASE_ANIM_INFOS[inst->lower.anim.status].startKeyframeIdx
+                        - npcStartKf) * 4096 + npc->lower.anim.time;
+        AnmModel *half[2] = { &inst->lower, &inst->upper };
+        for (int k = 0; k < 2; k++) {
+            half[k]->anim.time = time;
+            half[k]->anim.keyframeIdx = time >> 12;
+        }
+    }
+}
+
 /* W118-P1a: the NPC instance status write — the engine's OWN law
  * (Event_CharaAnimCmdExecute(SetState, &NPC_CHARA(n), state) ->
  * charaAnimStateSet -> the chara's controller -> Model_AnimStatusSet,

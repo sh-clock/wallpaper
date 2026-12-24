@@ -447,6 +447,7 @@ static void dump_cs_tick(double dt, void *ctx) {
          * stalls the walk at the first playtoend await forever (the
          * LAST3 4702 gate's regression: step 10's NPC1 state-21 end
          * never arrived).  The await reads what this tick wrote. */
+        sh1_cutscene_anim_script_tick(&g_cutPlayer);   /* W137 */
         sh1_perf_enter(SH1_PERF_CHARA_TICK);   /* W128-F */
         sh1_chara_tick(1.0 / 30.0, &g_cutPlayer);
         sh1_perf_exit();
