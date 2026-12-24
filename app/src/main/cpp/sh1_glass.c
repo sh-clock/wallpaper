@@ -447,15 +447,25 @@ static void glass_advance(Glass *G, int idx, int32_t dt) {
              * same magnitude the rotY rate gets one line below. */
             int32_t m = glass_mag2_q6(p->vy, p->vz);
             int32_t t1 = m >> 2, t3 = m >> 3;
+            /* glass.c:203 — the engine evaluates Rng_Rand16() INSIDE the add
+             * expression, BEFORE the `% temp_s1`: the draw is consumed even
+             * when temp_s1 == m>>2 == 0 (mag(vy,vz) == 0), where the MIPS
+             * divide-by-zero makes the add UNPREDICTABLE — treated as 0, but
+             * the DRAW still happens (the rr==0 guard precedent, PR #666:
+             * keep the engine's RNG stream, one draw on the guard path). */
+            uint32_t r = (uint32_t)glass_rand16(G);
             if (t1 > 0) {
-                uint32_t add = (uint32_t)GLASS_CLAMP_HIGH(m + (glass_rand16(G) % t1) - t3, 0x7FFF) / 256u;
+                uint32_t add = (uint32_t)GLASS_CLAMP_HIGH(m + (int32_t)(r % t1) - t3, 0x7FFF) / 256u;
                 p->timerSpin = (uint16_t)(p->timerSpin + add);
             }
             m = glass_mag2_q6(p->vx, p->vz);
             t1 = m >> 2;
             t3 = m >> 3;
+            /* glass.c:210 — the second rate's draw, same law as :203
+             * (mag(vx,vz) == 0 -> UB add treated as 0, draw consumed) */
+            r = (uint32_t)glass_rand16(G);
             if (t1 > 0) {
-                uint32_t add = (uint32_t)GLASS_CLAMP_HIGH(m + (glass_rand16(G) % t1) - t3, 0x7FFF) / 256u;
+                uint32_t add = (uint32_t)GLASS_CLAMP_HIGH(m + (int32_t)(r % t1) - t3, 0x7FFF) / 256u;
                 p->timerSpin = (uint16_t)(p->timerSpin + (add << 8));
             }
         }
