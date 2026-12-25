@@ -923,3 +923,29 @@ sidecar rides PR #759's merge").
 - Checks: host engine build `bench/build_host_engine.sh` BUILD OK;
   Android unity-TU `cc -fsyntax-only -D__ANDROID__ -DSH1_HW_RENDER=1`
   rc=0, 0 errors 0 warnings; `python3 -m py_compile` on both tools OK.
+
+## W155 twin addendum — the tools log law (mirror of PoC #772)
+
+The PoC #772 carry (W155-2, logging-only, zero functional change):
+canonical stdlib logging — default WARNING, `-v` INFO, `-vv` DEBUG; the
+CLI contracts untouched (the `-v`/`-vv` flags are the only additive
+surface). The twin's shared tools only (the twin tracks 5 of the PoC's
+tools):
+
+- md5 (byte-identical to PoC main 616e0c85):
+  `tools/ilm2gltf.py` `8a434c60b71136e91fa46c23dfc6063e` — the FINAL
+  PoC-main state (the #759 voice-index sidecar emission RECONCILED with
+  the log law, exactly as the PoC merge resolved it; 92 diff lines over
+  the #759 twin's vintage). `tools/xa_stitch.py`
+  `b1091aad49aaa04b1b7661be4a636a32` — pure copy (pre-state
+  e6ad1223… == the PoC pre-#772 exactly); 47 diff lines == the PoC's.
+- NOT carried (reported): `tools/gen_driver_semantics.py` (diverged
+  twin vintage — no PoC historical match), `tools/gen_map_anim_infos.py`
+  (the twin's own adapted variant: the W114 docstring + the
+  `app/src/main/cpp` OUT path), the 3 `tools/tests` files the PoC PR
+  touched (not tracked by the twin), and the remaining 38 PoC tools
+  (never tracked — the twin's tools/ is a subset by design).
+- Checks: `python3 -m py_compile` both OK; `xa_stitch.py --help`
+  boots with the `-v` flag; ilm2gltf's `from ipd2gltf import` sibling
+  dependency is pre-existing twin state (line 115 of the W133 vintage)
+  — untracked sibling, unchanged by this carry.
