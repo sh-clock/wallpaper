@@ -90,6 +90,10 @@
 #define LN_Q12_MULT_FLOAT(a, f) LN_Q12_MULT(a, (int32_t)((f) * 4096.0f))
 #define LN_Q12_MULT_FLOAT_PRECISE(a, f) \
     LN_Q12_MULT_PRECISE(a, (int32_t)((f) * 4096.0f))
+/* Q12_DIV (fixed_point.h:125-126 FP_DIVIDE / :224-225): ((a) << 12) / b
+ * — the 32-bit shift-divide law, wrap included (the PS1 int wraps for
+ * |a| >= 2^19; the reachable bolt deltas stay below it). */
+#define LN_Q12_DIV(a, b) ((int32_t)((uint32_t)(a) << LN_Q12_SHIFT) / (b))
 #define LN_Q12(x) ((int32_t)((x) * 4096.0f))
 #define LN_Q8(x) ((int32_t)((x) * 256.0f))
 #define LN_Q12_TO_Q8(x) ((x) >> 4)     /* fixed_point.h:399 */
@@ -1073,9 +1077,8 @@ static void ln_bolt_matrix(int32_t out[3][3], const int32_t rot0[3], const int32
     int32_t sp5C = LN_Q12_MULT(temp_s6, temp_s6);
     int32_t temp_s2 = ln_sqrt12(temp_a3 + temp_a0);   /* the horizontal run */
     if (temp_s2 != 0) {
-        sp64 = LN_Q12_MULT_PRECISE(var_s1d << LN_Q12_SHIFT, temp_s2) / LN_Q12_ONE; /* Q12_DIV(dx, run) */
-        sp64 = (int32_t)(((int64_t)var_s1d << LN_Q12_SHIFT) / temp_s2);
-        var_fp = (int32_t)(((int64_t)angle0d << LN_Q12_SHIFT) / temp_s2);
+        sp64   = LN_Q12_DIV(var_s1d, temp_s2);   /* DB6D0:2977 */
+        var_fp = LN_Q12_DIV(angle0d, temp_s2);  /* DB6D0:2978 */
     } else {
         sp64 = var_s4; var_fp = var_s5;
     }
@@ -1091,8 +1094,8 @@ static void ln_bolt_matrix(int32_t out[3][3], const int32_t rot0[3], const int32
     }
     dist = ln_sqrt12(sp5C + temp_a3 + temp_a0);
     if (dist != 0) {
-        var_s4 = -(int32_t)(((int64_t)temp_s6 << LN_Q12_SHIFT) / dist);
-        var_s1 = (int32_t)(((int64_t)temp_s2 << LN_Q12_SHIFT) / dist);
+        var_s4 = -LN_Q12_DIV(temp_s6, dist);    /* DB6D0:3012 (-FP_TO/div) */
+        var_s1 = LN_Q12_DIV(temp_s2, dist);    /* DB6D0:3013 */
     } else {
         var_s4 = sp68; var_s1 = sp6C;
     }
