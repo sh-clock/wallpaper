@@ -247,8 +247,12 @@ CALL_PATTERNS = {
     # (FILE_ANIM_*_DMS, BUFFER) in the driver fns (the A1 §1.11 buffer
     # map: which DMS rides which buffer, and the mid-cutscene container
     # swaps — AMUSE2B at map6_s04_2.c:3018, the ending family's loads).
+    # W156-A twin: the buffer arg may carry the `(void*)` lvalue cast —
+    # DRIVR's `Fs_QueueStartRead(FILE_ANIM_DRIVR_DMS, (void*)FS_BUFFER_11)`
+    # (map7_s01_2.c:1676, the map7_s02 twin :2762) — the bare-word
+    # pattern dropped the site, the DRIVR dmsLoads row never existed.
     "dmsLoad": re.compile(
-        r"\bFs_QueueStartRead\(\s*(FILE_ANIM_\w+_DMS)\s*,\s*(\w+)\s*\)"),
+        r"\bFs_QueueStartRead\(\s*(FILE_ANIM_\w+_DMS)\s*,\s*(?:\(void\*\)\s*)?(\w+)\s*\)"),
     # W134-A7 (A6 E3 — the Cybil prelude's white-noise overlay flag):
     # D_800EDA04 = 0/1 (func_800E3F30 case 0/15, map7_s03_3.c:5683/
     # :5815) — the static overlay the prelude draws per-tick.

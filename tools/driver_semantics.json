@@ -21435,7 +21435,30 @@
    ],
    "crossfades": [],
    "dmsIndexWrites": [],
-   "dmsLoads": [],
+   "dmsLoads": [
+    {
+     "buffer": "FS_BUFFER_11",
+     "cite": "src/maps/map7_s01/map7_s01_2.c:1676 (func_800DAE00, case 0)",
+     "file": "FILE_ANIM_DRIVR_DMS",
+     "fn": "func_800DAE00",
+     "fnGroup": 0,
+     "guard": null,
+     "kind": "dmsLoad",
+     "overlay": "MAP7_S01",
+     "step": 0
+    },
+    {
+     "buffer": "FS_BUFFER_11",
+     "cite": "src/maps/map7_s02/map7_s02_2.c:2762 (func_800E0CB4, case 0)",
+     "file": "FILE_ANIM_DRIVR_DMS",
+     "fn": "func_800E0CB4",
+     "fnGroup": 0,
+     "guard": null,
+     "kind": "dmsLoad",
+     "overlay": "MAP7_S02",
+     "step": 0
+    }
+   ],
    "dmsReads": [],
    "driverFns": [
     "map7_s01_2.c:func_800DAE00",
