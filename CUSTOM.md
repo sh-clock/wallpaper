@@ -1023,3 +1023,29 @@ non-warp branch springs the camera instead of teleporting).
   Android unity-TU `cc -fsyntax-only -D__ANDROID__ -DSH1_HW_RENDER=1`
   rc=0, 0 errors 0 warnings. The PoC's own POSEDUMP gate evidence
   rides the parent PR #776.
+## W155 twin addendum — the per-DMS-file corpus gate (mirror of PoC #773)
+
+The PoC #773 carry: `tools/tests/dms_dump_harness.c` (NEW to the twin)
+compiles the REAL `sh1_dms.c` in the same component order as the unity
+TU and drives `sh1_dms_parse_buf` → the dms.c:54-323 sampling pipeline
+directly — any .DMS dumps WITHOUT the authored-room GLB corpus;
+`tools/tests/dms_corpus_crosscheck.py` (NEW) is the independent Python
+re-implementation of the verbatim decomp dms.c:54-323 sampler, run
+against every dumped file (structural fields, every camera + actor row,
+the degenerate-content census). Convention precedent: the twin carries
+the PoC's shared test harnesses byte-identically (the W128/W133 twin
+carries added camera_limup_gate.py, dms_timer_law_test.py,
+w128_d3_clipharness.c, xa_stitch_gate_test.py — all still
+md5-identical to PoC main).
+
+- md5 (byte-identical to PoC main):
+  `tools/tests/dms_dump_harness.c` `4c646d2c42d5fb044c9c69a11e8514a0`,
+  `tools/tests/dms_corpus_crosscheck.py`
+  `58d3b1a0ba208e898564fd4206eb0617`.
+- RUN ON THE TWIN (the gate executes against the twin's own engine +
+  staged corpus): `cc -O1 -std=c99 -I app/src/main/cpp` rc=0; the dump
+  harness processed all 44 staged `app/src/main/assets/sh1/*.DMS`;
+  `dms_corpus_crosscheck.py` — 44/44 files, 0 mismatches, 0 structural,
+  0 degenerate-content — DMS CORPUS CROSS-CHECK PASS (baseline main
+  engine vintage; re-run after the #774 twin merges for the animFlags
+  regen — verified PASS on that branch too).
