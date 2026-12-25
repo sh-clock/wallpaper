@@ -1049,3 +1049,69 @@ md5-identical to PoC main).
   0 degenerate-content — DMS CORPUS CROSS-CHECK PASS (baseline main
   engine vintage; re-run after the #774 twin merges for the animFlags
   regen — verified PASS on that branch too).
+## W155 twin addendum — the POSITIONAL SFX lane (mirror of PoC #777)
+
+The PoC #777 carry: `Sfx_WithFlagsPlay(sfxId, &pos, vol, flags)` was
+UNMODELLED in the twin (`sfxCalls[]` models `SD_Call` only), so every
+cutscene SFX that carries a SOURCE POSITION never played. The twin now
+carries the whole lane:
+
+- `app/src/main/cpp/sh1_audio_sfx.h` / `sh1_audio.c` — the 12-arg seam
+  `sh1_audio_sfx_play_at_world(sfxId, volQ8, src, player, camera, flags)`:
+  the engine's TWO listeners differ (sfx.c:151-204 — the attenuation is
+  SOURCE-to-PLAYER gated by the camera-to-player curve, sfx.c:106-126;
+  the balance is SOURCE-to-CAMERA, sfx.c:168 -> vc_util.c:377-380), so
+  the caller must pass all three. `SfxFlag_Mono` -> balance 0,
+  `SfxFlag_NoDistAtten` -> the `adjVol = vol` bypass (sfx.c:178),
+  the Q8_CLAMPED volume clamp (sfx.c:168-176) verbatim.
+- `app/src/main/cpp/sh1_dms_dr_tab.h` — `Sh1SemCSfxPos { step, fnGroup,
+  sfxId, xQ12, yQ12, zQ12, volQ8, flags }`, `k_semCSfxPos[]` = **28
+  rows**, and the `{ sfxPoses, nSfxPoses }` window on every
+  `Sh1SemCDriver` row (the `{ NULL, ... }` sentinel gained the pair too —
+  the -Wmissing-field-initializers law).
+- `app/src/main/cpp/sh1_dms.c` — `sem_sfxpos_fire`, called from
+  `sem_enter_step` (the step's own rows) AND from `sem_end` (step -1 =
+  the default-clause rows), exactly as the PoC's W155 hook.
+- `tools/gen_driver_semantics.py` — the `sfxPos` CALL_PATTERN,
+  `parse_q8vol` (Q8 / Q8_CLAMPED -> the q23_8 integer), the sweep row,
+  the `twin_key` branch and the `entry["sfxPoses"]` accumulator.
+- `tools/driver_semantics.json` — the 28 rows spliced (insert-only:
+  +440 lines, 0 deletions).
+
+The 28 rows / 10 drivers: CAFE 1, CHRC 2, GARAGE1 4, HP1F03 1, HSPTL5 3,
+HSPTL6 2, KITCHEN1 1, LOCKER 6, POOL1 2, SIP 6.
+
+**DRIVR carries NO row** — its three `Sfx_WithFlagsPlay` sites sit inside
+the engine's own `if (*var_s0 == 0) { ...; *var_s0 = Q12(1.2f); }` repeat
+gate (map7_s02_2.c:2780-2782), and the merged audio-bed lane
+(`cutscene_audio_table.json` DRIVR@MAP7_S0x: 1656 at 0.3 / repeat 1.2 +
+1655 at 32.0 — PoC #771) already owns that schedule. Compiling the
+sfxPos rows would DOUBLE-FIRE the scrape; the PoC dropped them with a
+loud stderr note and the twin inherits the same law (the bed player's own
+2D-position gap is a separate future issue, not a silent one).
+
+- md5 of the carried files:
+  `app/src/main/cpp/sh1_dms.c` `d3af2d1477b6a38645d9dbd46f82620c`,
+  `app/src/main/cpp/sh1_dms_dr_tab.h` `50bb32d156267032401a28f5a0804f4a`,
+  `app/src/main/cpp/sh1_audio.c` `6b0ed362c1a67f49c4a4b42026bf0c73`,
+  `app/src/main/cpp/sh1_audio_sfx.h` `6ef36f0ade5ac26ec103a0bc1898c383`,
+  `tools/gen_driver_semantics.py` `8116a1b2306a25b880375624b4b63e7b`,
+  `tools/tests/sfxpos_twin_gate.py` `4442fa8cf5467fc26a84df3cb8bc573b`.
+- Checks (run on the twin):
+  `bash bench/build_host_engine.sh` -> **BUILD OK** (host software
+  engine); `bash bench/android_host_compile.sh` -> gate 1 unity TU clean
+  (0 new warnings — the only two remaining are the pre-existing
+  `-Wformat-truncation` notes in sh1_anm.c:801 / sh1_audio.c, identical
+  on the base), gates 2-3 unchanged;
+  `python3 tools/gen_driver_semantics.py --decomp … --rip-root … --out
+  /tmp/x.json` -> rc=0, and the regenerated `sfxPoses` rows are
+  **identical to the carried ones** (28 rows, same 10 drivers, same
+  values — the generator and the table agree);
+  `python3 tools/tests/sfxpos_twin_gate.py` -> **19 ok, 0 FAIL**
+  (the JSON rows, the compiled table reconstructed row-for-row from the
+  JSON, the per-driver windows = the sorted prefix sums, the consumer's
+  two fire sites, the 12-arg seam). CONTROL on pristine `origin/main`:
+  **14 FAIL** (5 ok), rc 1.
+  The pre-existing `driver_semantics_test.py` census FAIL and the
+  `cutscene_mode_test.py` 6 FAIL reproduce IDENTICALLY on the base
+  (sandbox corpus/environment gaps) — not introduced here.

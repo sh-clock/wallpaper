@@ -822,6 +822,13 @@ extern void sh1_anm_timer_c6_clear(void);
  * npc_main.c:362-365) */
 extern void sh1_anm_player_set_visible(int set);
 extern void sh1_anm_npc_set_visible(const char *charaName, int set);
+/* W155: the positional SFX (sh1_audio.c — Sfx_WithFlagsPlay, sfx.c:151-204:
+ * the source-to-player attenuation + the source-to-camera balance) */
+extern int sh1_audio_sfx_play_at_world(int sfxId, int volQ8,
+                                       double sx, double sy, double sz,
+                                       double px, double py, double pz,
+                                       double cx, double cy, double cz,
+                                       int flags);
 
 typedef struct { int step; int fnGroup; char target[12]; int state; } Sh1DmsSemState;
 typedef struct { int step; int fnGroup; char chara[24]; int kind; } Sh1DmsSemSpawn;
@@ -4323,6 +4330,63 @@ static void sem_animflag_fire(Sh1DmsPlayer *p, int step) {
     }
 }
 
+/* W155: THE POSITIONAL SFX — Sfx_WithFlagsPlay(sfxId, &pos, vol, flags)
+ * (sfx.c:151-204). sfxCalls[] models SD_Call only, so the 28 positional
+ * cutscene SFX (the door family in CHRC / GARAGE1 / HP1F03 / HSPTL5 /
+ * HSPTL6 / POOL1, LOCKER's locker-door pair, SIP's two-shot pair, CAFE's
+ * and KITCHEN1's) were unmodelled and never played.
+ *
+ * The engine's listeners: the attenuation is SOURCE-to-PLAYER
+ * (sfx.c:122-126, `PLAYER_CHARA().position - pos`) gated by the
+ * camera-to-player curve (sfx.c:106-119); the balance is SOURCE-to-CAMERA
+ * (sfx.c:168 -> vc_util.c:377-380, `pos - camPos`). In a cutscene
+ * PLAYER_CHARA().position IS the DMS HERO entry's own sample (the drivers'
+ * Dms_CharacterTransformGet(&PLAYER_CHARA().position, ..., "HERO",
+ * g_Cutscene_Timer, ...), e.g. map6_s01_2.c:580) and the camera is the
+ * DMS feed's own target. */
+static int sh1_dms_camera_targets(const Sh1DmsPlayer *p, int32_t posQ12[3],
+                                  int32_t lookQ12[3], int32_t *projOut);
+
+static void sem_sfxpos_fire(Sh1DmsPlayer *p, int step) {
+    const Sh1SemCDriver *cd = sem_cdrv(p);
+    if (!cd) return;
+    int fn = p->semFnIdx;
+    for (int i = 0; i < cd->nSfxPoses; i++) {
+        const Sh1SemCSfxPos *r = &cd->sfxPoses[i];
+        if (r->fnGroup != fn || r->step != step) continue;
+        double sx = r->xQ12 / 4096.0;
+        double sy = r->yQ12 / 4096.0;
+        double sz = r->zQ12 / 4096.0;
+        /* the PLAYER position — the DMS HERO entry's sample at the
+         * current timer (the drivers' own read) */
+        int32_t pp[3], pr[3];
+        if (!dms_character_transform_get(pp, pr, "HERO", p->timerQ12,
+                                         &p->dms)) {
+            pp[0] = pp[1] = pp[2] = 0;
+        }
+        /* the CAMERA position — the DMS feed's own target */
+        int32_t cp[3], cl[3];
+        int proj = 0;
+        int haveCam = sh1_dms_camera_targets(p, cp, cl, &proj) != 0;
+        if (!haveCam) {                    /* no feed: the player stands in */
+            cp[0] = pp[0]; cp[1] = pp[1]; cp[2] = pp[2];
+        }
+        sh1_audio_sfx_play_at_world(r->sfxId, r->volQ8, sx, sy, sz,
+                                    pp[0] / 4096.0, pp[1] / 4096.0,
+                                    pp[2] / 4096.0,
+                                    cp[0] / 4096.0, cp[1] / 4096.0,
+                                    cp[2] / 4096.0, r->flags);
+        if (sh1_dms_step_trace())
+            printf("[cutscene] step %d: Sfx_WithFlagsPlay(%d, "
+                   "Q12_VECTOR3(%.3f, %.3f, %.3f), Q8(%d/256), flags %d) "
+                   "— src %.1f m from the player\n", step, r->sfxId,
+                   sx, sy, sz, r->volQ8, r->flags,
+                   sqrt((sx - pp[0] / 4096.0) * (sx - pp[0] / 4096.0) +
+                        (sy - pp[1] / 4096.0) * (sy - pp[1] / 4096.0) +
+                        (sz - pp[2] / 4096.0) * (sz - pp[2] / 4096.0)));
+    }
+}
+
 /* W137: THE STEP-EXIT CALLS (k_semCExits) — is this step row one of the
  * calls the case makes when it LEAVES the step? The compiled entry names
  * them on every boot route (the room-GLB embed carries the bare rows). */
@@ -4398,6 +4462,7 @@ static void sem_enter_step(Sh1DmsPlayer *p) {
     p->semAtStep = step;   /* W137: this case's body runs now */
     sem_player_calls(p, step, 1);
     sem_animflag_fire(p, step);   /* W155: the AnimFlag_Visible draw gate */
+    sem_sfxpos_fire(p, step);     /* W155: the Sfx_WithFlagsPlay rows */
     if (step < 0 || step >= SH1_DMS_SEM_STEPS) return;
     if (p->semEntered[step]) return;
     p->semEntered[step] = 1;
@@ -4837,6 +4902,7 @@ static void sem_end(Sh1DmsPlayer *p) {
     if (p->ended) return;
     p->ended = 1;
     sem_animflag_fire(p, -1);   /* W155: the default-clause restore rows */
+    sem_sfxpos_fire(p, -1);     /* W155: the default-clause SFX rows */
     if (!sem_player_calls(p, -1, 0) && p->semChain)
         sem_player_write(p, -1, 53, 1);   /* W137: the finale's wrapper, :5494 */
     /* --- the ordered restore chain (map7_s03_3.c:5493-5522) ---------- */

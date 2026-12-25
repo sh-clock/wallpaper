@@ -212,6 +212,18 @@ CALL_PATTERNS = {
         r"Event_CharaAnimCmdExecute\(\s*CharaAnimCmd_AwaitAnimEnd\s*,"
         r"\s*&?(PLAYER_CHARA\(\)|NPC_CHARA\(\s*\d+\s*\)|"
         r"g_SysWork\.npcs(?:\[\s*\d*\s*\])?|[^,()]+?)\s*,"),
+    # W155: THE POSITIONAL SFX — Sfx_WithFlagsPlay(sfxId, &pos, vol, flags)
+    # (sfx.c:151-204). sfxCalls[] models SD_Call only, so every cutscene
+    # SFX that carries a POSITION (the door family, LOCKER's locker-door
+    # pair, SIP's two-shot pair, GARAGE1's garage-door pair, ...) was
+    # unmodelled: 28 sites across 10 cutscenes. The position is the
+    # source; the volume is the q23_8 arg; the flags select the balance
+    # (SfxFlag_Mono) and the attenuation (SfxFlag_NoDistAtten).
+    "sfxPos": re.compile(
+        r"Sfx_WithFlagsPlay\(\s*(\w+)\s*,\s*&Q12_VECTOR3\(\s*"
+        r"(-?[\d.]+)f\s*,\s*(-?[\d.]+)f\s*,\s*(-?[\d.]+)f\s*\)\s*,\s*"
+        r"(Q8(?:_CLAMPED)?\(\s*-?[\d./f ]+\s*\))\s*,\s*"
+        r"(SfxFlag_\w+(?:\s*\|\s*SfxFlag_\w+)*)\s*\)"),
     # W127/F11: THE DIRECT TIMER WRITE — `g_Cutscene_Timer = Q12(21.0f)`
     # (map7_s01_2.c:296, NURSE1 case 8) / `g_Cutscene_Timer3 =
     # Q12(96.0f)` (map4_s01_2.c:826, AQRM fn2 case 0): the case body's
@@ -349,6 +361,26 @@ def split_args(argstr):
     if cur.strip():
         out.append(cur.strip())
     return out
+
+
+def parse_q8vol(tok):
+    """'Q8(0.5f)' / 'Q8_CLAMPED(1.0f)' / 'Q8(7.0f / 8.0f)' -> the q23_8
+    integer Sfx_WithFlagsPlay takes (sfx.h:74 `q23_8 vol`). Q8(x) = x*256
+    (fixed_point.h); Q8_CLAMPED(x) = CLAMP(x, 0, 1)*256 — the CLAMPED form
+    is the engine's own clamp (sfx.c:172-179) already folded into the
+    literal. Returns None for a non-numeric expression."""
+    raw = tok.strip()
+    m = re.match(r"^Q8(_CLAMPED)?\(\s*(.+?)\s*\)$", raw)
+    if not m:
+        return None
+    clamped = bool(m.group(1))
+    expr = m.group(2)
+    if not re.fullmatch(r"[- \d./f]+", expr):
+        return None
+    v = eval(expr.replace("f", ""))
+    if clamped:
+        v = max(0.0, min(1.0, v))
+    return int(round(v * 256.0))
 
 
 def parse_lit(tok):
@@ -1692,6 +1724,25 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                 row["atExit"] = True
             rows.append(row)
             continue
+        # W155: THE POSITIONAL SFX — Sfx_WithFlagsPlay(sfxId, &pos, vol,
+        # flags) (sfx.c:151-204). sfxCalls[] models SD_Call only, so these
+        # 28 sites were unmodelled. The position is the SOURCE world
+        # position; the engine's attenuation is source-to-PLAYER
+        # (sfx.c:122-126) and the balance is source-to-CAMERA
+        # (sfx.c:168 -> vc_util.c:361-388).
+        m = CALL_PATTERNS["sfxPos"].search(line)
+        if m and case is not None:
+            vol = parse_q8vol(m.group(5))
+            rows.append({"kind": "sfxPos", "step": step,
+                         "sfxEnum": m.group(1),
+                         "sfxId": sfx_enum.get(m.group(1)),
+                         "x": float(m.group(2)),
+                         "y": float(m.group(3)),
+                         "z": float(m.group(4)),
+                         "volQ8": vol,
+                         "flags": m.group(6).replace(" ", ""),
+                         "cite": cite, "fn": fn})
+            continue
         # W122-A4: the timer row — Event_CutsceneTimerAdvance(&timer,
         # rate, from, cap, clampToEnd, autoAdvance) with the verbatim
         # bools (Event_CutsceneTimerAdvance.h:17-43). rate/from/cap are
@@ -2705,6 +2756,8 @@ def main():
                  "driverFns": ["%s:%s" % (f, n) for _, f, n, _s in
                                drivers[base]["fns"]],
                  "msgs": [], "sfxCalls": [], "charaStates": [],
+                 # W155: the Sfx_WithFlagsPlay positional rows (sfx.c:151-204)
+                 "sfxPoses": [],
                  "spawns": [], "waits": [], "arrays": {}, "texts": {},
                  "timerSteps": [], "stepInc": [], "fades": [],
                  "crossfades": [], "stepReset": [], "gaps": [],
@@ -2832,6 +2885,9 @@ def main():
                         r.get("deltaQ12"))
             if k == "lookAtPointAlt":
                 return (k, r["step"])
+            if k == "sfxPos":
+                return (k, r["step"], r["sfxEnum"], r["x"], r["y"], r["z"],
+                        r["volQ8"], r["flags"])
             return (k, r["step"])
         fn_sigs = {}          # canonical content sig -> group idx
         fn_twin_sigs = {}     # (overlay, twin sig) -> group idx
@@ -2932,6 +2988,8 @@ def main():
                     entry["msgs"].append(r)
                 elif k == "sfxCall":
                     entry["sfxCalls"].append(r)
+                elif k == "sfxPos":
+                    entry["sfxPoses"].append(r)
                 elif k == "charaState":
                     entry["charaStates"].append(r)
                 elif k in ("spawn", "load", "fsimage"):

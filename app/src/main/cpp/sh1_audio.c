@@ -2304,6 +2304,76 @@ int sh1_audio_sfx_play_at(int sfxId, int volQ8, double x, double y,
     return sfx_keyon_dispatch(sfxId, sdVol, balance);
 }
 
+/* W155: Sfx_WithFlagsPlay(sfxId, &pos, vol, flags) — src/bodyprog/sound/
+ * sfx.c:151-204, in the cutscene's own domain (the source position is a
+ * literal Q12_VECTOR3, and the two listeners are the cutscene's player
+ * and camera). The engine's law, VERBATIM:
+ *
+ *   Sfx_DistanceAttenuatedVolumeGet (sfx.c:98-149):
+ *     vwGetViewPosition(&g_Sfx_CameraPosition);
+ *     g_Sfx_PlayerPosition = &PLAYER_CHARA().position;
+ *     offset = camPos - playerPos;
+ *     camDistAtten = Math_Pow2NegClamped((Sqrt12(|offset|^2) - Q12(2.5f)) / 10);
+ *     if (camDistAtten > Q12(1.0f)) camDistAtten = Q12(1.0f);      // :116-119
+ *     offset = playerPos - pos;
+ *     srcDistAtten = Math_Pow2NegClamped((Sqrt12(|offset|^2) - Q12(6.0f)) / 4);
+ *     adjVol = Q12_MULT_PRECISE(camDistAtten, srcDistAtten);
+ *     if (adjVol > Q8(32.0f)) adjVol = Q8(32.0f); else if (adjVol < 0) 0;
+ *     adjVol = Q12_MULT_PRECISE(vol, adjVol);
+ *     if (adjVol > Q8_CLAMPED(1.0f)) ... ; if (adjVol < 0) 0;
+ *
+ *   Sfx_WithFlagsAndPitchPlay (sfx.c:156-204):
+ *     balance = (flags & SfxFlag_Mono || g_GameWork.config.soundType)
+ *             ? Q7(0.0f) : Vc_StereoBalanceGet(pos);              // :158-166
+ *     vol = CLAMP(vol, Q8_CLAMPED(0.0f), Q8_CLAMPED(1.0f));       // :168-176
+ *     adjVol = (flags & SfxFlag_NoDistAtten) ? vol
+ *            : Sfx_DistanceAttenuatedVolumeGet(pos, vol);         // :178-185
+ *     if (adjVol > Q8_CLAMPED(1.0f)) adjVol = Q8_CLAMPED(1.0f);   // :187-191
+ *     Sd_SfxPlay(sfxId, balance, ~adjVol);                        // :201-203
+ *
+ * The two listeners DIFFER (source-to-player for the attenuation,
+ * source-to-camera for the balance), so the source position alone is not
+ * enough — the caller passes all three. */
+int sh1_audio_sfx_play_at_world(int sfxId, int volQ8,
+                                double sx, double sy, double sz,
+                                double px, double py, double pz,
+                                double cx, double cy, double cz,
+                                int flags) {
+    /* the volume clamp (sfx.c:168-176): Q8_CLAMPED(0.0f) .. Q8_CLAMPED(1.0f) */
+    if (volQ8 < 0) volQ8 = 0;
+    if (volQ8 > 255) volQ8 = 255;
+    long long adjVol;
+    if (flags & 2) {                       /* SfxFlag_NoDistAtten (sfx.c:178) */
+        adjVol = volQ8;
+    } else {
+        /* the camera-to-player curve (sfx.c:106-119) */
+        double cdx = cx - px, cdy = cy - py, cdz = cz - pz;
+        long long camD = (long long)(sqrt(cdx * cdx + cdy * cdy + cdz * cdz)
+                                     * 4096.0 + 0.5);
+        int camAtten = sfx_pow2neg_clamped((int)((camD - 2 * 4096 + 1024) / 10));
+        if (camAtten > 4096) camAtten = 4096;      /* :116-119 */
+        /* the source-to-player curve (sfx.c:122-126) */
+        double sdx = px - sx, sdy = py - sy, sdz = pz - sz;
+        long long srcD = (long long)(sqrt(sdx * sdx + sdy * sdy + sdz * sdz)
+                                     * 4096.0 + 0.5);
+        int srcAtten = sfx_pow2neg_clamped((int)((srcD - 6 * 4096) / 4));
+        adjVol = ((long long)camAtten * srcAtten) >> 12;   /* :128 */
+        if (adjVol > 32 * 256) adjVol = 32 * 256;          /* :129-132 */
+        else if (adjVol < 0) adjVol = 0;
+        adjVol = ((long long)volQ8 * adjVol) >> 12;        /* :138 */
+        if (adjVol > 255) adjVol = 255;                    /* :139-146 */
+        else if (adjVol < 0) adjVol = 0;
+    }
+    /* the final clamp (sfx.c:187-191) */
+    if (adjVol > 255) adjVol = 255;
+    /* the balance (sfx.c:158-166): Mono (or the mono soundType) -> 0 */
+    int balance = 0;
+    if (!(flags & 1)) {                     /* SfxFlag_Mono */
+        balance = sfx_stereo_balance_get(sx - cx, sy - cy, sz - cz);
+    }
+    return sfx_keyon_dispatch(sfxId, (int)(255 - adjVol), balance);
+}
+
 /* ==================================================================== */
 /* W136-T3: THE SPU REVERB REGISTERS (data only) — the game's own        */
 /* parameter block, carried verbatim.                                    */

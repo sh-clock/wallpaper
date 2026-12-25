@@ -73,6 +73,22 @@ int sh1_audio_sfx_play(int sfxId, int sdVol, int balance);
  *          its own >= Q12(1.0) clamp — the source term carries the law) */
 int sh1_audio_sfx_play_at(int sfxId, int volQ8, double x, double y, double z);
 
+/* W155: Sfx_WithFlagsPlay(sfxId, &pos, vol, flags) (sfx.c:151-204) in the
+ * cutscene's own domain. The engine's TWO listeners differ:
+ *   * the distance attenuation is SOURCE-to-PLAYER (sfx.c:122-126:
+ *     `offset = PLAYER_CHARA().position - pos`), gated by the
+ *     camera-to-player curve (sfx.c:106-119, `camPos - playerPos`);
+ *   * the stereo balance is SOURCE-to-CAMERA (sfx.c:168 ->
+ *     Vc_StereoBalanceGet(pos), vc_util.c:377-380: `pos - camPos`).
+ * So the source position alone is not enough — pass all three. The
+ * SfxFlag bitmask follows sfx.h:9-12 (Mono 1, NoDistAtten 2,
+ * UpdateAttribs 4). */
+int sh1_audio_sfx_play_at_world(int sfxId, int volQ8,
+                                double sx, double sy, double sz,
+                                double px, double py, double pz,
+                                double cx, double cy, double cz,
+                                int flags);
+
 /* W136-T3: the pan law's listener basis — the view matrix's FIRST
  * COLUMN (the camera right axis; Vc_StereoBalanceGet's own input,
  * vc_util.c:384-385). The audio module's fire sites carry the
