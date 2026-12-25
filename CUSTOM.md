@@ -1127,3 +1127,87 @@ stood down at W143 when `sh1_main.c` became PoC-verbatim, and the
 script (last updated W111) still encodes the pre-W143 unity-TU
 architecture. Flagged for a follow-up twin-side decision (re-home the
 graft or retire the nm-gates); out of scope for a verbatim aggregate.
+
+## W164 aggregate twin carry — the PoC-main 7dad0192 states of every shared engine TU/tool (the W164/W167 wave)
+
+The T3-B aggregate (W164): every shared engine TU/tool whose PoC-main
+state advanced past the twin's last-carried vintage is carried here
+verbatim, in ONE wave. The twin's pre-carry states were all verified to
+BE pure PoC-main vintages first (md5-matched against the PoC blob
+history per file) — the diff vs PoC main IS the carry list; every
+non-matching file is a disclosed divergence, not a silent skip.
+
+PoC-main waves folded in (1f4a22f8 → 7dad0192): the W159 family
+(#781/#782 — the driver roster union + the charaId=Chara_None despawn
+law across `sh1_anm.{c,h}`/`sh1_dms.c`), the W156 cutscene-row family
+(#784/#785/#786/#787 — the dmsLoads cast, the fades dedupe, the
+jump-graph steps, the fn-local alias clears), #789/#799/#804/#805 the
+AMUSE1 laws (Sd_SfxStop-once, the NUMERIC AnimFlag_Visible census, the
+statusInc row), #800 the DAHLIA 52-row anim-info fix, #806 the POOL1
+CLD4 Mumbler bind, #808 the HALLWAY hero-rotY consumer
+(`sh1_dms_actor_rot_y_add`), #809 the NURSE2 chain-residue law, #812
+the W161 map-ANM re-load, #797 the W16X-A SH1X-AMBIENT marker
+(`sh1_main.c`/`sh1_audio.c` — the g_audioFormat status tail), the W167
+family (#810 the WorldMap Q8 floor, #814-#818 the epilogue lightning/
+bolt/world-pool laws + the FIRE_GEOM_SCREEN 224 cite), and the
+#781-#808 table regens (`sh1_dms_dr_tab.h` + `tools/driver_semantics.json`
++ the carried generator re-sync + `tools/gen_cutscene_drivers.py` NEW
+to the twin — closing the #325/#326 "blocked layer").
+
+Carried (16 files, all md5-identical to PoC main 7dad0192):
+
+- mapped set (10 of the #333-precedent 27): `sh1_anm.c`
+  `af5d8a2c…`→`92bb8c15…`, `sh1_audio.c` `6be462b4…`→`de4baf68…`,
+  `sh1_dms.c` `2cb10a66…`→`56d68a68…`, `sh1_dms_dr_tab.h`
+  `c687040e…`→`e38d4c82…`, `sh1_main.c` `11ace0f6…`→`c0b07e65…`,
+  `tools/driver_semantics.json` `b3a5ec37…`→`b0de33e2…`,
+  `tools/gen_driver_semantics.py` `04d775ab…`→`4d145763…`,
+  `tools/gen_cutscene_drivers.py` NEW `1f7150c2…`,
+  `tools/tests/cutscene_clock_gate.py` `f666a7f5…`→`ff36a0f0…`,
+  `tools/tests/driver_semantics_test.py` `f00f73b9…`→`da2cdb61…`.
+- beyond the mapping, required by this wave's interlocking laws (6):
+  `sh1_anm.h` `e85917a5…`→`98591d28…` (the W159 despawn decls the
+  carried `sh1_anm.c`/`sh1_dms.c` call — the unity build FAILS without
+  it), `sh1_anm_npc_infos.h` `0aa7276b…`→`f67af74f…` (#800), 
+  `sh1_player_state_map.h` `f19ca6e6…`→`03c5c348…` (W167 #810),
+  `sh1_fire.c` `86274e76…`→`4c88104f…` (#818), `sh1_lightning.c`
+  `37612936…`→`6159f994…` (W167 #814-#817), `sh1_water.c`
+  `f7be983a…`→`6c9073fe…` (#810/#782).
+- already at parity (18 of the mapped 27 — skipped): `sh1_audio_sfx.h`
+  `sh1_bgm.c` `sh1_camdat.c` `sh1_glyph.c` `sh1_hud.c` `sh1_log.h`
+  `sh1_mapmsg.c` `sh1_playback_selfview.c` `sh1_preview.c`
+  `sh1_raster.c` `sh1_render.c` `sh1_scene.c` `sh1_sh1x_ot.c`
+  `sh1_tim_viewer.c` `sh1_vcam.c` `sh1_worldobj.c` +
+  `tools/tests/cutscene_dialogue_test.py` +
+  `tools/tests/w128_d3_camtrack_audit.mjs`.
+
+DIVERGED — NOT carried (reported, never force-carried):
+
+- `app/src/main/cpp/sh1_inflate.c`: unchanged from the W166 report —
+  the twin rides the PoC `audit/w154-inflate-repeat-overrun` BRANCH
+  state (the repeat-overrun REJECTION law), still absent from PoC main
+  (md5 53203f52 vs the twin's 642ede43). Left as-is.
+- `tools/gen_map_anim_infos.py` (twin `35aff03f…`): the deliberately
+  twin-adapted copy (W114 docstring + twin output paths) — diverged by
+  design, left as-is. Every OTHER twin tool/test now verified at
+  PoC-main parity.
+- RESOLVED this wave: the #333-reported `tools/gen_driver_semantics.py`
+  twin-vintage divergence is closed — the verbatim PoC-main state
+  (4d145763) supersedes the #325/#326 hand-patched twin state; the
+  W156-A/E laws it carried are upstream now. The JSON splice debt
+  (#325/#326's timerC6s/camSets carry-debt) is likewise superseded by
+  the PoC-main regen carried verbatim.
+- `sh1_main.c` divergence-check: none found — the twin's pre-carry
+  state (11ace0f6) IS the pure PoC 1f4a22f8 vintage (the W143
+  stand-down; the Android entry surface rides `sh1_jni.c`, untouched),
+  so the carry is verbatim, no hunk-level graft needed.
+
+Checks: host engine build `bench/build_host_engine.sh` rc=0 BUILD OK;
+Android unity-TU gate 1 `cc -fsyntax-only -D__ANDROID__ -DSH1_HW_RENDER=1`
+rc=0, 0 errors 0 warnings; gate 2 `sh1_jni.c` (+`-DSH1_JNI_CLASS`) rc=0,
+0 errors 0 warnings; `tools/tests/driver_semantics_test.py` 46 ok,
+0 FAIL (check 10: the carried generator regenerates the carried JSON
+byte-identically). PRE-EXISTING (identical on baseline main, NOT
+introduced by this carry): the nm-gates 3/4 of
+`bench/android_host_compile.sh` still report 0/17 `sh1_android_` bridges
+(the W143 stand-down vs the W111-era script), as flagged at W166.

@@ -397,8 +397,13 @@ def reference_walk(entry, durs):
     #   fall-through + the gated forms own those steps).
     _cs = set((c.get("fnGroup", 0), c["step"])
               for c in entry.get("charaStates", []))
+    # W164-A: the #781 roster-union rows (rosterSharedFrom) are the OTHER
+    # window's own rows carried for the slot-seeding consumer — the
+    # OWNING walk never reaches their step, so they must not count into
+    # the max-step/anyRow source (the AMUSE2 45-stall).
     _sp = set((s.get("fnGroup", 0), s["step"])
-              for s in entry.get("spawns", []))
+              for s in entry.get("spawns", [])
+              if not s.get("rosterSharedFrom"))
     allpairs = set(timers) | set(waits) | set(fades) | set(msgs) | \
         set(awaits) | set(tsets) | set(agates) | inc | inc_gated | \
         resets | set(jumps) | set(sfxs) | _cs | _sp
@@ -932,7 +937,8 @@ def main():
         p = subprocess.run(
             [BIN, "--glb", E2E, "--camdat", CAMDAT, "--cutscene", "NURSE2",
              "--no-hud", "--audio-dump", wav, "--audio-seconds", "30"],
-            capture_output=True, text=True, timeout=600, cwd=run_cwd, env=env)
+            capture_output=True, text=True,
+                errors="replace", timeout=600, cwd=run_cwd, env=env)
         log = (p.stdout or "") + (p.stderr or "")
         steps = [int(m.group(1)) for m in re.finditer(
             r"\[steptrace\] step=(\d+)", log)]
@@ -993,7 +999,8 @@ def main():
         p = subprocess.run(
             [BIN, "--glb", E2E, "--camdat", CAMDAT, "--cutscene", "NURSE2",
              "--no-hud", "--audio-dump", wav, "--audio-seconds", "30"],
-            capture_output=True, text=True, timeout=600, cwd=cwd, env=env)
+            capture_output=True, text=True,
+                errors="replace", timeout=600, cwd=cwd, env=env)
         log = (p.stdout or "") + (p.stderr or "")
         steps = [int(m.group(1)) for m in re.finditer(
             r"\[steptrace\] step=(\d+)", log)]
@@ -1030,7 +1037,8 @@ def main():
             [BIN, "--glb", stripped, "--camdat", CAMDAT,
              "--cutscene", "NURSE2", "--no-hud", "--audio-dump",
              os.path.join(tmp, "b3.wav"), "--audio-seconds", "8"],
-            capture_output=True, text=True, timeout=600, cwd=cwd, env=env)
+            capture_output=True, text=True,
+                errors="replace", timeout=600, cwd=cwd, env=env)
         log = (p.stdout or "") + (p.stderr or "")
         n_traces = len(re.findall(r"\[steptrace\]", log))
         fails += check("B3 the silent-program class: the walk ticks without "
