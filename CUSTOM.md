@@ -1049,3 +1049,81 @@ md5-identical to PoC main).
   0 degenerate-content — DMS CORPUS CROSS-CHECK PASS (baseline main
   engine vintage; re-run after the #774 twin merges for the animFlags
   regen — verified PASS on that branch too).
+
+## W166 aggregate twin carry — the FINAL PoC-main states of every shared engine TU/tool (mirror of PoC main 1f4a22f8)
+
+The T3-B aggregate: every shared engine TU/tool whose PoC-main state
+advanced past the twin's last-carried vintage is carried here verbatim,
+in ONE wave (the W166 aggregate). The twin's pre-carry states were all
+verified to BE pure PoC-main vintages first (md5-matched against the
+PoC blob history per file) — the diff vs PoC main IS the carry list;
+every non-matching file is a disclosed divergence, not a silent skip.
+
+PoC-main waves folded into this carry: the driver-law family
+(#737/#739/#754/#757 — the falls/jumps/guard laws + the regen'd
+`sh1_dms_dr_tab.h` + `tools/driver_semantics.json`), the W152
+tick-boundary law + W152-stepInc + W153 chain-segment filter + W155
+guarded savegame-else rows (the jump-graph family), #775 the cutscene
+tick-domain law (the MapEvent interval=1 grid, 68 Q12 @ 60 Hz), #777
+the positional Sfx_WithFlagsPlay family (28 rows + the cam-attenuation
+constant fix), #778 the NURSE2 HERO block (HBM7_SLS.ANM), #760 the
+hand-written MIN-clamp timer advances (19 handMin rows, timerSteps
+324→343), #769 the canonical log law (LOG_ERR/WARN/INFO/DBG across
+~700 sites — `sh1_log.h` NEW to the twin, included by 17 carried TUs),
+#795 the W166 Sd_AudioStreamingCheck twin (the exact ladder + the three
+gate classes), and the #765/#770-era table regens that landed after
+the twin's #321/#323-era vintages (verified: the dr_tab/json advanced
+past them).
+
+Carried (26 files, all md5-identical to PoC main 1f4a22f8):
+
+- md5 (pre-carry twin → PoC main = post-carry):
+  app/src/main/cpp: `sh1_anm.c` `5cae4522…`→`af5d8a2c…`,
+  `sh1_audio.c` `c4a146f2…`→`6be462b4…`, `sh1_audio_sfx.h`
+  `bd5eb0c5…`→`e211ba50…`, `sh1_bgm.c` `99564cfc…`→`62481eaf…`,
+  `sh1_camdat.c` `6425a424…`→`8776ea3e…`, `sh1_dms.c`
+  `bdc7bccb…`→`2cb10a66…`, `sh1_dms_dr_tab.h` `76700e10…`→
+  `c687040e…`, `sh1_glyph.c` `488ca9c8…`→`3bad19b7…`, `sh1_hud.c`
+  `f44a4591…`→`bed742dc…`, `sh1_main.c` `ec4a8f68…`→`11ace0f6…`,
+  `sh1_mapmsg.c` `afb94ac2…`→`f69268a5…`, `sh1_playback_selfview.c`
+  `88eae664…`→`fbf9e5ae…`, `sh1_preview.c` `943e4b96…`→
+  `cffadddd…`, `sh1_raster.c` `4997d2f4…`→`e00f76ca…`,
+  `sh1_render.c` `e8a88451…`→`71033479…`, `sh1_scene.c`
+  `9c0d0b81…`→`b34ebf7d…`, `sh1_sh1x_ot.c` `67b3bf8d…`→
+  `a07bd34f…`, `sh1_tim_viewer.c` `031b4f73…`→`66e4c921…`,
+  `sh1_vcam.c` `4a0ea744…`→`5fbcc219…`, `sh1_worldobj.c`
+  `9fd09bc5…`→`140d889b…`; `sh1_log.h` NEW (md5
+  `81a011417d2cb927b113f6efa95c764a`). tools: `driver_semantics.json`
+  `98ca8aed…`→`abc25a82…`, `tests/cutscene_clock_gate.py`
+  `0ce144ad…`→`f666a7f5…`, `tests/cutscene_dialogue_test.py`
+  `af37de03…`→`b5b6d4ea…`, `tests/driver_semantics_test.py`
+  `dc682eb5…`→`f00f73b9…`, `tests/w128_d3_camtrack_audit.mjs`
+  `bfa0abcd…`→`d7549ce0…` (full table in the PR body).
+
+DIVERGED — NOT carried (reported, never force-carried):
+- `app/src/main/cpp/sh1_inflate.c`: the twin rides the PoC
+  `audit/w154-inflate-repeat-overrun` BRANCH state (the repeat-overrun
+  REJECTION law, `n + rep > nlit + ndist → failed`), which never
+  merged to PoC main — main still has the old bounded-fill truncation
+  that the twin's law REJECTS. A verbatim carry would silently revert
+  the twin's stricter law. Left as-is; needs the PoC side to land the
+  law (or a deliberate twin decision) first.
+- `tools/gen_driver_semantics.py` (twin `3cfd267c…`): no PoC-main
+  vintage matches (the twin copy predates the W156/W157 generator
+  waves and never matched a main blob — the T2-B-era "diverged twin
+  vintages" report, still standing). The JSON DATA is carried (final
+  regen state); the generator re-sync stays a twin-side task.
+- `tools/gen_map_anim_infos.py` (twin `35aff03f…`): the deliberately
+  twin-adapted copy (the W114 docstring + the twin output paths) —
+  diverged by design, left as-is.
+
+Checks: host engine build `bench/build_host_engine.sh` rc=0 BUILD OK;
+Android unity-TU `cc -fsyntax-only -D__ANDROID__ -DSH1_HW_RENDER=1`
+rc=0, 0 errors 0 warnings; `sh1_jni.c` under the same flag set rc=0,
+0 errors 0 warnings. PRE-EXISTING (identical on baseline main, NOT
+introduced here): the nm-gates 3/4 of `bench/android_host_compile.sh`
+report 0/17 `sh1_android_` bridges — the twin's Android graft was
+stood down at W143 when `sh1_main.c` became PoC-verbatim, and the
+script (last updated W111) still encodes the pre-W143 unity-TU
+architecture. Flagged for a follow-up twin-side decision (re-home the
+graft or retire the nm-gates); out of scope for a verbatim aggregate.
