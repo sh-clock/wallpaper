@@ -895,3 +895,24 @@ scan sweeps the flat assets staging fine without it.
 glbc- corpus fingerprint moves the corpus check to a PATCH/MINOR bump by
 the CI's own law — version.properties is the bump job's to write);
 the voice_index.json sidecar + the lazy scan ride PR #759's merge.
+
+## W155 twin addendum — the Chara_Load Q12 fix (mirror of PoC #762)
+
+The PoC #762 carry to the twin's `tools/driver_semantics.json`
+(byte-identical to the PoC merge `1524409b`): `Chara_Load`'s 1st/4th
+arguments are plain integers (`spawn.h:29-31`), not Q12 floats — 18
+wrong values across 13 of the 32 corpus `load` rows re-emitted
+(`modelIdx 1` stays `1`, not `0.000244140625`; `forceFree 4` stays `4`,
+not `0.0009765625`).
+
+- md5: `tools/driver_semantics.json`
+  `d27b7c8e1a593ad657f694e8bcf3f6b4` == PoC `1524409b` (post-#762
+  main). Pre-state matched the PoC pre-#762 exactly
+  (`9611a99589b2125c106369f8555f9523`).
+- NOT carried: `tools/gen_driver_semantics.py` — the twin's copy is a
+  diverged vintage (matches NO PoC historical state; it graft-merges the
+  W137-era shared-camera-feed block and lacks the W148+ generator
+  content). Per the twin law the divergence is REPORTED, not
+  force-carried; the tracked surface here is the generated json.
+- Check: the json parses (`python3 -c json.load` — 9 top-level keys);
+  data-only carry, no code touched.
