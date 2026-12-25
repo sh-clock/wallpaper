@@ -1003,3 +1003,23 @@ tools):
   boots with the `-v` flag; ilm2gltf's `from ipd2gltf import` sibling
   dependency is pre-existing twin state (line 115 of the W133 vintage)
   — untracked sibling, unchanged by this carry.
+## W155 twin addendum — the camera glide + dynamics law (mirror of PoC #776)
+
+The PoC #776 engine carry (audit W155-6 steps 1+2): the dynamics path
+routes through `sh1_dms_camera_targets` (the W151-A1 feed-gate form —
+the raw `dms_camera_targets_get` bypass skipped the camSet/camShift/
+DMS-off law; the UFO3 -20 m X family, map5_s01.c:1048-1049, previously
+never applied) and `vcam_cutscene_tick` takes the warp flag PER SOURCE
+(`semCamWarp` consumed for the first time — warp==0 is the
+scripted-blend GLIDE family, events_util.c:582-713 + vc_main.c:2575-2589's
+non-warp branch springs the camera instead of teleporting).
+
+- md5 (byte-identical to PoC main):
+  `app/src/main/cpp/sh1_playback_selfview.c` `88eae6644c939c63067bdddb8fce4034`,
+  `app/src/main/cpp/sh1_vcam.c` `4a0ea744b215b00d4ea3d0588ca2d95a` —
+  pre-states matched the PoC pre-#776 exactly
+  (ee9c0569…/b19822d1…).
+- Checks: host engine build `bench/build_host_engine.sh` rc=0 BUILD OK;
+  Android unity-TU `cc -fsyntax-only -D__ANDROID__ -DSH1_HW_RENDER=1`
+  rc=0, 0 errors 0 warnings. The PoC's own POSEDUMP gate evidence
+  rides the parent PR #776.
