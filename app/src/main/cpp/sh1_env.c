@@ -291,6 +291,24 @@ typedef struct {
      * interior look: ambient-only, NO directional light). Presets 1..4 are
      * the verbatim angle table from func_8003F4DC.                          */
     int        lensFlareType;
+    /* v33.8-WP (v10_7 graft): the engine's GRADUAL env transition
+     * (0x8003F170 lines 412-428) — used by MapEvent_DoorOfEclipseEnter
+     * (map2_s00.c:1351-1352), the hospital blend (map3_s02_2.c:308) and
+     * map3_s05.c:414. primType 0 = PrimitiveType_None (slots copy
+     * straight through), 1 = PrimitiveType_S32 (slots blend from the
+     * snapshot field_EC toward the targets field_84 by the normalized
+     * progress). The blend is the UNTOUCHED verbatim func_8003F838 port
+     * (sh_env_blend — already in this engine).
+     * [W173 re-home note: these fields + the sh_env_set_pair clear are
+     * the twin's documented android seam — the S32 author
+     * (sh_env_transition_start) lives in sh1_android_glue.c; the
+     * per-tick S32 blend arm rides its own PR.] */
+    int        primType;         /* 0 None, 1 S32 (progress blend armed)  */
+    ShEnvEntry envEC[2];         /* field_EC: the pre-transition slots    */
+    int32_t    progressQ12;      /* the D_800F1A24-analog driver value    */
+    int32_t    progressMin;      /* field_8  (0)                          */
+    int32_t    progressMax;      /* field_C  (Q12(100.0f) = 409600)       */
+    int32_t    transT;           /* the event step timer (g_DeltaTime acc)*/
     /* audit dump */
     FILE      *envDump;
 } ShEnv;
@@ -469,6 +487,16 @@ static void sh_env_entry_from_preset(ShEnvEntry *e, const ShEffectsInfo *p) {
  * progress blend) is the LOAD-SCREEN path — the night transition is
  * the INSTANT map-init Gfx_MapEnvSet, so slots swap directly).       */
 static void sh_env_set_pair(ShEnv *env, int presetIdx0, int presetIdx1) {
+    /* v43 WA1-1: WorldEnv_PresetsSet (effects.c:300-304) routes through
+     * WorldEnv_TransitionStart(idx0, idx1, PrimitiveType_None, ...) which
+     * writes progressType = None (effects.c:352) — an instant preset set
+     * CANCELS any in-flight S32 blend. Without this clear the next
+     * sh_env_tick (primType==1 arm, 5917-5931) overwrites the instant
+     * env1C = env84 copies below with blend(stale envEC -> env84) for
+     * the rest of the ~3 s transition — the stale pre-transition env
+     * bleeds back (wallpaper-only: the PoC has no transition state
+     * to clear).                                                        */
+    env->primType = 0;                 /* WorldEnv_PresetsSet: progressType = PrimitiveType_None */
     env->isFlashlightUnavailable = (presetIdx0 == presetIdx1);
     sh_env_entry_from_preset(&env->env84[0], &SH_MAP_EFFECTS_INFOS[presetIdx0]);
     sh_env_entry_from_preset(&env->env84[1], &SH_MAP_EFFECTS_INFOS[presetIdx1]);

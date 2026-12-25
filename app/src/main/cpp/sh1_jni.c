@@ -62,6 +62,14 @@ extern void sh1_android_prefetch(const char *path);  /* v7: IO-only pre-warm    
 extern void sh1_android_seek(double t);              /* v9.7: editor scrub      */
 extern void sh1_android_set_paused(int on);          /* v9.7: editor pause      */
 extern void sh1_android_set_rate(double rate);       /* v9.7: editor rate       */
+#if defined(__ANDROID__) && defined(SH1_HW_RENDER)
+/* W173 (the graft re-home): the rendering-backend bridge — replaces the
+ * graft-era `--hw gles|vk` argv arm (which lived in main()'s parser and
+ * cannot be re-homed out of the byte-PoC sh1_main.c). Applied here at
+ * start(), before main() boots; sh1_hw_set_backend is a plain selector
+ * consumed at first render init, so the timing is equivalent. */
+extern void sh1_android_set_hw(int backend);
+#endif
 
 /* W95-P3 (the ambient audio stack, PoC dc8a892): the SH1X.audio bed
  * surface the Kotlin side drives — the engine's own getters in the unity
@@ -285,8 +293,10 @@ static void bind_publish_locked(void) {
  *   CLI flags; a change needs an engine restart like --res.
  * backend (v9.9): the RENDERING backend — 0 = software (the DEFAULT
  *   and source of truth), 1 = OpenGL ES (hardware, experimental),
- *   2 = Vulkan (hardware, experimental). Passed as the engine's own
- *   --hw flag; a change needs an engine restart exactly like --res
+ *   2 = Vulkan (hardware, experimental). Applied through the
+ *   sh1_android_set_hw bridge (W173: the graft-era --hw argv form is
+ *   re-routed — the engine's argv parser is byte-PoC); a change needs
+ *   an engine restart exactly like --res
  *   (the EGL/Vulkan context is created at boot and torn down at exit).
  *   The hardware backends render ONLY the mesh rasterization on the
  *   GPU (the desktop-proven substitution); snow/rain sprites, the
@@ -392,7 +402,6 @@ SH1_JNI_FN(start)(JNIEnv *env, jclass clz, jstring filesDir,
              + (useTrack ? 2 : 0) + (useRes ? 2 : 0)
              + (useWobbleOn ? 1 : 0) + (useWobbleOff ? 1 : 0)
              + (useNoDither ? 1 : 0)
-             + (backendId ? 2 : 0)
              + (useCutscene ? 2 : 0) + (useChara ? 2 : 0);
     MainArgs *ma = (MainArgs *)malloc(sizeof(MainArgs));
     if (!ma) { pthread_mutex_unlock(&g_start_lock); return; }
@@ -445,12 +454,15 @@ SH1_JNI_FN(start)(JNIEnv *env, jclass clz, jstring filesDir,
      * (the resolution-aware auto rule); absent = the authentic engine
      * default + the scene's own camdat envDither precedence */
     if (useNoDither) ma->argv[ai++] = strdup("--no-dither");
-    /* v9.9: the rendering-backend flag (the engine's own --hw seam);
-     * absent = software (the default) */
-    if (backendId) {
-        ma->argv[ai++] = strdup("--hw");
-        ma->argv[ai++] = strdup(backendId == 1 ? "gles" : "vk");
-    }
+    /* v9.9/W173: the rendering-backend selection — the graft-era argv
+     * form (`--hw gles|vk`, parsed by main()'s pre-W143 --hw arm) is
+     * re-routed through the sh1_android_set_hw bridge: the engine's own
+     * argv parser is byte-PoC and carries no --hw arm. 0 = software
+     * (the default — the bridge is a no-op for it, exactly like the
+     * absent flag was). */
+#if defined(__ANDROID__) && defined(SH1_HW_RENDER)
+    sh1_android_set_hw(backendId);
+#endif
     /* W95-P3 (the cutscene scene entry): the engine's own --cutscene
      * DMS camera/actor script + --chara GLB flags (W80/W94-F2 landed in
      * both twins) — resolved inside <filesDir>/sh1 exactly like the
