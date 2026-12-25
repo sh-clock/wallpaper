@@ -24,6 +24,16 @@
 #                 Java_ bridge set
 #
 # Usage: bash bench/android_host_compile.sh   (from the repo root)
+#
+# W173: the silent-death repair. The script runs under `set -e`, and
+# THREE command shapes die WITHOUT their FAIL diagnostics when they
+# fail: a bare `$CC ...; rc=$?` (the set -e exit fires before the rc
+# check runs, so the captured stderr is never cat-ed), a bare
+# `$CC -c ...` object pass, and `n=$(nm ... | grep -c ...)` (grep -c
+# exits 1 on ZERO matches — exactly the severed-graft case the gate
+# exists to catch: the count line never printed, the script just
+# stopped). Every such site now captures its rc (|| rc=$? / || true)
+# and lets the explicit FAIL branch report.
 set -e
 cd "$(dirname "$0")/.."     # repo root
 CC="${CC:-cc}"
@@ -31,15 +41,15 @@ STUBS="bench/android_stubs"
 CFLAGS="-std=gnu99 -D__ANDROID__ -DSH1_HW_RENDER=1 -Wall -Wextra -Wno-unused-parameter"
 
 echo "== gate 1: the unity TU (fog_poc.c) under the Android flag set =="
-w1=$(mktemp); $CC -fsyntax-only $CFLAGS -I app/src/main/cpp -I "$STUBS" \
-    app/src/main/cpp/fog_poc.c 2> "$w1"; rc=$?
+w1=$(mktemp); rc=0; $CC -fsyntax-only $CFLAGS -I app/src/main/cpp -I "$STUBS" \
+    app/src/main/cpp/fog_poc.c 2> "$w1" || rc=$?
 [ $rc -eq 0 ] || { cat "$w1"; rm -f "$w1"; echo "   FAIL rc=$rc"; exit 1; }
 [ -s "$w1" ] && { cat "$w1"; rm -f "$w1"; echo "   FAIL: warnings"; exit 1; }
 rm -f "$w1"; echo "   EXIT=0, 0 errors, 0 warnings"
 
 echo "== gate 2: sh1_jni.c (the JNI bootstrap) =="
-w2=$(mktemp); $CC -fsyntax-only $CFLAGS -DSH1_JNI_CLASS=xyz_zedler_patrick_doodle_service_Sh1Native \
-    -I app/src/main/cpp -I "$STUBS" app/src/main/cpp/sh1_jni.c 2> "$w2"; rc=$?
+w2=$(mktemp); rc=0; $CC -fsyntax-only $CFLAGS -DSH1_JNI_CLASS=xyz_zedler_patrick_doodle_service_Sh1Native \
+    -I app/src/main/cpp -I "$STUBS" app/src/main/cpp/sh1_jni.c 2> "$w2" || rc=$?
 [ $rc -eq 0 ] || { cat "$w2"; rm -f "$w2"; echo "   FAIL rc=$rc"; exit 1; }
 [ -s "$w2" ] && { cat "$w2"; rm -f "$w2"; echo "   FAIL: warnings"; exit 1; }
 rm -f "$w2"; echo "   EXIT=0, 0 errors, 0 warnings"
@@ -50,12 +60,14 @@ echo "== gate 3: nm — the 17 bridges + the graft statics + the HW seam =="
 # desktop SDL/X11 backends — dead on Android by the v33.8-WP dispatch arm
 # (run_realtime -> run_window_android). Not an error; documented since the
 # W92-n recipe.
-$CC -c $CFLAGS -I app/src/main/cpp -I "$STUBS" \
-    app/src/main/cpp/fog_poc.c -o bench/w94g_graft_probe.o
-n=$(nm bench/w94g_graft_probe.o | grep -c ' T sh1_android_')
+rc=0; $CC -c $CFLAGS -I app/src/main/cpp -I "$STUBS" \
+    app/src/main/cpp/fog_poc.c -o bench/w94g_graft_probe.o || rc=$?
+[ $rc -eq 0 ] || { echo "   FAIL: the unity TU object pass rc=$rc (see above)"; exit 1; }
+n=$(nm bench/w94g_graft_probe.o | grep -c ' T sh1_android_' || true)
 echo "   sh1_android_ bridges: $n/17"
 [ "$n" = "17" ] || { echo "   FAIL: expected 17"; exit 1; }
-nm bench/w94g_graft_probe.o | grep -E ' (t|T|B|b|d) (run_window_android|sh_env_transition_start|g_hwBatch|sh1_hw_set_backend|sh1_hw_render|sh1_hw_shutdown|sh1_hw_get_backend)$'
+nm bench/w94g_graft_probe.o | grep -E ' (t|T|B|b|d) (run_window_android|sh_env_transition_start|g_hwBatch|sh1_hw_set_backend|sh1_hw_render|sh1_hw_shutdown|sh1_hw_get_backend)$' \
+    || { echo "   FAIL: the graft statics / HW seam are missing from the object"; exit 1; }
 
 echo "== gate 4: nm — the W95-P3 audio surface + the W99-G BGM surface =="
 # the unity TU must export every getter sh1_jni.c externs (the Android
@@ -103,17 +115,18 @@ echo "   sh1_bgm_* getters: 10/10"
 # compile options (app/src/main/cpp/CMakeLists.txt) — the glbPathBuf
 # snprintf in start() is sized 600 by design and known-truncation-safe
 # there since the W66 base.
-$CC -c $CFLAGS -Wno-format-truncation -Wno-format \
+rc=0; $CC -c $CFLAGS -Wno-format-truncation -Wno-format \
     -DSH1_JNI_CLASS=xyz_zedler_patrick_doodle_service_Sh1Native \
     -I app/src/main/cpp -I "$STUBS" \
-    app/src/main/cpp/sh1_jni.c -o bench/w95p3_jni_probe.o
-na=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_.*_nativeAudio')
+    app/src/main/cpp/sh1_jni.c -o bench/w95p3_jni_probe.o || rc=$?
+[ $rc -eq 0 ] || { echo "   FAIL: the JNI object pass rc=$rc (see above)"; exit 1; }
+na=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_.*_nativeAudio') || true
 echo "   nativeAudio* JNI bridges: $na/13"
 [ "$na" = "13" ] || { echo "   FAIL: expected 13 nativeAudio bridges"; exit 1; }
-nb=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_.*_nativeBgm')
+nb=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_.*_nativeBgm') || true
 echo "   nativeBgm* JNI bridges: $nb/10"
 [ "$nb" = "10" ] || { echo "   FAIL: expected 10 nativeBgm bridges"; exit 1; }
-jb=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_')
+jb=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_') || true
 echo "   Java_ bridges total: $jb"
 [ "$jb" = "43" ] || { echo "   FAIL: expected 43 Java_ bridges"; exit 1; }
 echo "ANDROID GRAFT GATE: PASS"
