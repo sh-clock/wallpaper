@@ -80,10 +80,13 @@ Usage:
 """
 import argparse
 import json
+import logging
 import os
 import re
 import struct
 import sys
+
+log = logging.getLogger("gen_driver_semantics")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -116,6 +119,20 @@ CALL_PATTERNS = {
     "wait": re.compile(
         r"Event_WaitTimer\(\s*([^,]+?),\s*(\w+)\s*\)"),
     "sd": re.compile(r"\bSD_Call\(\s*([A-Za-z_]\w*|\d+)\s*\)"),
+    # W157: THE DRIVER SFX PLAY/STOP ROWS the SD_Call pattern never
+    # matched — Sd_SfxStop(id) (sound/sd_call.c:658-660 -> Sd_SfxStopStep
+    # :663-678) and the NULL-position Mono|NoDistAtten form of
+    # Sfx_WithFlagsPlay(id, NULL, vol, flags) (sound/sfx.c:151-202:
+    # Mono -> balance Q7(0); NoDistAtten -> adjVol = vol; the full-vol
+    # Q8_CLAMPED(1.0f)/0xFF/CHARA_FORCE_FREE_ALL (= 0xFF, chara.h:18)
+    # sites collapse to Sd_SfxPlay(id, 0, ~255u8 = 0)). The positional
+    # WithFlagsPlay sites (51 in the driver fns at the W157 census) stay
+    # uncaptured — they need a position source the rows do not carry.
+    "sfxStop": re.compile(r"\bSd_SfxStop\(\s*([A-Za-z_]\w*|\d+)\s*\)"),
+    "sfxFlagsMono": re.compile(
+        r"\bSfx_WithFlagsPlay\(\s*([A-Za-z_]\w*|\d+)\s*,\s*NULL\s*,\s*"
+        r"(?:Q8_CLAMPED\(1\.0f\)|0xFF|CHARA_FORCE_FREE_ALL)\s*,\s*"
+        r"SfxFlag_Mono\s*\|\s*SfxFlag_NoDistAtten\s*\)"),
     # W122-A4: the timer/step/fade/crossfade gates the PLAYER walk needs —
     # every Event_CutsceneTimerAdvance call with its OWN verbatim bools
     # (events_util.h:31-43: clampToEnd, autoAdvance), the immediate
@@ -128,6 +145,27 @@ CALL_PATTERNS = {
     "timer": re.compile(
         r"Event_CutsceneTimerAdvance\(\s*&?\w+\s*,\s*([^,]+),\s*([^,]+),\s*"
         r"([^,]+),\s*(\w+)\s*,\s*(\w+)\s*\)"),
+    # W156: the HAND-WRITTEN timer advance — three map0/map1 drivers
+    # (OPEN MapEvent_CutsceneOpening, CAFE2
+    # MapEvent_AirScreamerIntroCutscene, LOCKER func_800D87C0) advance
+    # g_Cutscene_Timer inline instead of Event_CutsceneTimerAdvance:
+    #   g_Cutscene_Timer = MIN(g_Cutscene_Timer + Q12_MULT_PRECISE(
+    #       g_DeltaTime, Q12(rate)), Q12(cap));
+    #   if (g_Cutscene_Timer >= Q12(cap))               (paired form)
+    #       SysWork_StateStepIncrement(0);
+    # (map0_s01_events.c:619-622 — the >= test fires the SAME tick the
+    # MIN clamp reaches the cap; Event_CutsceneTimerAdvance's autoAdvance
+    # fires one tick later on its strict > — a DIFFERENT law, carried by
+    # the row's handMin flag). The operand order swaps at the LOCKER
+    # driver (map1_s01.c:922/:934/:939) and the sum gains a paren pair at
+    # the OPEN driver (map0_s00_2.c:162). 19 sites in the corpus.
+    "timerHandMin": re.compile(
+        r"g_Cutscene_Timer\s*=\s*MIN\(\s*\(?\s*"
+        r"(?:g_Cutscene_Timer\s*\+\s*Q12_MULT_PRECISE\(\s*g_DeltaTime\s*,"
+        r"\s*Q12\(([\d.]+)f?\)\s*\)"
+        r"|Q12_MULT_PRECISE\(\s*g_DeltaTime\s*,\s*Q12\(([\d.]+)f?\)\s*\)"
+        r"\s*\+\s*g_Cutscene_Timer)"
+        r"\s*\)?\s*,\s*Q12\(([\d.]+)f?\)\s*\)"),
     "inc": re.compile(r"\bSysWork_StateStepIncrement\(\s*0\s*\)"),
     "fade": re.compile(
         r"Event_ScreenFadeCmd\(\s*([\w]+)\s*,\s*(\w+)\s*,\s*([^,]*),\s*([^,]*),\s*"
@@ -192,15 +230,89 @@ CALL_PATTERNS = {
     # W127/F5: THE SLOT FREE — Chara_ModelCharaIdClear(&NPC_CHARA(n),
     # 0, 0) (spawn.c:128-140: chara->model.charaId = Chara_None — the
     # slot is freed for the next spawn; AMUSE2 case 29 clears slot 1
-    # before Dahlia's case-45 spawn re-fills it).
-    # W156-E twin: the target expression is captured whole — the
-    # fn-local alias forms ride the same law the W134-A7 widened states
-    # run (CAFE &cybilChara map0_s01_events.c:425, CHRC &dahliaChara
-    # map2_s01_2.c:443/:471, AQSH1 cybilChara map4_s01_2.c:635,
-    # HSPTL3 g_SysWork.npcs map3_s04_2.c:436, HSPTL6 &lisaChara
-    # map7_s00_2.c:248/:315 — the bare-word pattern dropped all seven).
+    # before Dahlia's case-45 spawn re-fills it).  W156-E: the target
+    # expression is captured whole — the fn-local alias forms ride the
+    # same law the W134-A7 widened states run (CAFE's &cybilChara clear
+    # at map0_s01_events.c:425, CHRC's &dahliaChara pair at
+    # map2_s01_2.c:443/:471, AQSH1's cybilChara at map4_s01_2.c:635,
+    # HSPTL6's &lisaChara pair at map7_s00_2.c:248/:315 — the bare-word
+    # pattern dropped all six and the slots never freed at their steps).
+    # W160-F6: ModelAnim_StatusIncrement(&NPC_CHARA(n).model.anim) — the
+    # engine's inline anim->status++ (model.h:157-160)
+    "statusInc": re.compile(
+        r"ModelAnim_StatusIncrement\(\s*&NPC_CHARA\(\s*(\d+)\s*\)\.model\.anim\s*\)"),
     "charaClear": re.compile(
         r"Chara_ModelCharaIdClear\(\s*([^,]+?)\s*,"),
+    # W156-E: the widened form — the fn-local aliases (CAFE's &cybilChara,
+    # CHRC's &dahliaChara pair, AQSH1's bare cybilChara, HSPTL6's
+    # &lisaChara pair, HSPTL3's g_SysWork.npcs) resolve through the
+    # FN-LOCAL #define table to their NPC slots; &NPC_CHARA(n) is the
+    # direct form the old pattern caught. The target resolver
+    # (parse_target) maps each to its slot.
+    # W155: THE ANIM-FLAG WRITE — Model_AnimFlagsSet/Clear(&<target>.model,
+    # AnimFlag_Visible) (model.h:109-118: `model->anim.flags |= setFlags` /
+    # `&= ~clearFlags`). AnimFlag_Visible is the DRAW gate: the player is
+    # drawn only `if (player->model.anim.flags & AnimFlag_Visible)`
+    # (game_sys_states.c:173-179) and the NPC only
+    # `if (curNpc->model.anim.flags & AnimFlag_Visible)`
+    # (npc_main.c:362-365). The cutscene drivers use it to hide a chara for
+    # a shot: HALLWAY hides the player at step 1 (map7_s02_2.c:2145) and
+    # restores at 4 (:2163) + the default exit (:2233); SIP hides NPC1 at
+    # step 26 (map6_s01_2.c:405) and restores at 30 (:426), hides the
+    # player at 42 (:490) and restores at 50 (:525) + the exit (:575).
+    # W161: THE NUMERIC FORM of the same flag. anim.h:12-14 —
+    # `AnimFlag_None = 0`, `AnimFlag_Unlocked = 1 << 0`,
+    # `AnimFlag_Visible = 1 << 1` — so the drivers' `Model_AnimFlagsSet(
+    # &X.model, 2)` / `Clear(&X.model, 2)` / `(1 << 1)` forms are the SAME
+    # row as the symbolic one. The W155 pattern matched the SYMBOL only, so
+    # 45 numeric + 2 parenthesised driver-scoped sites were unmodelled
+    # while the 8 symbolic ones compiled (LAST3's own
+    # `Set(&NPC_CHARA(1).model, 2)` map7_s03_3.c:6136 among them).
+    # AnimFlag_Unlocked (1) never appears in a driver body, so the literal
+    # `2` is unambiguous.
+    "animFlag": re.compile(
+        r"Model_AnimFlags(Set|Clear)\(\s*&\s*([^.]+?)\s*\.model\s*,"
+        r"\s*(?:AnimFlag_Visible|2|0x2|\(\s*1\s*<<\s*1\s*\))\s*\)"),
+    # W155: THE POSITIONAL SFX — Sfx_WithFlagsPlay(sfxId, &pos, vol, flags)
+    # (sfx.c:151-204). sfxCalls[] models SD_Call only, so every cutscene
+    # SFX that carries a POSITION (the door SFX, the LOCKER's locker-door
+    # family, SIP's two-shot pair, GARAGE1's garage-door pair, ...) was
+    # unmodelled: 28 sites across 11 cutscenes. The position is the
+    # source; the volume is the q23_8 arg; the flags select the balance
+    # (SfxFlag_Mono) and the attenuation (SfxFlag_NoDistAtten).
+    "sfxPos": re.compile(
+        r"Sfx_WithFlagsPlay\(\s*(\w+)\s*,\s*&Q12_VECTOR3\(\s*"
+        r"(-?[\d.]+)f\s*,\s*(-?[\d.]+)f\s*,\s*(-?[\d.]+)f\s*\)\s*,\s*"
+        r"(Q8(?:_CLAMPED)?\(\s*-?[\d./f ]+\s*\))\s*,\s*"
+        r"(SfxFlag_\w+(?:\s*\|\s*SfxFlag_\w+)*)\s*\)"),
+    # W148: THE timer_C6 LAWS — the per-tick SubCharacter fade factor
+    # (chara.h:160 `q3_12 timer_C6`) written by the ending drivers' case
+    # bodies. THE CONSUMER is WorldGfx_CharaDraw(charaId, boneCoords,
+    # otShift, timer, paletteIdx) (draw.c:1250-1295: the draw's lighting
+    # params dim to (1 - timer) * worldTintColor while timer != 0 — the
+    # god's fade-to-black). Forms swept:
+    #   NPC_CHARA(n).timer_C6 += Q12_MULT_FLOAT_PRECISE(g_DeltaTime, 0.25f)
+    #   NPC_CHARA(n).timer_C6 -= Q12_MULT_FLOAT_PRECISE(g_DeltaTime, 0.25f)
+    #   NPC_CHARA(n).timer_C6  = Q12(0.751f)
+    #   NPC_CHARA(n).timer_C6 += Q12_MULT_PRECISE(g_DeltaTime, Q12(0.2f))
+    # (the map7_s01_2.c:2323 form — a non-driver twin site, carried for
+    # the pattern's own completeness.)
+    "timerC6": re.compile(
+        r"NPC_CHARA\(\s*(\d+)\s*\)\s*\.\s*timer_C6\s*(\+=|-=|=)\s*"
+        r"(?:Q12_MULT_FLOAT_PRECISE\(\s*g_DeltaTime\s*,\s*"
+        r"([\d.]+)f?(?:\s*/\s*([\d.]+)f?)?\s*\)"
+        r"|Q12_MULT_PRECISE\(\s*g_DeltaTime\s*,\s*Q12\(\s*([\d.]+)f?\s*\)"
+        r"\s*\)"
+        r"|Q12\(\s*([\d.]+)f?\s*\))"),
+    # W148: the follow-up clamp block — `if (NPC_CHARA(n).timer_C6 >
+    # Q12(1.0f)) { ... = Q12(1.0f); ... }` (the cap) / `< 0` (the floor).
+    # HALLWAY's block writes BOTH slots' caps inside the one test.
+    "timerC6Clamp": re.compile(
+        r"if\s*\(\s*NPC_CHARA\(\s*(\d+)\s*\)\s*\.\s*timer_C6\s*"
+        r"(>|<)\s*(Q12\(\s*([\d.]+)f?\s*\)|0)\s*\)"),
+    "timerC6ClampSet": re.compile(
+        r"NPC_CHARA\(\s*(\d+)\s*\)\s*\.\s*timer_C6\s*=\s*"
+        r"(Q12\(\s*([\d.]+)f?\s*\)|0)\s*;"),
     # W127/F8: THE AWAIT-ANIM GATES — Event_CharaAnimPlayToEnd(&chara,
     # animState) (events_util.c:715-731: the 2-state sub-machine —
     # SetState then AwaitAnimEnd; the step advances when the chara's
@@ -253,10 +365,11 @@ CALL_PATTERNS = {
     # (FILE_ANIM_*_DMS, BUFFER) in the driver fns (the A1 §1.11 buffer
     # map: which DMS rides which buffer, and the mid-cutscene container
     # swaps — AMUSE2B at map6_s04_2.c:3018, the ending family's loads).
-    # W156-A twin: the buffer arg may carry the `(void*)` lvalue cast —
+    # W156-A: the buffer arg may carry the `(void*)` lvalue cast —
     # DRIVR's `Fs_QueueStartRead(FILE_ANIM_DRIVR_DMS, (void*)FS_BUFFER_11)`
     # (map7_s01_2.c:1676, the map7_s02 twin :2762) — the bare-word
-    # pattern dropped the site, the DRIVR dmsLoads row never existed.
+    # pattern dropped the site, the DRIVR dmsLoads row never existed and
+    # the walk's container never re-arms to the DRIVR DMS.
     "dmsLoad": re.compile(
         r"\bFs_QueueStartRead\(\s*(FILE_ANIM_\w+_DMS)\s*,\s*(?:\(void\*\)\s*)?(\w+)\s*\)"),
     # W134-A7 (A6 E3 — the Cybil prelude's white-noise overlay flag):
@@ -318,6 +431,20 @@ CALL_PATTERNS = {
         r"\b(PLAYER_CHARA\(\)\.position|g_Cutscene_CameraPositionTarget|"
         r"g_Cutscene_CameraLookAtTarget)\.v([xyz])\s*([+\-])=\s*"
         r"Q12\(([\d.]+)f?\)\s*;"),
+    # W167 (HALLWAY audit): the hero-rotation twin of the camShift
+    # family -- PLAYER_CHARA().rotation.vy += Q12_ANGLE(16.88f)
+    # (map7_s02_2.c:2255, inside func_800DF21C's DMS feed tail): a
+    # CONSTANT angular offset applied to the HERO actor's DMS-rotation
+    # sample every feed tick (the chara's rotation is overwritten by
+    # Dms_CharacterTransformGet each tick -- dms.c:300-330 -- so the +=
+    # lands ON the sample, never accumulating). Q12_ANGLE(deg) =
+    # Q12(deg/360) (fixed_point.h:450). The pattern is pinned to the
+    # += Q12_ANGLE form on PLAYER_CHARA().rotation.vy -- the only
+    # rotation-compound write in the corpus (the map6_s02 = form is a
+    # spawn-heading assignment, a different law).
+    "heroRotY": re.compile(
+        r"\bPLAYER_CHARA\(\)\.rotation\.vy\s*\+=\s*"
+        r"Q12_ANGLE\(([\d.]+)f?\)\s*;"),
 }
 
 # the multi-line camera-call opener (the join key, join_multiline_calls)
@@ -329,6 +456,34 @@ CAM_CALL_OPEN = re.compile(
 CASE_LABEL = re.compile(r"(?:case\s+([-\w]+)|default)\s*:")
 SWITCH = re.compile(r"\bswitch\s*\(")
 
+
+
+def _attach_sfx_timer(row, guard):
+    """W159-F2: a timer-guarded sfx row. `if (g_Cutscene_Timer OP Q12(N))`
+    or its `else (of ...)` twin (negated) — the engine's own case-body
+    gate (map6_s04_2.c:2559-2565, AMUSE1 case 13: play while timer <
+    Q12(202.0f), else Sd_SfxStop). Stored as timerGuardQ12 + timerGuardOp
+    (1 '>=', 2 '<', 3 '>', 4 '<='). Only the `else` twin is attached
+    (see below); compound guards are never attached."""
+    if not guard or "g_Cutscene_Timer" not in guard:
+        return row
+    if "&&" in guard or "||" in guard:
+        return row
+    # only the `else` twin (the AMUSE1 case 13 shape): a plain `if` on the
+    # timer (KITCHEN1 case 7, map7_s02_2.c:1553-1555) follows a write of
+    # g_Cutscene_Timer from the player's anim time, which the walk does not
+    # model — its gate stays unattached rather than guessed.
+    if not guard.startswith("else"):
+        return row
+    m = re.search(r"g_Cutscene_Timer\s*(>=|<=|<|>)\s*Q12\(\s*([\-\d.]+)f?\s*\)", guard)
+    if not m:
+        return row
+    op = m.group(1)
+    if guard.startswith("else"):
+        op = {"<": ">=", ">=": "<", ">": "<=", "<=": ">"}[op]
+    row["timerGuardQ12"] = int(round(float(m.group(2)) * 4096.0))
+    row["timerGuardOp"] = {">=": 1, "<": 2, ">": 3, "<=": 4}[op]
+    return row
 
 def f32(v):
     """the C float32 literal value (the decomp literals are `f`-suffixed)."""
@@ -359,6 +514,27 @@ def split_args(argstr):
     if cur.strip():
         out.append(cur.strip())
     return out
+
+
+def parse_q8vol(tok):
+    """'Q8(0.5f)' / 'Q8_CLAMPED(1.0f)' / 'Q8(7.0f / 8.0f)' -> the q23_8
+    integer Sfx_WithFlagsPlay takes (sfx.h:74 `q23_8 vol`). Q8(x) = x*256
+    (fixed_point.h); Q8_CLAMPED(x) = CLAMP(x, 0, 1)*256 — the CLAMPED form
+    is the engine's own `vol = Q8_CLAMPED(0.0f) < x ? x : ...` clamp
+    (sfx.c:172-179) already folded into the literal. Returns None for a
+    non-numeric expression (kept verbatim by the caller)."""
+    raw = tok.strip()
+    m = re.match(r"^Q8(_CLAMPED)?\(\s*(.+?)\s*\)$", raw)
+    if not m:
+        return None
+    clamped = bool(m.group(1))
+    expr = m.group(2)
+    if not re.fullmatch(r"[- \d./f]+", expr):
+        return None
+    v = eval(expr.replace("f", ""))
+    if clamped:
+        v = max(0.0, min(1.0, v))
+    return int(round(v * 256.0))
 
 
 def parse_lit(tok):
@@ -543,7 +719,7 @@ def jap_gap(jap_sym_lists, name):
     if gaps and len(set(gaps)) == 1:
         return gaps[0]
     if gaps:                                     # disagreement — honest
-        print("  ! jap-gap disagreement for %s: %s" % (name, gaps))
+        log.warning("jap-gap disagreement for %s: %s", name, gaps)
     return None
 
 
@@ -1495,6 +1671,220 @@ def at_exit(guard, case, enums):
     return n == case
 
 
+def _strip_c_comments(s):
+    s = re.sub(r"/\*.*?\*/", "", s, flags=re.S)
+    return re.sub(r"//.*", "", s)
+
+
+def _split_top_stmts(text):
+    """Split a statement sequence into TOP-LEVEL (depth-0) statements.
+    A '}' that closes back to depth 0 ends its statement, so `} break;`
+    splits into two (the W152 analyzer's law)."""
+    stmts = []
+    depth = 0
+    cur = ""
+    for c in text:
+        if c in "{([":
+            depth += 1
+        elif c in "})]":
+            depth -= 1
+            cur += c
+            if depth == 0 and c == "}":
+                if cur.strip():
+                    stmts.append(cur.strip())
+                cur = ""
+            continue
+        if c == ";" and depth == 0:
+            if cur.strip():
+                stmts.append(cur.strip())
+            cur = ""
+        else:
+            cur += c
+    if cur.strip():
+        stmts.append(cur.strip())
+    return stmts
+
+
+def _all_term_block(block):
+    """True when EVERY top-level statement of the block terminates the
+    enclosing case (break/return/goto, or an if whose paths all do)."""
+    sts = _split_top_stmts(_strip_c_comments(block))
+    if not sts:
+        return False
+    for st in sts:
+        if re.match(r"^(break|return|goto)\b", st):
+            continue
+        if st.startswith("if"):
+            if _stmt_terminates(st) is not True:
+                return False
+        else:
+            return False
+    return True
+
+
+def _stmt_terminates(s):
+    """True = the statement unconditionally ends the case's control flow;
+    None = SOME path does (a conditional break); False = ordinary."""
+    if re.match(r"^(break|return|goto)\b", s):
+        return True
+    if s.startswith("if"):
+        j = s.index("(")
+        d = 0
+        for k in range(j, len(s)):
+            if s[k] == "(":
+                d += 1
+            elif s[k] == ")":
+                d -= 1
+                if d == 0:
+                    break
+        rest = s[k + 1:].strip()
+        if rest.startswith("{"):
+            d2 = 0
+            for k2 in range(len(rest)):
+                if rest[k2] == "{":
+                    d2 += 1
+                elif rest[k2] == "}":
+                    d2 -= 1
+                    if d2 == 0:
+                        break
+            then = rest[1:k2]
+            after = rest[k2 + 1:].strip()
+        else:
+            if " else " in rest:
+                idx = rest.index(" else ")
+                then = rest[:idx]
+                after = rest[idx + 5:].strip()
+            else:
+                then = rest
+                after = ""
+        tt = _all_term_block(then) if then.strip() else False
+        if after:
+            if after.startswith("{"):
+                d2 = 0
+                for k2 in range(len(after)):
+                    if after[k2] == "{":
+                        d2 += 1
+                    elif after[k2] == "}":
+                        d2 -= 1
+                        if d2 == 0:
+                            break
+                els = after[1:k2]
+                after2 = after[k2 + 1:].strip()
+            else:
+                els = after
+                after2 = ""
+            et = _all_term_block(els) if els.strip() else False
+            if tt and et and not after2.strip():
+                return True
+            if (not tt) and (not et) and not after2.strip():
+                return False
+            return None
+        else:
+            if tt:
+                return None
+            return False
+    return False
+
+
+def _run_verdict(stmts):
+    """'fall' (control reaches the next case label) / 'break' (it ends) /
+    'cond' (partial) / None (an empty stacked-label run — inherits)."""
+    if not stmts:
+        return None
+    cond = False
+    for s in stmts:
+        if not s:
+            continue
+        t = _stmt_terminates(s)
+        if t is True:
+            return "break"
+        if t is None:
+            cond = True
+    return "cond" if cond else "fall"
+
+
+def compute_case_falls(ov, fname, fn, enums):
+    """W152: THE CASE-CONTROL-FLOW VERDICT — the engine runs the driver's
+    switch ONCE per tick (game_sys_states.c:806-814); whether the NEXT
+    case body runs within the SAME tick is pure C control flow: a body
+    that reaches its next case label FALLS THROUGH (map6_s04_2.c:2477-2484
+    case 0 -> case 1), one that hits break/return/goto ENDS the tick
+    (map6_s04_2.c:2531-2535 case 9's own break).  Returns one row per
+    case step: {"step", "falls" (1/0), "cite"} — the walk consults it
+    after every advance instead of the W136-T2 msg-liveness heuristic.
+
+    Verdicts: the runs come from sweep_cases (the extractor's own
+    switch-stack attribution); a run's statements are analyzed for the
+    first terminating statement; an EMPTY run (a stacked `case 10:`
+    label) inherits the next run's verdict (the shared body); a step
+    with several runs takes the LAST (the control leaves the switch
+    there — the CAFE re-switch pattern, map0_s01_events.c:229-250).
+    'cond' (the corpus's single site: NURSE2 case 14's audio-gated
+    `if (streaming != None) break; inc`, map7_s01_2.c:500-505) falls
+    when its gated advance fires."""
+    text = ov.src(fname)
+    if text is None:
+        return []
+    body = find_function(text, fn)
+    if not body:
+        return []
+    body = join_multiline_calls(body)
+    local = dict(enums)
+    local.update(parse_enums(text))
+    body_enums = parse_enums("\n".join(l for _, l in body))
+    if body_enums:
+        local.update(body_enums)
+    runs = []                       # [step, [(ln, line)]]
+    for swept in sweep_cases(body, local):
+        ln, line, step = swept[0], swept[1], swept[2]
+        if step is None:
+            continue
+        if runs and runs[-1][0] == step:
+            runs[-1][1].append((ln, line))
+        else:
+            runs.append([step, [(ln, line)]])
+    verdicts = []
+    for _step, lns in runs:
+        # T2-A (the central-defect repair): strip the comments PER LINE
+        # BEFORE joining — the old strip-after-join let a mid-case `//
+        # @bugfix?` line eat EVERYTHING after it, INCLUDING the trailing
+        # `break;` (map7_s03_3.c:6851 `#if VERSION_EQUAL_OR_NEWER(JAP1)
+        # // @bugfix?` eating case 33's break at :6856; :6891-6893 the
+        # same at case 38's :6907) — 39 rows shipped falls:1 while the
+        # engine breaks. Also DROP the preprocessor directive lines (#
+        # if/#endif — the version-gated sites): a directive is not a C
+        # statement, and the joined `#if ...` token would read as an
+        # ordinary statement that never terminates the case; the guarded
+        # calls themselves stay (they are not break/return/goto — the
+        # verdict is control flow, the calls are not).
+        t = " ".join(_strip_c_comments(l) for _, l in lns
+                     if not l.strip().startswith("#"))
+        t = re.sub(r"(?:}\s*)?case\s+[^:]+:", "", t)
+        t = re.sub(r"(?:}\s*)?default\s*:", "", t)
+        verdicts.append(_run_verdict(_split_top_stmts(t)))
+    for i in range(len(runs) - 1, -1, -1):
+        if verdicts[i] is None:     # the stacked label: the shared body
+            verdicts[i] = verdicts[i + 1] if i + 1 < len(verdicts) \
+                else "break"
+    out = {}
+    order = []
+    cites = {}
+    for (step, lns), v in zip(runs, verdicts):
+        if step not in out:
+            order.append(step)
+        out[step] = v               # the LAST run wins
+        cites[step] = lns[0][0] if lns else 0
+    rows = []
+    for step in order:
+        v = out[step]
+        rows.append({
+            "step": step,
+            "falls": 0 if v == "break" else 1,
+            "cite": "%s:%d (%s, case %s)" % (
+                fname, cites[step], fn, step)})
+    return rows
+
+
 def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                  sub_driver_fns=None, chain_mode=False):
     """walk one driver fn; returns (site rows, audioIdx resets, error).
@@ -1558,6 +1948,38 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
     # engine (the audio gate owns the advance); the sweep still emits
     # them (the corpus data), the flag lets the consumer suppress them.
     audio_gate_steps = set()
+    # W148: the timer_C6 clamp map — every `if (NPC_CHARA(n).timer_C6
+    # > Q12(x))` test in the fn body, with the block's INNER cap sets
+    # (HALLWAY's block caps BOTH slots inside the one test). Keyed by
+    # npc; the growth rows attach the nearest following test (the
+    # verbatim block shape: `+= ...; if (...) { = Q12(x); }`).
+    timer_c6_clamps = {}
+    timer_c6_inner_lines = set()
+    for bl, l in body:
+        mc = CALL_PATTERNS["timerC6Clamp"].search(l)
+        if mc:
+            npc = int(mc.group(1))
+            lit = mc.group(3)
+            q = 0 if lit == "0" else int(round(
+                float(lit[4:-2] if lit.startswith("Q12(") else lit)
+                * 4096.0))
+            # the block's inner cap sets (the next ~3 lines)
+            inner = {npc}
+            for (il, iln) in body:
+                if il <= bl:
+                    continue
+                if il > bl + 4:
+                    break
+                if iln.strip() == "}":
+                    break
+                ms = CALL_PATTERNS["timerC6ClampSet"].search(iln)
+                if ms:
+                    inner.add(int(ms.group(1)))
+                    timer_c6_inner_lines.add(il)
+            timer_c6_clamps.setdefault(npc, []).append(
+                (bl, mc.group(2), q, inner))
+    def timer_c6_inner(lno):
+        return lno in timer_c6_inner_lines
     for lineno, line, case, guard in sweep_cases(
             body, local,
             state_res=state_res or (STATE_STEP_EXPR,)):
@@ -1658,9 +2080,27 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
             row = {"kind": "load", "step": step, "cite": cite, "fn": fn}
             keys = ["modelIdx", "chara", "boneCoords", "forceFree",
                     "lmHdr", "tex"]
+            # W155: Chara_Load's 1st and 4th arguments are PLAIN ints —
+            #   bool Chara_Load(s32 modelIdx, s8 charaId,
+            #                   GsCOORDINATE2* boneCoords, s8 forceFree,
+            #                   s_LmHeader* lmHdr, s_FsImageDesc* tex)
+            # (include/bodyprog/chara/spawn.h:29-31).  parse_lit's `v` is
+            # the Q12 FLOAT twin — for a BARE int literal it returns
+            # int/4096 (its own docstring: "a bare int literal is already
+            # in q19_12 units"), so the old `row[k] = v` shipped
+            # modelIdx 1 as 0.000244140625 and forceFree 4 as
+            # 0.0009765625 (13 of the 32 corpus load rows, e.g.
+            # map1_s01/map1_s01.c:858 Chara_Load(2, Chara_Cat, ..., 4, ...)).
+            # The two integer args must take `q` (the int), exactly as the
+            # `spawn` row builder already does for spawnFlags/stateStep.
+            # charaId/lmHdr/tex are enums + pointers -> parse_lit yields
+            # (None, None, raw) and keep the verbatim source token.
             for k, a in zip(keys, args):
                 v, q, raw = parse_lit(a)
-                row[k] = v if v is not None else raw
+                if k in ("modelIdx", "forceFree"):
+                    row[k] = q if q is not None else raw
+                else:
+                    row[k] = v if v is not None else raw
             rows.append(row)
             continue
         m = CALL_PATTERNS["fsimg"].search(line)
@@ -1700,7 +2140,54 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                    "sfxEnum": enum, "cite": cite, "fn": fn}
             if at_exit(guard, case, enums):
                 row["atExit"] = True
+            _attach_sfx_timer(row, guard)
             rows.append(row)
+            continue
+        # W157: Sd_SfxStop(id) — the stop twin of the sd row above
+        # (sd_call.c:658-660). Same id resolution; form "stop".
+        m = CALL_PATTERNS["sfxStop"].search(line)
+        if m:
+            tok = m.group(1)
+            sfx, enum = None, None
+            mm = re.match(r"^Sfx_XaAudio(\d+)$", tok)
+            if mm:
+                sfx = 4096 + int(mm.group(1))
+                enum = tok
+            elif tok in sfx_enum:
+                sfx = sfx_enum[tok]
+                enum = tok
+            else:
+                try:
+                    sfx = int(tok, 0)
+                except ValueError:
+                    sfx = tok
+            _stop = {"kind": "sfxCall", "step": step, "sfxId": sfx,
+                     "sfxEnum": enum, "form": "stop",
+                     "cite": cite, "fn": fn}
+            rows.append(_attach_sfx_timer(_stop, guard))
+            continue
+        # W157: Sfx_WithFlagsPlay(id, NULL, full-vol, Mono|NoDistAtten)
+        # (sfx.c:151-202 — the Mono balance + NoDistAtten adjVol collapse
+        # to Sd_SfxPlay(id, 0, 0); form "withFlagsMonoNoDist").
+        m = CALL_PATTERNS["sfxFlagsMono"].search(line)
+        if m:
+            tok = m.group(1)
+            sfx, enum = None, None
+            mm = re.match(r"^Sfx_XaAudio(\d+)$", tok)
+            if mm:
+                sfx = 4096 + int(mm.group(1))
+                enum = tok
+            elif tok in sfx_enum:
+                sfx = sfx_enum[tok]
+                enum = tok
+            else:
+                try:
+                    sfx = int(tok, 0)
+                except ValueError:
+                    sfx = tok
+            rows.append({"kind": "sfxCall", "step": step, "sfxId": sfx,
+                         "sfxEnum": enum, "form": "withFlagsMonoNoDist",
+                         "cite": cite, "fn": fn})
             continue
         # W122-A4: the timer row — Event_CutsceneTimerAdvance(&timer,
         # rate, from, cap, clampToEnd, autoAdvance) with the verbatim
@@ -1720,6 +2207,28 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                          "capF": v3,
                          "clampToEnd": m.group(4) == "true",
                          "autoAdvance": m.group(5) == "true",
+                         "cite": cite, "fn": fn})
+            continue
+        # W156: the hand-written MIN-clamp advance (the timerHandMin
+        # pattern above) — same row shape, handMin flagged; the
+        # paired-form pass below flips autoAdvance on and drops the
+        # guarded stepInc it owns. fromQ12/fromF ride 0 (the hand form
+        # has no floor clamp-up; the walk's handMin branch never reads
+        # them). clampToEnd rides true (the MIN clamp IS the cap every
+        # tick).
+        m = CALL_PATTERNS["timerHandMin"].search(line)
+        if m:
+            rateF = float(m.group(1) or m.group(2))
+            capF = float(m.group(3))
+            rows.append({"kind": "timer", "step": step,
+                         "rateQ12": int(round(rateF * 4096.0)),
+                         "rateF": rateF,
+                         "fromQ12": 0, "fromF": 0.0,
+                         "capQ12": int(round(capF * 4096.0)),
+                         "capF": capF,
+                         "clampToEnd": True,
+                         "autoAdvance": False,
+                         "handMin": True,
                          "cite": cite, "fn": fn})
             continue
         m = CALL_PATTERNS["inc"].search(line)
@@ -1747,7 +2256,13 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
             try:
                 ftype = int(m.group(3).strip(), 0)
             except ValueError:
-                ftype = None
+                # W156-B: the type slot carries the bool literal form too —
+                # NURSE2's `Event_ScreenFadeCmd(ScreenFadeCmd_Auto, true,
+                # false, Q12(0.0f), false)` (map7_s01_2.c:516 case 17,
+                # :496 case 13, :548 default; the map7_s02 twins :631/:683)
+                # — e_ScreenFadeType 0/1 as the bool literals; the bare-int
+                # parse yielded None and the JSON row lost its type.
+                ftype = {"false": 0, "true": 1}.get(m.group(3).strip(), None)
             # W128-C: THE TIMER-GUARDED FADE — ENDC case 12's fade arms
             # only once the timeline passes Q12(375.0f) (map7_s03_3.c:
             # 7965-7971 `Event_CutsceneTimerAdvance(... 400.0f); if
@@ -1883,11 +2398,22 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
             continue
         # W127/F5: the slot free (Chara_ModelCharaIdClear) — the spawn
         # timeline's free event (AMUSE2 case 29 frees slot 1).
+        # W156-E: the target resolves through the W134-A7 alias map —
+        # `&cybilChara` / `cybilChara` / `&dahliaChara` / `&lisaChara` /
+        # `g_SysWork.npcs` are NPC slots (the same law the widened
+        # states run); an unresolvable target keeps its raw text in
+        # targetRaw (the honest tail, no invented slot).
+        # W160-F6: the anim-status increment of a slot's chara — carried on
+        # the charaClears family with op "statusInc" (the clear rows keep
+        # their exact shape: no op key)
+        m = CALL_PATTERNS["statusInc"].search(line)
+        if m and case is not None:
+            rows.append({"kind": "charaClear", "op": "statusInc",
+                         "step": step, "npc": int(m.group(1)),
+                         "cite": cite, "fn": fn})
+            continue
         m = CALL_PATTERNS["charaClear"].search(line)
         if m and case is not None:
-            # W156-E twin: the target resolves through the W134-A7 alias
-            # map (the same law the widened states run); an unresolvable
-            # target keeps its raw text (targetRaw, no invented slot).
             tgt = m.group(1)
             tname, slot = parse_target(tgt, aliases)
             row = {"kind": "charaClear", "step": step,
@@ -1897,6 +2423,107 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                 row["targetRaw"] = tgt
                 row["npc"] = -1
             rows.append(row)
+            continue
+        # W155: THE ANIM-FLAG WRITE — the DRAW gate (see the pattern's own
+        # comment). 8 sites: HALLWAY 3, SIP 5.
+        m = CALL_PATTERNS["animFlag"].search(line)
+        if m and case is not None:
+            tgt, slot = parse_target(m.group(2), aliases)
+            row = {"kind": "animFlag", "step": step,
+                   "target": tgt, "set": 1 if m.group(1) == "Set" else 0,
+                   "cite": cite, "fn": fn}
+            if slot < 0:
+                row["targetRaw"] = m.group(2)
+            rows.append(row)
+            continue
+        # W155: THE POSITIONAL SFX — Sfx_WithFlagsPlay(sfxId, &pos, vol,
+        # flags) (sfx.c:151-204). sfxCalls[] models SD_Call only, so these
+        # 28 sites were unmodelled. The position is the SOURCE world
+        # position; the engine's attenuation is source-to-PLAYER
+        # (sfx.c:122-126) and the balance is source-to-CAMERA
+        # (sfx.c:168 -> vc_util.c:361-388).
+        m = CALL_PATTERNS["sfxPos"].search(line)
+        if m and case is not None:
+            vol = parse_q8vol(m.group(5))
+            rows.append({"kind": "sfxPos", "step": step,
+                         "sfxEnum": m.group(1),
+                         "sfxId": sfx_enum.get(m.group(1)),
+                         "x": float(m.group(2)),
+                         "y": float(m.group(3)),
+                         "z": float(m.group(4)),
+                         "volQ8": vol,
+                         "flags": m.group(6).replace(" ", ""),
+                         "cite": cite, "fn": fn})
+            continue
+        # W148: THE timer_C6 WRITE — the SubCharacter fade factor the
+        # chara draw consumes (WorldGfx_CharaDraw's `timer` arg, draw.c:
+        # 1250-1295: the lighting dims to (1 - timer) * worldTintColor).
+        # The growth/decay/set forms; the follow-up clamp block (the
+        # `if (> Q12(1.0f))` cap / the `< 0` floor) attaches from the
+        # pre-scanned clamp map (same npc, the nearest following line —
+        # HALLWAY's shared block covers the sibling slot's cap too).
+        m = CALL_PATTERNS["timerC6"].search(line)
+        if m and case is not None and not timer_c6_inner(lineno):
+            npc = int(m.group(1))
+            op = m.group(2)
+            rate = None
+            value_q12 = None
+            if m.group(3) is not None:      # Q12_MULT_FLOAT_PRECISE(dt, a[/b]f)
+                rate = float(m.group(3))
+                if m.group(4) is not None:
+                    rate /= float(m.group(4))
+            elif m.group(5) is not None:    # Q12_MULT_PRECISE(dt, Q12(a))
+                rate = float(m.group(5))
+            else:                            # = Q12(a)
+                value_q12 = int(round(float(m.group(6)) * 4096.0))
+            row = {"kind": "timerC6", "step": step, "npc": npc,
+                   "op": {"+=": "grow", "-=": "decay", "=": "set"}[op],
+                   "cite": cite, "fn": fn}
+            if rate is not None:
+                row["rateF"] = rate
+            else:
+                row["valueQ12"] = value_q12
+                row["valueF"] = float(m.group(6))
+            # the clamp attachment: the nearest following clamp test of
+            # this npc (or a shared block whose inner sets cover it — the
+            # test's OWN npc OR any npc in its inner cap sets)
+            cl = list(timer_c6_clamps.get(npc, []))
+            for _k, _v in timer_c6_clamps.items():
+                if _k != npc:
+                    for e in _v:
+                        if npc in e[3]:
+                            cl.append(e)
+            best = None
+            for (clno, clop, clq, inner) in cl:
+                if clno >= lineno and (best is None or clno < best[0]):
+                    best = (clno, clop, clq, inner)
+            if best is not None and best[0] <= lineno + 6:
+                if best[1] == ">":
+                    row["capQ12"] = best[2]
+                else:
+                    row["floorQ12"] = best[2]
+                # the shared inner sets (HALLWAY: NPC1's cap rides NPC0's
+                # test block) attach their own limit to this row too
+                if best[3] and npc in best[3] and len(best[3]) > 1:
+                    row["capShared"] = True
+            rows.append(row)
+            continue
+        # W148: the clamp TEST line itself — a timerC6ClampSet inner row
+        # only when it is NOT already the payload of a swept write row
+        # (the unconditional `= Q12(0.751f)` set is a timerC6 row; the
+        # inner cap writes are the clamp block's own, captured above).
+        m = CALL_PATTERNS["timerC6Clamp"].search(line)
+        if m and case is not None:
+            continue        # the clamp map (pre-scan) owns this line
+        m = CALL_PATTERNS["timerC6ClampSet"].search(line)
+        if m and case is not None and not timer_c6_inner(lineno):
+            value = m.group(2)
+            q12 = 0 if value == "0" else int(round(
+                float(value[4:-2] if value.startswith("Q12(")
+                      else value) * 4096.0))
+            rows.append({"kind": "timerC6", "step": step,
+                         "npc": int(m.group(1)), "op": "set",
+                         "valueQ12": q12, "cite": cite, "fn": fn})
             continue
         # W127/F8: Event_CharaAnimPlayToEnd(&chara, animState) — the
         # SetState + await-End sub-machine (events_util.c:715-731).
@@ -2041,6 +2668,18 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                 "axis": axis, "op": op + "=",
                 "deltaQ12": (-q if op == "-" else q),
                 "valueF": float(val), "cite": cite, "fn": fn})
+            continue
+        m = CALL_PATTERNS["heroRotY"].search(line)
+        if m:
+            # W167 (HALLWAY audit): the hero-rotation offset
+            # (map7_s02_2.c:2255) -- step -2, the feed's own timer
+            # gate (the same class as camShift). The value lands in
+            # the Q3.12 angle domain: deltaQ12 = Q12(deg/360).
+            deg = float(m.group(1).rstrip("f"))
+            rows.append({
+                "kind": "heroRotY", "step": step,
+                "deltaQ12": q12_of(deg / 360.0),
+                "valueF": deg, "cite": cite, "fn": fn})
             continue
         # W134-A7 (A6 root cause 2): the map7_s03 model-load family —
         # func_800E9260(charaId, animDataIdx) = Fs_CharaAnimDataAlloc +
@@ -2201,15 +2840,44 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
     for r in rows:
         if r["kind"] == "stepInc" and r["step"] in audio_gate_steps:
             r["gated"] = True
-    # W127: the audio-gate class pass — where the ADVANCE sits decides
-    # the class (the same compare maps both ways in the corpus):
-    #   inside the compare's block -> the advance fires when the compare
-    #   holds (LAST12 17/18: `== XaPlaying { increment }` -> playing;
-    #   LAST3 31: `!= XaPlaying { increment }` -> none)
-    #   after the block (the break form) -> the advance fires when the
-    #   compare FAILS (NURSE2 14: `!= None { break } increment` -> none;
-    #   LAST3 32: `!= XaPlaying { timer; break } increment` -> playing)
-    # active-is-advance = (state is XaPlaying) and (inside == (op == '='))
+    # W156: the handMin pairing pass — a hand-MIN row whose case carries
+    # the paired `if (g_Cutscene_Timer >= Q12(cap)) { increment }` guard
+    # (the stepInc row's guard text names the row's own cap) OWNS the
+    # advance: autoAdvance flips on and the guarded stepInc marker is
+    # dropped (the walk's immediate fall-through would otherwise fire
+    # the increment on the entry tick, hours ahead of the cap — the
+    # CAFE2 timer-frozen-at-26 class). An UNCONDITIONAL increment in the
+    # same case (LOCKER case 5, map1_s01.c:877-878) is a different site:
+    # the row stays advance-less and the stepInc marker stands.
+    for r in list(rows):
+        if r["kind"] != "timer" or not r.get("handMin"):
+            continue
+        paired = None
+        for x in rows:
+            if x["kind"] != "stepInc" or x["step"] != r["step"]:
+                continue
+            mg = re.search(r"g_Cutscene_Timer\s*>=\s*Q12\(([\d.]+)f?\)",
+                           x.get("guard") or "")
+            if mg and abs(float(mg.group(1)) - r["capF"]) < 1e-9:
+                paired = x
+                break
+        if paired is not None:
+            r["autoAdvance"] = True
+            rows.remove(paired)
+    # W166: the audio-gate class pass — THE ENGINE'S EXACT COMPARE, three
+    # classes (the corpus census: `== None` x9 + `!= None` x9 — both forms
+    # advance when the drive idles == None; `== XaPlaying` x4 — the wait-
+    # for-start; `!= XaPlaying` x5 — LAST3 31 (:6319) + LAST3 32 (:6326)
+    # + UFO5 map6_s02_2.c:695/:777 + map1_s04.c:258):
+    #   == XaPlaying { inc }        (inside, ==)  -> playing      (LAST12 17/18)
+    #   != XaPlaying { inc }        (inside, !=)  -> notXaPlaying (LAST3 31)
+    #   != XaPlaying { .. break } inc (outside, !=) -> playing    (LAST3 32)
+    #   == XaPlaying { .. break } inc (outside, ==) -> notXaPlaying
+    #   any None compare                          -> none         (NURSE2 14 etc.)
+    # The notXaPlaying class is NOT none: it passes the tick the stop
+    # walk's Cleanup clears xaAudioIdx (sd_call.c:1127) — during the load
+    # gap the ladder holds XaLoadPending/AudioTaskPending (!= None, but
+    # != XaPlaying) so the two advance conditions genuinely differ.
     for r in rows:
         if r["kind"] != "audioGate":
             continue
@@ -2217,9 +2885,12 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                      and x.get("guard") and "Sd_AudioStreamingCheck" in
                      x["guard"] for x in rows)
         stateIsPlaying = r["state"] == "AudioStreamingState_XaPlaying"
-        r["class"] = "playing" if (stateIsPlaying and
-                                    (inside == (r["cmp"] == "=="))) \
-                      else "none"
+        if not stateIsPlaying:
+            r["class"] = "none"
+        elif inside == (r["cmp"] == "=="):
+            r["class"] = "playing"
+        else:
+            r["class"] = "notXaPlaying"
     return rows, resets, None
 
 
@@ -2637,7 +3308,14 @@ def main():
                                    "silent-hill-decomp")))
     ap.add_argument("--rip-root", default="/home/z/my-project/sh1_assets")
     ap.add_argument("--out", default=OUT)
+    ap.add_argument("-v", "--verbose", action="count", default=0,
+                    help="log law (W155): -v = INFO milestones, -vv = "
+                         "DEBUG detail; default WARNING (quiet success)")
     args = ap.parse_args()
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose >= 2 else
+        (logging.INFO if args.verbose >= 1 else logging.WARNING),
+        format="%(levelname)s %(message)s")
 
     table = json.load(open(CUT_TABLE))
     sfx_enum = load_sfx_enum(args.decomp)
@@ -2728,12 +3406,24 @@ def main():
                  "spawns": [], "waits": [], "arrays": {}, "texts": {},
                  "timerSteps": [], "stepInc": [], "fades": [],
                  "crossfades": [], "stepReset": [], "gaps": [],
+                 # W152: the per-case control-flow verdict (the engine's
+                 # break/fall-through law — see compute_case_falls)
+                 "falls": [],
                  # W135-A6: the ending family's second Bgm row class +
                  # the pad-vibration rows
                  "newSongs": [], "rumbles": [],
                  "stepSet": [], "audioGates": [],
                  "dmsReads": [], "charaClears": [], "awaitAnims": [],
+                 # W155: the Model_AnimFlagsSet/Clear AnimFlag_Visible
+                 # rows — the chara DRAW gate (game_sys_states.c:173 /
+                 # npc_main.c:362)
+                 "animFlags": [],
+                 # W155: the Sfx_WithFlagsPlay positional rows (sfx.c:151-204)
+                 "sfxPoses": [],
                  "timerSets": [], "fnGroups": [],
+                 # W148: the per-tick SubCharacter fade factor rows
+                 # (timer_C6 — the WorldGfx_CharaDraw dim law)
+                 "timerC6s": [],
                  # W135-A1: the pre-switch skip gates
                  "skipGates": [],
                  # W134-A7: the new classes
@@ -2748,7 +3438,7 @@ def main():
                  # shift, map5_s01.c:1044-1049), lookAtPointAlts[] (the
                  # HIDDEN1 tail form — data only)
                  "camSets": [], "boneCams": [], "camShifts": [],
-                 "lookAtPointAlts": []}
+                 "heroRotYs": [], "lookAtPointAlts": []}
         # W128-C: the per-DMS step ranges (the interleaved fn chains) —
         # carried verbatim into the JSON (the gate's own sweep reads it;
         # the first range's low end is the entry's START step: the engine
@@ -2811,6 +3501,15 @@ def main():
                 return (k, r["step"], r["npc"], r["name"])
             if k == "charaClear":
                 return (k, r["step"], r["npc"])
+            if k == "animFlag":
+                return (k, r["step"], r["target"], r["set"])
+            if k == "sfxPos":
+                return (k, r["step"], r["sfxEnum"], r["x"], r["y"], r["z"],
+                        r["volQ8"], r["flags"])
+            if k == "timerC6":
+                return (k, r["step"], r["npc"], r["op"],
+                        r.get("rateF"), r.get("valueQ12"),
+                        r.get("capQ12"), r.get("floorQ12"))
             if k == "awaitAnim":
                 return (k, r["step"], r["target"], r["state"],
                         r["form"])
@@ -2850,6 +3549,8 @@ def main():
             if k == "camShift":
                 return (k, r["step"], r.get("target"), r.get("axis"),
                         r.get("deltaQ12"))
+            if k == "heroRotY":
+                return (k, r["step"], r.get("deltaQ12"))
             if k == "lookAtPointAlt":
                 return (k, r["step"])
             return (k, r["step"])
@@ -2903,6 +3604,18 @@ def main():
             fn_sigs[sig] = gidx
             for r in rows:
                 r["fnGroup"] = gidx
+            # W152: THE CASE-CONTROL-FLOW rows — one verdict per case
+            # step of THIS fn (the twin's rows ride the first group's
+            # step space exactly like the content rows above; the loader
+            # dedupes on (step, fnGroup)).
+            for fr in compute_case_falls(ov, fname, fn,
+                                         file_enums.get(fname, {})):
+                if dsteps and fr["step"] >= 0 and not any(
+                        lo <= fr["step"] <= hi for lo, hi in dsteps):
+                    continue
+                fr["fnGroup"] = gidx
+                fr["overlay"] = okey
+                entry["falls"].append(fr)
             for r in rows:
                 k = r["kind"]
                 r["overlay"] = okey
@@ -2982,6 +3695,12 @@ def main():
                     entry["dmsReads"].append(r)
                 elif k == "charaClear":
                     entry["charaClears"].append(r)
+                elif k == "animFlag":
+                    entry["animFlags"].append(r)
+                elif k == "sfxPos":
+                    entry["sfxPoses"].append(r)
+                elif k == "timerC6":
+                    entry["timerC6s"].append(r)
                 elif k == "awaitAnim":
                     entry["awaitAnims"].append(r)
                 elif k == "timerSet":
@@ -3007,6 +3726,8 @@ def main():
                     entry["boneCams"].append(r)
                 elif k == "camShift":
                     entry["camShifts"].append(r)
+                elif k == "heroRotY":
+                    entry["heroRotYs"].append(r)
                 elif k == "lookAtPointAlt":
                     entry["lookAtPointAlts"].append(r)
         # W134-A7 (gap 1b): THE DISPATCH FIELD per fnGroup — "event" (the
@@ -3182,42 +3903,62 @@ def main():
                         # both rows so a future wave can gate them by the
                         # per-ending flags.
                         pass
-        # W137: THE SHARED CAMERA FEED — the same finale fns have no
-        # vcUser* site of their own either: their dispatchers call
-        # Map_CutsceneObjectsUpdate after the switch
-        # (map7_s03_3.c:5525/:5561/:5591/:5640/:5663) and THAT fn runs the
-        # DMS camera feed (:5236-5238). Attach its targetSet/watchSet rows
-        # to every fnGroup whose dispatcher calls it.
-        for gi, g in enumerate(entry["fnGroups"]):
-            if any(c.get("feed") and c["fnGroup"] == gi
-                   for c in entry["camSets"]):
-                continue
-            okey0, fname0 = g["overlay"], g["fn"].split(":")[0]
+        # W136-T4: THE SHARED CAMERA-FEED ATTRIBUTION — the map7_s03
+        # finale drivers (LAST3/4/5/12, ENDAA/AB/BA/BB/C) have no
+        # per-driver feed tail of their own: their camera comes from
+        # the SAME shared Map_CutsceneObjectsUpdate block the dmsReads
+        # ride (the `if (g_Cutscene_Timer >= Q12(0.0f))` body at
+        # map7_s03_3.c:5190: vcChangeProjectionValue(Dms_CameraTargets
+        # Get(...)) :5236 + the vcUserCamTarget(&g_Cutscene_Camera
+        # PositionTarget, NULL, true)/vcUserWatchTarget(...) pair
+        # :5237-5238 — the SAME feed form the per-driver tails carry,
+        # map0_s00_2.c:231-232; every ending driver fn calls
+        # Map_CutsceneObjectsUpdate() at its post-switch tail, e.g.
+        # func_800E3F30's :5525). Attach the feed markers (the same
+        # targetSet/watchSet rows the per-driver tails carry) to EVERY
+        # fn group — the shared update feeds the camera regardless of
+        # which fn is current, every tick the timer is >= 0 (the same
+        # fallback-chain law the dmsReads attribution follows: own
+        # feed > the shared tail). Without them the walk never arms
+        # semFeedFn[] for the ending family and the DMS camera stays
+        # (0,0,0) — the degenerate uniform frame.
+        if not any(r.get("feed") for r in entry["camSets"]):
+            okey0, fname0, _fn0 = drivers[base]["fns"][0][:3]
             ov0 = overlays[okey0]
             text0 = ov0.src(fname0)
-            callers = sorted({c.split(":")[1] for c in g.get("calledBy", ())})
-            if not text0 or not any(
-                    "Map_CutsceneObjectsUpdate();" in line
-                    for c in callers
-                    for _no, line in (find_function(text0, c) or ())):
-                continue
-            for lineno, line, case, guard in sweep_cases(
-                    find_function(text0, "Map_CutsceneObjectsUpdate"),
-                    file_enums.get(fname0, {})):
-                for kind, pat in (("targetSet", "vcUserCam"),
-                                  ("watchSet", "vcUserWatch")):
-                    m = CALL_PATTERNS[pat].search(line)
-                    if not m:
-                        continue
-                    row = _vc_user_row(
-                        kind, -2, split_args(m.group(1)),
-                        "src/maps/%s/%s:%d (Map_CutsceneObjectsUpdate — "
-                        "the shared tail)" % (ov0.key.lower(), fname0,
-                                              lineno),
-                        "Map_CutsceneObjectsUpdate")
-                    row["fnGroup"] = gi
-                    row["overlay"] = okey0
-                    entry["camSets"].append(row)
+            if text0 and "Map_CutsceneObjectsUpdate" in text0:
+                body0 = find_function(text0, "Map_CutsceneObjectsUpdate")
+                if body0:
+                    feed_rows = []
+                    for lineno, line, case, guard in sweep_cases(
+                            body0, file_enums.get(fname0, {})):
+                        m = CALL_PATTERNS["vcUserCam"].search(line)
+                        if m:
+                            feed_rows.append(_vc_user_row(
+                                "targetSet", -2, split_args(m.group(1)),
+                                "src/maps/%s/%s:%d (Map_CutsceneObjects"
+                                "Update — the shared feed tail)" %
+                                (ov0.key.lower(), fname0, lineno),
+                                "Map_CutsceneObjectsUpdate"))
+                            continue
+                        m = CALL_PATTERNS["vcUserWatch"].search(line)
+                        if m:
+                            feed_rows.append(_vc_user_row(
+                                "watchSet", -2, split_args(m.group(1)),
+                                "src/maps/%s/%s:%d (Map_CutsceneObjects"
+                                "Update — the shared feed tail)" %
+                                (ov0.key.lower(), fname0, lineno),
+                                "Map_CutsceneObjectsUpdate"))
+                    if any(r.get("feed") for r in feed_rows):
+                        for g in range(len(entry["fnGroups"])):
+                            for r in feed_rows:
+                                if not r.get("feed"):
+                                    continue   # the scripted forms stay
+                                               # honest data, not markers
+                                rr = dict(r)
+                                rr["fnGroup"] = g
+                                rr["overlay"] = okey0
+                                entry["camSets"].append(rr)
         sem[base] = entry
         census.append({
             "dms": base, "overlays": entry["overlays"],
@@ -3244,6 +3985,7 @@ def main():
             "charaClears": len(entry["charaClears"]),
             "awaitAnims": len(entry["awaitAnims"]),
             "timerSets": len(entry["timerSets"]),
+            "timerC6s": len(entry["timerC6s"]),
             "fnGroups": len(entry["fnGroups"]),
             # W134-A7: the new classes
             "spawns2": len(entry["spawns2"]),
@@ -3256,12 +3998,90 @@ def main():
             "camSets": len(entry["camSets"]),
             "boneCams": len(entry["boneCams"]),
             "camShifts": len(entry["camShifts"]),
+            "heroRotYs": len(entry["heroRotYs"]),
             "lookAtPointAlts": len(entry["lookAtPointAlts"]),
             "gaps": len(entry["gaps"]),
         })
+    # ---- W159: THE NPC ROSTER IS GLOBAL PER DRIVER FUNCTION ------------
+    # ONE driver fn can drive SEVERAL DMS files (room_cutscene_table.json's
+    # driverSteps splits its case graph per file: func_800E3EF4 = AMUSE2
+    # cases 0-44 then AMUSE2B cases 45+). That split is correct for the
+    # per-file TIMER/STEP schedules, but it is WRONG for the chara SPAWN
+    # rows, because the NPC slot array the spawn mutates is ONE global:
+    # Chara_Spawn (spawn.c:79-101) walks g_SysWork.npcs for the first slot
+    # whose model.charaId == Chara_None and writes the chara there, and
+    # Chara_ModelCharaIdClear (spawn.c:139) empties it again. The roster a
+    # late case sees is therefore built by EVERY earlier case of the SAME
+    # function, whichever DMS file that case belongs to.
+    #
+    # Proven, not assumed. The original code's own execution (the verbatim
+    # harnesses/cutscene-emulator build of these very objects) runs
+    # func_800E3EF4 from case 0 to case 66 for BOTH files:
+    #   eng/AMUSE2.0.txt : idx1 charaId40 (Flauros) last tick1481 @step29
+    #                      idx1 charaId30 (Dahlia)  last tick4581 @step66
+    #                      idx0 charaId34 (Alessa)  last tick4581 @step66
+    #   eng/AMUSE2B.0.txt: the identical four lines, the identical ticks
+    # — i.e. AMUSE2 spawns Dahlia at case 45 (map6_s04_2.c:3036) and clears
+    # her at case 66 (:3142), and AMUSE2B spawns Flauros at case 25 (:2914)
+    # and clears him at case 29 (:2934). With the per-file split applied to
+    # spawns[], AMUSE2 lost {kind:spawn, Chara_Dahlia, step 45} and AMUSE2B
+    # lost {kind:spawn, Chara_Flauros, step 25} — 2 missing rows over the 50
+    # driver bodies of the whole corpus.
+    #
+    # The consumer that breaks is the port's parse-time slot seeding
+    # (sh1_dms.c:2483-2491 / :3083-3091): it seeds a DMS track's chara into
+    # an NPC slot at parse time UNLESS the driver itself spawns that chara
+    # (a kind==spawn row exists). With the row missing, the chara occupied a
+    # slot from boot that the engine only fills mid-scene, so every later
+    # slot-keyed law — Event_CharaAnimCmdExecute(CharaAnimCmd_SetState,
+    # &NPC_CHARA(n)), Chara_ModelCharaIdClear(&NPC_CHARA(n)), the rebinds —
+    # hit the WRONG actor ("incorrect character loading during cutscenes").
+    #
+    # The fix is the engine's own scope: the SPAWN rows (kind == "spawn",
+    # the only class that occupies a slot) of one driver fn are shared by
+    # every DMS that fn drives. Nothing else moves — the per-file timer and
+    # state schedules stay split exactly as they were.
+    _fn_bases = {}
+    for base in sorted(sem):
+        for f in sem[base]["driverFns"]:
+            _fn_bases.setdefault(f, []).append(base)
+    for f, bases in sorted(_fn_bases.items()):
+        if len(bases) < 2:
+            continue
+        shared, seen = [], set()
+        for b in bases:
+            for r in sem[b]["spawns"]:
+                if r.get("kind") != "spawn":
+                    continue
+                k = (r.get("fn"), r.get("step"), r.get("chara"))
+                if k in seen:
+                    continue
+                seen.add(k)
+                shared.append(r)
+        if not shared:
+            continue
+        for b in bases:
+            have = {(r.get("fn"), r.get("step"), r.get("chara"))
+                    for r in sem[b]["spawns"] if r.get("kind") == "spawn"}
+            for r in shared:
+                k = (r.get("fn"), r.get("step"), r.get("chara"))
+                if k in have:
+                    continue
+                rr = dict(r)
+                rr["rosterSharedFrom"] = sorted(
+                    x for x in bases
+                    if any((y.get("fn"), y.get("step"), y.get("chara")) == k
+                           for y in sem[x]["spawns"] if y.get("kind") == "spawn"))
+                sem[b]["spawns"].append(rr)
+                have.add(k)
+                print("  [W159] roster row shared: %s <- %s @step %s (%s)"
+                      % (b, r.get("chara"), r.get("step"), r.get("cite")))
+    # ---- end W159 -------------------------------------------------------
+
     # W134-A7 (gap 4): THE NPC SETSTATE SUMMARY — the per-driver NPC-only
     # SetState rows (the runtime's k_dmsNpcSetStateFiles table source —
-    # src/sh1_dms.c:2196-2202 covers only NURSE1+NURSE2 today; A3 RC-5).
+    # the GENERATED table since W134-W2a/5 (156e574), consumed at
+    # sh1_dms.c:5654-5676 for all 44 drivers; A3 RC-5).
     # The rows are the charaStates[] entries whose target is an NPC slot
     # (the PLAYER rows stay in charaStates[] — the walk's own schedule).
     npc_set_state = {}
@@ -3331,7 +4151,16 @@ def main():
                    "charaClears[] = the Chara_ModelCharaIdClear slot "
                    "frees. W127/F8: awaitAnims[] = the Event_CharaAnim-"
                    "PlayToEnd / AwaitAnimEnd gates (the step holds until "
-                   "the chara's playback reaches End). W127/F9: every "
+                   "the chara's playback reaches End). W148: timerC6s[] = "
+                   "the per-tick NPC timer_C6 writes (chara.h:160 — the "
+                   "SubCharacter fade factor WorldGfx_CharaDraw's `timer` "
+                   "arg consumes, draw.c:1250-1295: the chara draw's "
+                   "lighting dims to (1 - timer) * worldTintColor; op "
+                   "grow/decay = the Q12_MULT_FLOAT_PRECISE(g_DeltaTime, "
+                   "rate) ramp with its cap/floor block, op set = the "
+                   "Q12(x) write; LAST5 fn1 case 6's NPC4 0.25/s ramp "
+                   "to 1.0 = the god's fade-to-black, map7_s03_3.c:7147-"
+                   "7150). W127/F9: every "
                    "audio array carries `adjacent` = the next 16 BIN "
                    "u16s past its end (the engine's u8-cursor read-past "
                    "window). W127/F11: timerSets[] = the direct "
@@ -3387,8 +4216,9 @@ def main():
                    "FS_BUFFER_20, =1 FS_BUFFER_18). W134-A7 (gap 4): "
                    "the npcSetState block = the per-driver NPC-only "
                    "SetState rows (the runtime's k_dmsNpcSetStateFiles "
-                   "table source — sh1_dms.c:2196-2202 covers only "
-                   "NURSE1+NURSE2 today; the fn-local chara aliases "
+                   "table source — GENERATED for all 44 drivers since "
+                   "W134-W2a/5 (156e574), consumed at "
+                   "sh1_dms.c:5654-5676; the fn-local chara aliases "
                    "cybilChara/dahliaChara/lisaChara/player resolve to "
                    "their NPC slots)."),
         "decomp": args.decomp,
@@ -3410,8 +4240,9 @@ def main():
             "law": ("the per-driver NPC-only Event_CharaAnimCmdExecute("
                     "CharaAnimCmd_SetState, &NPC_CHARA(n), state) rows — "
                     "the source table for the runtime's k_dmsNpcSetState-"
-                    "Files (src/sh1_dms.c:2196-2202 covers only NURSE1 + "
-                    "NURSE2; A3 RC-5). The PLAYER rows stay in "
+                    "Files — the GENERATED table since W134-W2a/5 "
+                    "(156e574; sh1_dms.c:5654-5676 consumes it for all "
+                    "44 drivers; A3 RC-5). The PLAYER rows stay in "
                     "charaStates[]. The fn-local chara aliases "
                     "(cybilChara/dahliaChara/lisaChara macros, the "
                     "`player` pointer) resolve to their NPC slots."),
@@ -3428,26 +4259,29 @@ def main():
         "cameraCensus": camera_census(args.decomp, corpus_fn_map),
         "drivers": sem,
     }
-    json.dump(doc, open(args.out, "w"), indent=1, sort_keys=True)
+    with open(args.out, "w") as f:
+        json.dump(doc, f, indent=1, sort_keys=True)
+        f.write("\n")  # EOF newline: the committed-JSON convention
     if errors:
-        print("ERRORS (%d):" % len(errors))
+        log.error("ERRORS (%d):", len(errors))
         for e in errors[:40]:
-            print("  " + e)
+            log.error("  %s", e)
     tot = lambda k: sum(c[k] for c in census)
     cam_tot = doc["cameraCensus"]["totals"]
-    print("gen_driver_semantics.py: %d DMS files, %d driver fns: "
-          "%d msg sites, %d audio arrays (%d cmds), %d sfxCalls, "
-          "%d charaStates, %d spawns, %d waits, %d timerSteps, "
-          "%d stepInc, %d fades, %d crossfades, %d stepSet, %d "
-          "audioGates, %d dmsReads, %d charaClears, %d awaitAnims, "
-          "%d timerSets, %d fnGroups, %d gaps; W134-A7: %d spawns2, "
-          "%d dmsLoads, %d machineSets, %d flagWrites, %d fxFlags, "
-          "%d dmsIndexWrites, %d NPC SetState rows, %d chain "
-          "overlay(s); W135-A1: %d skip gates in %d drivers; W135-A2: "
-          "%d camSets, %d boneCams, %d camShifts, "
-          "%d lookAtPointAlts in the drivers; the census: %d posSet / "
-          "%d lookSet / %d targetSet / %d watchSet / %d boneCam / "
-          "%d lookAtPointAlt sites in src/maps/ -> %s"
+    log.info("gen_driver_semantics.py: %d DMS files, %d driver fns: "
+             "%d msg sites, %d audio arrays (%d cmds), %d sfxCalls, "
+             "%d charaStates, %d spawns, %d waits, %d timerSteps, "
+             "%d stepInc, %d fades, %d crossfades, %d stepSet, %d "
+             "audioGates, %d dmsReads, %d charaClears, %d awaitAnims, "
+             "%d timerSets, %d timerC6s, %d fnGroups, %d gaps; "
+             "W134-A7: %d spawns2, "
+             "%d dmsLoads, %d machineSets, %d flagWrites, %d fxFlags, "
+             "%d dmsIndexWrites, %d NPC SetState rows, %d chain "
+             "overlay(s); W135-A1: %d skip gates in %d drivers; W135-A2: "
+             "%d camSets, %d boneCams, %d camShifts, "
+             "%d lookAtPointAlts in the drivers; the census: %d posSet / "
+             "%d lookSet / %d targetSet / %d watchSet / %d boneCam / "
+             "%d lookAtPointAlt sites in src/maps/ -> %s"
           % (len(sem), doc["counts"]["driverFns"], tot("msgs"),
              sum(c["audioArrays"] for c in census),
              tot("audioCmdsUnique"), tot("sfxCalls"), tot("charaStates"),
@@ -3455,7 +4289,8 @@ def main():
              tot("stepInc"), tot("fades"), tot("crossfades"),
              tot("stepSet"), tot("audioGates"), tot("dmsReads"),
              tot("charaClears"), tot("awaitAnims"), tot("timerSets"),
-             tot("fnGroups"), tot("gaps"), tot("spawns2"),
+             tot("timerC6s"), tot("fnGroups"), tot("gaps"),
+             tot("spawns2"),
              tot("dmsLoads"), tot("machineSets"), tot("flagWrites"),
              tot("fxFlags"), tot("dmsIndexWrites"),
              doc["counts"]["npcSetStateRows"],

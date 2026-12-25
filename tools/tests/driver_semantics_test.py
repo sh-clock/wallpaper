@@ -127,8 +127,8 @@ NURSE1_NEXT2 = [4665, 4683]
 # WithFlagsPlay rows (func_800E3EF4 et al) — see sfx_driver_rows_test.py.
 CENSUS = [
     ('AMUSE1', 9, 0, 24, 7, 9, 2, 0, 0),
-    ('AMUSE2', 8, 0, 34, 8, 12, 4, 1, 0),
-    ('AMUSE2B', 9, 0, 34, 2, 8, 1, 0, 0),
+    ('AMUSE2', 8, 0, 34, 8, 12, 5, 1, 0),   # W159: +Dahlia spawn@45 (the roster union)
+    ('AMUSE2B', 9, 0, 34, 2, 8, 2, 0, 0),   # W159: +Flauros spawn@25
     ('AQRM', 5, 0, 8, 4, 8, 1, 3, 0),      # W134-A7: +3 Cybil rows
     ('AQSH1', 17, 0, 84, 1, 13, 1, 5, 0),   # W134-A7: +5 Cybil rows
     ('CAFE', 14, 1, 44, 3, 20, 3, 4, 0),    # W134-A7: +9 Cybil rows
