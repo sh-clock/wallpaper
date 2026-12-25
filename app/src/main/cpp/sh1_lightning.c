@@ -2176,11 +2176,13 @@ static void ln_world_draw_flat(LnWorld *w) {
  * 2, the 0.7 s timer resets, the node pick), the D9114 decay, the draws.
  * The 5-spark landing splash (func_800D997C x5, D9DF8:2287-2291) and the
  * noise-grid paint (func_800D7D08 behind the D_800F4838 gate) are the
- * documented open items — with the D9C20 case-1 tick's own sub-spawn
- * pair: the terminator riser (func_800D9AA0, D9DF8:2307-2310's node-walk
- * D_800EC34C return gates D9C20:2220-2223) and the 1/32768 upward riser
- * (func_800D9B90, D9C20:2225-2228 — the tick's Rng_Rand16() consumption
- * IS ported, the spawn it gates is not). */
+ * documented open items — with the ticks' own sub-spawn family: the
+ * faller's terminator riser (func_800D982C, gated at D9DF8:2307-2310 on
+ * the D88E8 walk's D_800EC3EC return), the landed flicker's terminator
+ * riser (func_800D9AA0, gated at D9C20:2220-2223 on the D_800EC34C
+ * return) and the 1/32768 upward riser (func_800D9B90, D9C20:2225-2228 —
+ * the tick's Rng_Rand16() consumption IS ported, the spawn it gates is
+ * not). */
 /* one slot's pass: the update sub-walk (D9DF8/D9C20), the D9114 decay
  * (loop 1 only — the engine's promotion loop has no D9114 call), the
  * timer tail, the draw. Shared by D917C's two loops. */
