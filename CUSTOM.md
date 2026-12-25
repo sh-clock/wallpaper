@@ -916,3 +916,37 @@ not `0.0009765625`).
   force-carried; the tracked surface here is the generated json.
 - Check: the json parses (`python3 -c json.load` — 9 top-level keys);
   data-only carry, no code touched.
+
+## W155 twin addendum — the AnimFlag_Visible draw gate (mirror of PoC #774)
+
+The PoC #774 carry: `Model_AnimFlagsSet/Clear(&<target>.model,
+AnimFlag_Visible)` is the chara DRAW gate (model.h:109-118; the player
+`game_sys_states.c:173-179`, the NPC `npc_main.c:362-365`) — HALLWAY
+hides the player at step 1, SIP hides NPC1 at 26 and the player at 42;
+8 corpus rows now fire (`sem_animflag_fire`, the step -1 default-clause
+restore rides sem_end).
+
+- md5 (byte-identical to PoC main 85d37230 unless noted):
+  `app/src/main/cpp/sh1_anm.c` `5cae4522…`, `sh1_water.c`
+  `f7be983a…`, `sh1_dms.c` `bdc7bccb…`, `sh1_dms_dr_tab.h`
+  `76700e10…`; `tools/driver_semantics.json`
+  `98ca8aed1ba3b54e31268d158a17cec4` == PoC 6994f141 (the #774 merge;
+  stacked on the #762 twin — the W157 json regen stays the W157 twin
+  line's).
+- THE UNION CARRY (the pre-state disclosure): the twin's `sh1_dms.c` /
+  `sh1_dms_dr_tab.h` were at the W157/W158 twin vintages (3283d364 /
+  e5f234fe — the PoC #765/#770 BRANCH states the merged W157/W158 twins
+  carried), not the PoC pre-#774 states — the PoC main top merge
+  (85d37230) reconciled all three waves together. Verified: the PoC
+  final `sh1_dms.c` differs from the twin's by EXACTLY the #774 delta
+  (the 67-line AnimFlag block; nothing else) and the final `dr_tab.h`
+  by exactly the animFlags regen (the 8-row table + the typedef + the
+  per-file columns). The carry lands both at the PoC-main final state —
+  the W157/W158 twin content is preserved (superset, zero regression).
+- NOT carried: `tools/gen_cutscene_drivers.py` (not tracked by the
+  twin); `tools/gen_driver_semantics.py` (diverged vintage — reported).
+- Checks: host engine build `bench/build_host_engine.sh` BUILD OK;
+  Android unity-TU `cc -fsyntax-only -D__ANDROID__ -DSH1_HW_RENDER=1`
+  rc=0, 0 errors 0 warnings; the W155-2 dms corpus gate (#773's
+  harness, compiled against THIS branch's engine) dumps all 44 staged
+  DMS files and cross-checks 0 mismatches — PASS.

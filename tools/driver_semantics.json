@@ -7194,7 +7194,8 @@
      "step": 15
     }
    ],
-   "waits": []
+   "waits": [],
+   "animFlags": []
   },
   "AMUSE2": {
    "arrays": {
@@ -8916,7 +8917,8 @@
      "secondsF": 0.2,
      "step": 34
     }
-   ]
+   ],
+   "animFlags": []
   },
   "AMUSE2B": {
    "arrays": {
@@ -10255,7 +10257,8 @@
      "step": 62
     }
    ],
-   "waits": []
+   "waits": [],
+   "animFlags": []
   },
   "AQRM": {
    "arrays": {
@@ -11586,7 +11589,8 @@
      "secondsF": 1.4,
      "step": 27
     }
-   ]
+   ],
+   "animFlags": []
   },
   "AQSH1": {
    "arrays": {
@@ -14656,7 +14660,8 @@
      "secondsF": 0.8,
      "step": 32
     }
-   ]
+   ],
+   "animFlags": []
   },
   "CAFE": {
    "arrays": {
@@ -17039,7 +17044,8 @@
      "secondsF": 0.5,
      "step": 50
     }
-   ]
+   ],
+   "animFlags": []
   },
   "CAFE2": {
    "arrays": {
@@ -17589,7 +17595,8 @@
      "secondsF": 1.5,
      "step": 10
     }
-   ]
+   ],
+   "animFlags": []
   },
   "CHRC": {
    "arrays": {
@@ -18983,7 +18990,8 @@
      "secondsF": 0.5,
      "step": 30
     }
-   ]
+   ],
+   "animFlags": []
   },
   "DRIVR": {
    "arrays": {},
@@ -19423,7 +19431,8 @@
      "secondsF": 0.5,
      "step": 4
     }
-   ]
+   ],
+   "animFlags": []
   },
   "DWSTWY": {
    "arrays": {},
@@ -19692,7 +19701,8 @@
      "step": 3
     }
    ],
-   "waits": []
+   "waits": [],
+   "animFlags": []
   },
   "ENDAA": {
    "arrays": {},
@@ -21359,7 +21369,8 @@
      "step": 35
     }
    ],
-   "waits": []
+   "waits": [],
+   "animFlags": []
   },
   "ENDAB": {
    "arrays": {},
@@ -22618,7 +22629,8 @@
      "step": 29
     }
    ],
-   "waits": []
+   "waits": [],
+   "animFlags": []
   },
   "ENDBA": {
    "arrays": {},
@@ -23826,7 +23838,8 @@
      "step": 9
     }
    ],
-   "waits": []
+   "waits": [],
+   "animFlags": []
   },
   "ENDBB": {
    "arrays": {},
@@ -24901,7 +24914,8 @@
      "step": 5
     }
    ],
-   "waits": []
+   "waits": [],
+   "animFlags": []
   },
   "ENDC": {
    "arrays": {
@@ -26249,7 +26263,8 @@
      "secondsF": 1.0,
      "step": 7
     }
-   ]
+   ],
+   "animFlags": []
   },
   "GARAGE1": {
    "arrays": {
@@ -27406,7 +27421,8 @@
      "step": 26
     }
    ],
-   "waits": []
+   "waits": [],
+   "animFlags": []
   },
   "HALLWAY": {
    "arrays": {
@@ -28387,7 +28403,39 @@
      "step": 6
     }
    ],
-   "waits": []
+   "waits": [],
+   "animFlags": [
+    {
+     "cite": "src/maps/map7_s02/map7_s02_2.c:2145 (func_800DF21C, case 1)",
+     "fn": "func_800DF21C",
+     "fnGroup": 0,
+     "kind": "animFlag",
+     "overlay": "MAP7_S02",
+     "set": 0,
+     "step": 1,
+     "target": "PLAYER"
+    },
+    {
+     "cite": "src/maps/map7_s02/map7_s02_2.c:2163 (func_800DF21C, case 4)",
+     "fn": "func_800DF21C",
+     "fnGroup": 0,
+     "kind": "animFlag",
+     "overlay": "MAP7_S02",
+     "set": 1,
+     "step": 4,
+     "target": "PLAYER"
+    },
+    {
+     "cite": "src/maps/map7_s02/map7_s02_2.c:2233 (func_800DF21C, default)",
+     "fn": "func_800DF21C",
+     "fnGroup": 0,
+     "kind": "animFlag",
+     "overlay": "MAP7_S02",
+     "set": 1,
+     "step": -1,
+     "target": "PLAYER"
+    }
+   ]
   },
   "HIDDEN1": {
    "arrays": {
@@ -29090,7 +29138,8 @@
      "secondsF": 1.5,
      "step": 7
     }
-   ]
+   ],
+   "animFlags": []
   },
   "HP1F03": {
    "arrays": {
@@ -30664,7 +30713,8 @@
      "secondsF": 0.7,
      "step": 35
     }
-   ]
+   ],
+   "animFlags": []
   },
   "HSPTL2": {
    "arrays": {
@@ -32085,7 +32135,8 @@
      "secondsF": 9.8,
      "step": 22
     }
-   ]
+   ],
+   "animFlags": []
   },
   "HSPTL3": {
    "arrays": {
@@ -33609,7 +33660,8 @@
      "secondsF": 2.2,
      "step": 21
     }
-   ]
+   ],
+   "animFlags": []
   },
   "HSPTL4": {
    "arrays": {
@@ -34574,7 +34626,8 @@
      "secondsF": 1.2,
      "step": 4
     }
-   ]
+   ],
+   "animFlags": []
   },
   "HSPTL5": {
    "arrays": {
@@ -35902,7 +35955,8 @@
      "secondsF": 2.0,
      "step": 13
     }
-   ]
+   ],
+   "animFlags": []
   },
   "HSPTL6": {
    "arrays": {
@@ -37241,7 +37295,8 @@
      "secondsF": 2.5,
      "step": 21
     }
-   ]
+   ],
+   "animFlags": []
   },
   "KITCHEN1": {
    "arrays": {},
@@ -37554,7 +37609,8 @@
      "secondsF": 2.0,
      "step": 9
     }
-   ]
+   ],
+   "animFlags": []
   },
   "LAST12": {
    "arrays": {
@@ -40441,7 +40497,8 @@
      "secondsF": 4.0,
      "step": 30
     }
-   ]
+   ],
+   "animFlags": []
   },
   "LAST3": {
    "arrays": {
@@ -43355,7 +43412,8 @@
      "secondsF": 1.0,
      "step": 34
     }
-   ]
+   ],
+   "animFlags": []
   },
   "LAST4": {
    "arrays": {},
@@ -45479,7 +45537,8 @@
      "secondsF": 0.3,
      "step": 2
     }
-   ]
+   ],
+   "animFlags": []
   },
   "LAST5": {
    "arrays": {
@@ -47493,7 +47552,8 @@
      "step": 12
     }
    ],
-   "waits": []
+   "waits": [],
+   "animFlags": []
   },
   "LOCKER": {
    "arrays": {},
@@ -48029,7 +48089,8 @@
      "secondsF": 3.0,
      "step": 19
     }
-   ]
+   ],
+   "animFlags": []
   },
   "LOOKAR": {
    "arrays": {},
@@ -48391,7 +48452,8 @@
      "step": 4
     }
    ],
-   "waits": []
+   "waits": [],
+   "animFlags": []
   },
   "NURSE1": {
    "arrays": {
@@ -50241,7 +50303,8 @@
      "secondsF": 0.8,
      "step": 4
     }
-   ]
+   ],
+   "animFlags": []
   },
   "NURSE2": {
    "arrays": {},
@@ -51375,7 +51438,8 @@
      "secondsF": 2.0,
      "step": 15
     }
-   ]
+   ],
+   "animFlags": []
   },
   "OPEN": {
    "arrays": {},
@@ -51784,7 +51848,8 @@
      "secondsF": 1.0,
      "step": 13
     }
-   ]
+   ],
+   "animFlags": []
   },
   "PARK": {
    "arrays": {},
@@ -52926,7 +52991,8 @@
      "secondsF": 2.0,
      "step": 5
     }
-   ]
+   ],
+   "animFlags": []
   },
   "POOL1": {
    "arrays": {
@@ -54350,7 +54416,8 @@
      "secondsF": 0.6,
      "step": 40
     }
-   ]
+   ],
+   "animFlags": []
   },
   "RSU": {
    "arrays": {
@@ -55144,7 +55211,8 @@
      "secondsF": 2.2,
      "step": 16
     }
-   ]
+   ],
+   "animFlags": []
   },
   "SIP": {
    "arrays": {
@@ -58453,6 +58521,58 @@
      "secondsF": 2.0,
      "step": 51
     }
+   ],
+   "animFlags": [
+    {
+     "cite": "src/maps/map6_s01/map6_s01_2.c:405 (func_800D13D8, case 26)",
+     "fn": "func_800D13D8",
+     "fnGroup": 0,
+     "kind": "animFlag",
+     "overlay": "MAP6_S01",
+     "set": 0,
+     "step": 26,
+     "target": "NPC1"
+    },
+    {
+     "cite": "src/maps/map6_s01/map6_s01_2.c:426 (func_800D13D8, case 30)",
+     "fn": "func_800D13D8",
+     "fnGroup": 0,
+     "kind": "animFlag",
+     "overlay": "MAP6_S01",
+     "set": 1,
+     "step": 30,
+     "target": "NPC1"
+    },
+    {
+     "cite": "src/maps/map6_s01/map6_s01_2.c:490 (func_800D13D8, case 42)",
+     "fn": "func_800D13D8",
+     "fnGroup": 0,
+     "kind": "animFlag",
+     "overlay": "MAP6_S01",
+     "set": 0,
+     "step": 42,
+     "target": "PLAYER"
+    },
+    {
+     "cite": "src/maps/map6_s01/map6_s01_2.c:525 (func_800D13D8, case 50)",
+     "fn": "func_800D13D8",
+     "fnGroup": 0,
+     "kind": "animFlag",
+     "overlay": "MAP6_S01",
+     "set": 1,
+     "step": 50,
+     "target": "PLAYER"
+    },
+    {
+     "cite": "src/maps/map6_s01/map6_s01_2.c:575 (func_800D13D8, default)",
+     "fn": "func_800D13D8",
+     "fnGroup": 0,
+     "kind": "animFlag",
+     "overlay": "MAP6_S01",
+     "set": 1,
+     "step": -1,
+     "target": "PLAYER"
+    }
    ]
   },
   "SQSU": {
@@ -59091,7 +59211,8 @@
      "secondsF": 0.6,
      "step": 11
     }
-   ]
+   ],
+   "animFlags": []
   },
   "UFO1": {
    "arrays": {
@@ -59481,7 +59602,8 @@
      "secondsF": 2.5,
      "step": 10
     }
-   ]
+   ],
+   "animFlags": []
   },
   "UFO2": {
    "arrays": {
@@ -59871,7 +59993,8 @@
      "secondsF": 2.5,
      "step": 10
     }
-   ]
+   ],
+   "animFlags": []
   },
   "UFO3": {
    "arrays": {
@@ -60290,7 +60413,8 @@
      "secondsF": 2.5,
      "step": 10
     }
-   ]
+   ],
+   "animFlags": []
   },
   "UFO4": {
    "arrays": {
@@ -60680,7 +60804,8 @@
      "secondsF": 2.5,
      "step": 10
     }
-   ]
+   ],
+   "animFlags": []
   },
   "UFO5": {
    "arrays": {
@@ -61185,7 +61310,8 @@
      "secondsF": 4.0,
      "step": 12
     }
-   ]
+   ],
+   "animFlags": []
   }
  },
  "npcSetState": {
