@@ -917,11 +917,11 @@ static void sh1_mapdata_debug_draw(Frame *fb, const Renderer *R,
         int x = sh1x_ct_x(raw), z = sh1x_ct_z(raw);
         /* the decoded TRIGGER_HEIGHT_GET ceiling (trigger.c:21-22:
          * -(steps/2 + 1.5) m) colors the class: the tall ledges (steps
-         * 4+ decode to >= -0.5 m — the step-up family) magenta, the
+         * 4+ decode to <= -3.5 m — the step-up family) magenta, the
          * sidewalk/step family (steps 1-3 -> -2.0..-3.0 m) cyan; the
          * ACTIVE (nearby-collected) triggers draw bright */
         unsigned r = 0, g = 200, b = 220;
-        if (sh1x_ct_ceiling_m(raw) > -0.9f) { r = 255; g = 90; b = 255; }
+        if (sh1x_ct_ceiling_m(raw) <= -3.5f) { r = 255; g = 90; b = 255; }
         int active = 0;
         for (int k = 0; k < nNearby; k++)
             if (nearby[k] == i) { active = 1; break; }
