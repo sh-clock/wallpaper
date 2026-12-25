@@ -12919,7 +12919,17 @@
     }
    ],
    "camShifts": [],
-   "charaClears": [],
+   "charaClears": [
+    {
+     "cite": "src/maps/map4_s01/map4_s01_2.c:635 (func_800D2408, default)",
+     "fn": "func_800D2408",
+     "fnGroup": 0,
+     "kind": "charaClear",
+     "npc": 0,
+     "overlay": "MAP4_S01",
+     "step": -1
+    }
+   ],
    "charaStates": [
     {
      "cite": "src/maps/map4_s01/map4_s01_2.c:382 (func_800D2408, case 0)",
@@ -16238,7 +16248,17 @@
     }
    ],
    "camShifts": [],
-   "charaClears": [],
+   "charaClears": [
+    {
+     "cite": "src/maps/map0_s01/map0_s01_events.c:425 (MapEvent_CafeCutscene, case 48)",
+     "fn": "MapEvent_CafeCutscene",
+     "fnGroup": 0,
+     "kind": "charaClear",
+     "npc": 0,
+     "overlay": "MAP0_S01",
+     "step": 48
+    }
+   ],
    "charaStates": [
     {
      "cite": "src/maps/map0_s01/map0_s01_events.c:189 (MapEvent_CafeCutscene, case 2)",
@@ -19799,7 +19819,26 @@
     }
    ],
    "camShifts": [],
-   "charaClears": [],
+   "charaClears": [
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:443 (func_800CED88, case 29)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "kind": "charaClear",
+     "npc": 0,
+     "overlay": "MAP2_S01",
+     "step": 29
+    },
+    {
+     "cite": "src/maps/map2_s01/map2_s01_2.c:471 (func_800CED88, default)",
+     "fn": "func_800CED88",
+     "fnGroup": 0,
+     "kind": "charaClear",
+     "npc": 0,
+     "overlay": "MAP2_S01",
+     "step": -1
+    }
+   ],
    "charaStates": [
     {
      "cite": "src/maps/map2_s01/map2_s01_2.c:232 (func_800CED88, case 0)",
@@ -36466,7 +36505,17 @@
     }
    ],
    "camShifts": [],
-   "charaClears": [],
+   "charaClears": [
+    {
+     "cite": "src/maps/map3_s04/map3_s04_2.c:436 (func_800D2668, default)",
+     "fn": "func_800D2668",
+     "fnGroup": 0,
+     "kind": "charaClear",
+     "npc": 0,
+     "overlay": "MAP3_S04",
+     "step": -1
+    }
+   ],
    "charaStates": [
     {
      "cite": "src/maps/map3_s04/map3_s04_2.c:311 (func_800D2668, case 1)",
@@ -40830,7 +40879,26 @@
     }
    ],
    "camShifts": [],
-   "charaClears": [],
+   "charaClears": [
+    {
+     "cite": "src/maps/map7_s00/map7_s00_2.c:248 (func_800D0B64, case 18)",
+     "fn": "func_800D0B64",
+     "fnGroup": 0,
+     "kind": "charaClear",
+     "npc": 0,
+     "overlay": "MAP7_S00",
+     "step": 18
+    },
+    {
+     "cite": "src/maps/map7_s00/map7_s00_2.c:315 (func_800D0B64, default)",
+     "fn": "func_800D0B64",
+     "fnGroup": 0,
+     "kind": "charaClear",
+     "npc": 0,
+     "overlay": "MAP7_S00",
+     "step": -1
+    }
+   ],
    "charaStates": [
     {
      "cite": "src/maps/map7_s00/map7_s00_2.c:179 (func_800D0B64, case 3)",

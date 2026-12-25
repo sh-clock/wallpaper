@@ -193,8 +193,14 @@ CALL_PATTERNS = {
     # 0, 0) (spawn.c:128-140: chara->model.charaId = Chara_None — the
     # slot is freed for the next spawn; AMUSE2 case 29 clears slot 1
     # before Dahlia's case-45 spawn re-fills it).
+    # W156-E twin: the target expression is captured whole — the
+    # fn-local alias forms ride the same law the W134-A7 widened states
+    # run (CAFE &cybilChara map0_s01_events.c:425, CHRC &dahliaChara
+    # map2_s01_2.c:443/:471, AQSH1 cybilChara map4_s01_2.c:635,
+    # HSPTL3 g_SysWork.npcs map3_s04_2.c:436, HSPTL6 &lisaChara
+    # map7_s00_2.c:248/:315 — the bare-word pattern dropped all seven).
     "charaClear": re.compile(
-        r"Chara_ModelCharaIdClear\(\s*&NPC_CHARA\(\s*(\d+)\s*\)"),
+        r"Chara_ModelCharaIdClear\(\s*([^,]+?)\s*,"),
     # W127/F8: THE AWAIT-ANIM GATES — Event_CharaAnimPlayToEnd(&chara,
     # animState) (events_util.c:715-731: the 2-state sub-machine —
     # SetState then AwaitAnimEnd; the step advances when the chara's
@@ -1879,8 +1885,18 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
         # timeline's free event (AMUSE2 case 29 frees slot 1).
         m = CALL_PATTERNS["charaClear"].search(line)
         if m and case is not None:
-            rows.append({"kind": "charaClear", "step": step,
-                         "npc": int(m.group(1)), "cite": cite, "fn": fn})
+            # W156-E twin: the target resolves through the W134-A7 alias
+            # map (the same law the widened states run); an unresolvable
+            # target keeps its raw text (targetRaw, no invented slot).
+            tgt = m.group(1)
+            tname, slot = parse_target(tgt, aliases)
+            row = {"kind": "charaClear", "step": step,
+                   "npc": slot if tname != "PLAYER" else 0,
+                   "cite": cite, "fn": fn}
+            if slot < 0 and tname != "PLAYER":
+                row["targetRaw"] = tgt
+                row["npc"] = -1
+            rows.append(row)
             continue
         # W127/F8: Event_CharaAnimPlayToEnd(&chara, animState) — the
         # SetState + await-End sub-machine (events_util.c:715-731).
