@@ -189,8 +189,19 @@ static void sh_billboard_colors(const ShEnv *env, const int anchorQ8[3],
              * engine-true result EXACTLY — the unsigned-multiply/subtract
              * idiom (the W62-B F1 R2_ANGNORM precedent). In-range anchors
              * (every ripped GLB: room-scale Q8 deltas) never wrap — the
-             * defined and raw forms agree bit-for-bit.                    */
-            lp[c] = (int)((unsigned)(L->pos[c] >> 4) - (unsigned)anchorQ8[c]);
+             * defined and raw forms agree bit-for-bit.
+             * W154: the wrap is only the FIRST engine step — func_80057658
+             * then feeds the delta to gte_LoadVector0_XYZ (gpu.h:399-409),
+             * and the GTE vector register is 16-BIT: x/y pass an explicit
+             * "sll 16; srl 16" (each truncated to its low 16 bits) and z's
+             * mtc2 stores into VZ0's int16 lane (swanstation gte_types.h:
+             * int16_t V0[3] — the register file itself). rtv0 therefore
+             * transforms the s16-TRUNCATED delta; the PoC fed the full
+             * s32 wrap. The mesh twin models this store (sh1_render.c's
+             * (int16_t) cast, func_80057658 :384-398); the billboard path
+             * now truncates identically. |delta| <= 32767 (128 m in Q8 —
+             * every ripped GLB) is unchanged bit-for-bit.                 */
+            lp[c] = (int)(int16_t)((unsigned)(L->pos[c] >> 4) - (unsigned)anchorQ8[c]);
         }
         for (int c = 0; c < 3; c++) {
             int64_t v28 = (int64_t)rq[c][0] * d[0] + (int64_t)rq[c][1] * d[1] +
