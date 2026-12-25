@@ -2,11 +2,6 @@
  *
  * THE CONTRACT (all four players implement the same semantics):
  *   scenes[0].extras.SH1X.audio = {
- *     schema: "w95-audio-1" (the versioned contract) + format:
- *     "SH1X-AMBIENT" (W16X-A — the embed's identity marker, the
- *     ILM-chara format precedent: a player that meets a room GLB
- *     identifies the ambient embed by NAME; the marker is additive —
- *     a player that does not know it ignores it),
  *     src:    the ambience-chain provenance (unbiased data),
  *     bed: [ { sfx/sfxId/tone/prog/note/classification/condition/guard/
  *              citations (verbatim data), bootPlay, weatherDependent,
@@ -517,12 +512,6 @@ static double g_masterVol = 1.0; /* W107: the HOST volume surface (0..100
                                   * volume lives in the SPU output stage) */
 static char g_vabName[24];
 static int g_reverbDepth = -1;
-/* W16X-A: the ambient embed's format marker (the SH1X-AMBIENT schema) —
- * parsed off the audio dict at the boot, surfaced on the status line
- * (the recognition proof: the player NAMES the embed it is playing).
- * Empty = a pre-W16X GLB (the marker is additive; the old corpus keeps
- * parsing unchanged — the graceful-no-op law). */
-static char g_audioFormat[24];
 
 /* ==================================================================== */
 /* W136-T3: THE SPU VOICE TABLE — the game's OWN allocation law, ported   */
@@ -2744,14 +2733,6 @@ int sh1_audio_parse(const JValue *json) {
         snprintf(g_vabName, sizeof(g_vabName), "%s", vn);
         g_reverbDepth = jint(src, "reverbDepth", -1);
     }
-    /* W16X-A: the ambient embed's format marker (the SH1X-AMBIENT schema,
-     * the ripper's audio.format field — the ILM-chara format precedent).
-     * The parse itself is NOT gated on it (the schema contract stays the
-     * w95-audio-1 law; a pre-W16X GLB carries no marker and parses
-     * unchanged); the marker is RETAINED and surfaced — the recognition
-     * proof: the player NAMES the embed it is playing (sh1_audio_status). */
-    snprintf(g_audioFormat, sizeof(g_audioFormat), "%s",
-             jstr(aud, "format", ""));
     /* W136-T3: the reverb data-only laws — the once-per-process boot
      * state (SD_InitStruct, sd_call.c:322-345) + this room's depth
      * (the ambient task's g_Sd_ReverbDepths row, sd_call.c:1314-1321) */
@@ -2817,7 +2798,6 @@ void sh1_audio_free(void) {
     g_active = 0;
     g_vabName[0] = 0;
     g_reverbDepth = -1;
-    g_audioFormat[0] = 0;   /* W16X-A: the embed marker dies with the bed */
     vab_payload_free();   /* W118: the retained SFX bank dies with the bed */
     g_meArmed = 0;          /* W117: the machine dies with the pool */
     g_meXaCount = 0;
@@ -6035,14 +6015,7 @@ void sh1_audio_status(char *out, int cap) {
     else
         snprintf(out, (size_t)cap,
                  "audio: %s bed rows=%d voices=%d playable=%d (vab %s"
-                 "%s%s, reverb %d, backend %s, vol %d%%"
-                 /* W16X-A: the embed identity — the recognized marker rides
-                  * the status tail, after the existing fields so every
-                  * substring gate that matches the head (the
-                  * ambient_roombed/camtrack "PLAYING bed rows" asserts)
-                  * stays intact; the tail names the embed the player is
-                  * playing */
-                 "%s%s)",
+                 "%s%s, reverb %d, backend %s, vol %d%%)",
                  g_active ? "PLAYING" : "idle",
                  bed, g_voiceCount, playable,
                  g_vabName[0] ? g_vabName : "-",
@@ -6050,7 +6023,5 @@ void sh1_audio_status(char *out, int cap) {
                  g_vabRaw ? (g_vabFromGlb ? "rawBank(GLB)" : "rawBank(disk)")
                           : "",
                  g_reverbDepth, g_backend,
-                 sh1_audio_master_volume_get(),
-                 g_audioFormat[0] ? ", embed " : "",
-                 g_audioFormat[0] ? g_audioFormat : "");
+                 sh1_audio_master_volume_get());
 }
