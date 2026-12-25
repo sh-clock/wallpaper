@@ -781,7 +781,7 @@ public class OtherFragment extends BaseFragment
         .show();
   }
 
-  /** persist applied: restart the engine with the new --hw boot value */
+  /** persist applied: restart the engine with the new backend boot value */
   private void applyBackendSwitch() {
     refreshBackendRow();
     activity.requestSceneSwitch();

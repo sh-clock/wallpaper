@@ -125,3 +125,26 @@
                               * (sh1x_rot_matrix_zxy_neg, r2_cam_mat_noise),
                               * before sh1_main.c (--vcam) */
 #include "sh1_main.c"
+
+/* ============================================================================
+ * W173 — the Android graft re-home seam (the twin's documented android
+ * divergence; fog_poc.c is wallpaper infrastructure, not one of the
+ * sh1_*.{c,h} byte-parity files). The pre-W143 sh1_main.c carried the
+ * 851-line __ANDROID__ backend graft and the SH1_HW_RENDER composition
+ * gate here at the TU's end; W143's stand-down made sh1_main.c
+ * byte-PoC and severed them (libsh1.so could not link — 30 undefined
+ * symbols; android-ci red). Both now live AFTER the PoC-verbatim TU:
+ *   - the Android surface (the 17 bridges, run_window_android, the
+ *     audio/BGM EOF getters) in sh1_android_glue.c, wallpaper-owned;
+ *   - the HW composition gate verbatim (it must also fire for the
+ *     desktop HW benches — battery_bench.c et al. compile against
+ *     -DSH1_HW_RENDER=1 with no __ANDROID__).
+ * Both gates compile to NOTHING on the plain desktop/lively builds —
+ * the unity TU text is unchanged for them.
+ * ============================================================================ */
+#ifdef __ANDROID__
+#include "sh1_android_glue.c"
+#endif
+#ifdef SH1_HW_RENDER
+#include "sh1_hw_render.c"
+#endif

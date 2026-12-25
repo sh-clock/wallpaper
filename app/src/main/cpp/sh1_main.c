@@ -2734,12 +2734,24 @@ static int run_window_x11(LiveApp *A) {
 }
 #endif /* platform backends */
 
+#ifdef __ANDROID__
+/* W173 (the Android graft re-home — the twin's documented android
+ * seam): the wallpaper's surface backend is defined in
+ * sh1_android_glue.c, included by fog_poc.c AFTER this file (the
+ * pre-W143 graft defined it above this spot inside its #ifdef
+ * __ANDROID__ block; the re-home keeps this TU byte-PoC apart from
+ * this fwd decl + the dispatch arm below). */
+static int run_window_android(LiveApp *A);
+#endif
+
 /* ------------------------------------------------------------------ */
 /* realtime dispatcher + headless benchmark                            */
 /* ------------------------------------------------------------------ */
 static int run_realtime(LiveApp *A, int winW, int winH) {
 #if defined(_WIN32)
     return run_window_win32(A, winW, winH);
+#elif defined(__ANDROID__)   /* v33.8-WP: the wallpaper surface backend */
+    return run_window_android(A);
 #else
     if (run_window_sdl(A, winW, winH)) return 1;
     if (run_window_x11(A)) return 1;

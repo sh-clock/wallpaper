@@ -52,9 +52,11 @@ echo "== gate 3: nm — the 17 bridges + the graft statics + the HW seam =="
 # W92-n recipe.
 $CC -c $CFLAGS -I app/src/main/cpp -I "$STUBS" \
     app/src/main/cpp/fog_poc.c -o bench/w94g_graft_probe.o
+# W173: 18 bridges = the pre-W143 17 + sh1_android_set_hw (the --hw argv
+# re-route the graft re-home introduced — sh1_android_glue.c)
 n=$(nm bench/w94g_graft_probe.o | grep -c ' T sh1_android_')
-echo "   sh1_android_ bridges: $n/17"
-[ "$n" = "17" ] || { echo "   FAIL: expected 17"; exit 1; }
+echo "   sh1_android_ bridges: $n/18"
+[ "$n" = "18" ] || { echo "   FAIL: expected 18"; exit 1; }
 nm bench/w94g_graft_probe.o | grep -E ' (t|T|B|b|d) (run_window_android|sh_env_transition_start|g_hwBatch|sh1_hw_set_backend|sh1_hw_render|sh1_hw_shutdown|sh1_hw_get_backend)$'
 
 echo "== gate 4: nm — the W95-P3 audio surface + the W99-G BGM surface =="
