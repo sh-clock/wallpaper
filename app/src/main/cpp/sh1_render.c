@@ -2121,7 +2121,8 @@ static void fire_blit_quad(Frame *fb, const FireDraw *fd,
  *    addPrim(&tag[(OTZ >> otShift) >> 2]) — with WorldGfx_Draw(1)
  *    (game_sys_states.c:186, the ONLY call site) the mesh bucket =
  *    (Q8 >> 1) >> 2 = Q8 >> 3 (32 buckets per metre).
- *  - Gfx_BillboardDraw (billboard_draw.c:268-300): per-QUAD bucket from the
+ *  - Gfx_BillboardDraw (billboard.c:259-301, the bucket addPrim :329-338):
+ *    per-QUAD bucket from the
  *    projected CENTER depth (RotTransPers, Q6): addPrim(&ot->org[Q6 >>
  *    otShift]) = Q6 >> 1 = Q8 >> 3 — the SAME bucket space.
  *  - The OT (ORDERING_TABLE_SIZE 2048) is drawn FAR bucket -> NEAR bucket
