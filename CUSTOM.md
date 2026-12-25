@@ -895,3 +895,31 @@ scan sweeps the flat assets staging fine without it.
 glbc- corpus fingerprint moves the corpus check to a PATCH/MINOR bump by
 the CI's own law — version.properties is the bump job's to write);
 the voice_index.json sidecar + the lazy scan ride PR #759's merge.
+
+## W155 twin addendum — the lazy voice load (mirror of PoC #759)
+
+The PoC #759 engine carry: `cs_xa_corpus_scan(want, nWant)` opens only
+the NAMED chara GLBs (`sh1_audio.c:3887`) — the boot scans the REQUIRED
+voices, not all ~376 MB; the id→GLB mapping rides the
+`glbs_chara/voice_index.json` sidecar (615 ids / 11 KB) emitted by
+`tools/ilm2gltf.py --all-chara` and regenerable for any staged vintage
+by the new `tools/gen_voice_index.py`. The five callers pass the needed
+ids; the full sweep stays the fallback (`--scan-all`, no index, an
+unmapped id). This closes the W155 voicefresh REMAINS item ("the
+sidecar rides PR #759's merge").
+
+- md5 (byte-identical to PoC main):
+  `app/src/main/cpp/sh1_audio.c` `c4a146f2…`, `sh1_audio_sfx.h`
+  `bd5eb0c5…`, `sh1_main.c` `ec4a8f68…` — pre-states matched the PoC
+  pre-#759 exactly (e7e75988/dc19d181/c710e5a6).
+  `tools/ilm2gltf.py` `50a10dc97b2e7b2fad6e62ac1ee8bfcc` == PoC 60cf198f
+  (the #759 merge state; the #772 twin stacks the log law on top).
+  `tools/gen_voice_index.py` `9d909b1d…` == PoC main (NEW to the twin —
+  the sidecar regenerator, `--glb-dir`/`--stdout`, layout-portable).
+- DISCLOSED CATCH-UP: the twin's `tools/ilm2gltf.py` was at the W133
+  vintage (md5-identical to PoC @22231650 — a pure lag, NO twin-local
+  modifications), so this carry brings the W134→W155 ilm2gltf deltas +
+  the voice-index sidecar emission together (~747 diff lines).
+- Checks: host engine build `bench/build_host_engine.sh` BUILD OK;
+  Android unity-TU `cc -fsyntax-only -D__ANDROID__ -DSH1_HW_RENDER=1`
+  rc=0, 0 errors 0 warnings; `python3 -m py_compile` on both tools OK.

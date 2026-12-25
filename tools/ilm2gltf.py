@@ -1029,9 +1029,67 @@ def engine_to_gltf(v):
 # ---------------------------------------------------------------------------
 # The emitter
 # ---------------------------------------------------------------------------
+# W134-A3 (RC-1): THE FINALE'S FOUR *_LAST.ANM RUNTIME OVERRIDES — the
+# engine law, VERBATIM (silent-hill-decomp/src/maps/map7_s03/map7_s03_3.c):
+#
+#   :8102  void func_800E94C0(void) // 0x800E94C0
+#   :8111      SET_ANIM_FILE_IDX(&CHARA_FILE_INFOS[Chara_EndingCybil],     FILE_ANIM_SBL_LAST_ANM);
+#   :8113      SET_ANIM_FILE_IDX(&CHARA_FILE_INFOS[Chara_BloodyIncubator], FILE_ANIM_BAR_LAST_ANM);
+#   :8115      SET_ANIM_FILE_IDX(&CHARA_FILE_INFOS[Chara_EndingKaufmann],  FILE_ANIM_KAU_LAST_ANM);
+#   :8117      SET_ANIM_FILE_IDX(&CHARA_FILE_INFOS[Chara_Incubator],       FILE_ANIM_MAR_LAST_ANM);
+#
+# run at the finale's chara-load cases — func_800E9260 (:8033), cases 4/5
+# (:8057/:8060): func_800E94C0(); Fs_CharaAnimDataAlloc(animDataIdx-3,
+# charaId, (s_AnmHeader*)FS_BUFFER_29/33, ...); func_800E94F4(); — the
+# Fs_CharaAnimDataAlloc -> Fs_QueueStartReadAnm ->
+# CHARA_FILE_INFOS[charaId].animFileIdx chain (fs_queue.c:102-112,
+# chara_anim.c:110-188) then reads SBL_LAST/BAR_LAST/KAU_LAST/MAR_LAST,
+# and func_800E94F4 (:8121-8140) restores the STATIC rows
+# (FILE_ANIM_SBL2/BAR/KAU2/MAR_ANM — the restore values ARE the swapped
+# rows' static animFiles below).  The port never carried these four files
+# at all (the A3 census: classification.runtimeOverride, no subAnims rows)
+# — the owner's confirmed bug.  THE FIX CONTRACT (A3 doc Q-2, verbatim):
+# "No census rows exist for the LAST files at all (their tables are the
+# *same* CYBIL/KAUFMANN/incubator tables per the census's sym-file
+# anchors — only the keyframe data differs), so an implementation only
+# needs the raw ANM swap, not new tables."  The fold (the W118 alias-fold
+# way): each *_LAST.ANM rides its HOST chara GLB — the swap rewrites a
+# row whose modelFileIdx IS the host's ILM, so the LAST keyframe data
+# belongs to the host stem's ONE GLB (never a standalone *_LAST GLB) —
+# its clips in animations[] namespaced "<LAST-stem>_" (SBL_LAST_ /
+# BAR_LAST_ / KAU_LAST_ / MAR_LAST_), its raw bytes in
+# extras.chara.aliasAnms, and a charaIds runtimeOverride metadata row.
+# (Disc law, verified on the rip: each LAST file is its static file
+# TRIMMED to the finale's own keyframe count — bind-pose region
+# byte-identical, keyframe rows a byte-identical prefix; the differing
+# bytes are only the count/size header fields.)
+FINALE_LAST_ANM_FOLDS = {
+    # host ILM stem -> the finale's runtime animFileIdx swap:
+    #   anmFile        the *_LAST.ANM the engine swaps in (the census's
+    #                  classification.runtimeOverride class)
+    #   chara          the swapped CHARA_FILE_INFOS row (roster name)
+    #   staticAnimFile that row's STATIC animFileIdx — the SAME s_AnimInfo
+    #                  table the LAST file reuses (A3 Q-2) and the census
+    #                  key its subAnims rows come from (table_file below)
+    #   fileEnum       the decomp FILE_ANIM_* enum of the swap
+    "SIBYL": {"anmFile": "SBL_LAST.ANM", "chara": "EndingCybil",
+              "staticAnimFile": "SBL2.ANM",
+              "fileEnum": "FILE_ANIM_SBL_LAST_ANM"},   # map7_s03_3.c:8111
+    "BAR": {"anmFile": "BAR_LAST.ANM", "chara": "BloodyIncubator",
+            "staticAnimFile": "BAR.ANM",
+            "fileEnum": "FILE_ANIM_BAR_LAST_ANM"},     # map7_s03_3.c:8113
+    "KAU": {"anmFile": "KAU_LAST.ANM", "chara": "EndingKaufmann",
+            "staticAnimFile": "KAU2.ANM",
+            "fileEnum": "FILE_ANIM_KAU_LAST_ANM"},     # map7_s03_3.c:8115
+    "MAR": {"anmFile": "MAR_LAST.ANM", "chara": "Incubator",
+            "staticAnimFile": "MAR.ANM",
+            "fileEnum": "FILE_ANIM_MAR_LAST_ANM"},     # map7_s03_3.c:8117
+}
+
+
 def emit_chara(ilm_path, tim_path, anm_path, out_path, chara_name,
                model_idx=0, roster=None, voice_table=None,
-               decomp_root=DECOMP_ROOT, fold=None):
+               decomp_root=DECOMP_ROOT, fold=None, last_anm_roots=None):
     """Emit one chara GLB.  W118 THE NAMING LAW: the GLB is named by its
     source .ILM basename (out_path is the CALLER's law — <STEM>.glb; the
     room-GLB law's chara twin).  `fold` = the ALIAS chara rows that share
@@ -1042,7 +1100,14 @@ def emit_chara(ilm_path, tim_path, anm_path, out_path, chara_name,
     voices list, speakerEnum-filtered per alias), and its charaId row
     (extras.chara.charaIds).  anm_path is None when the alias's animFile
     IS the primary's (DUMMY.ANM/MAR.ANM class — no second payload) or
-    when its ANM is not staged under the rip (a loud metadata-only fold)."""
+    when its ANM is not staged under the rip (a loud metadata-only fold).
+    last_anm_roots: extra dirs searched (recursively, _find's walk) for
+    the finale's *_LAST.ANM when it does not sit beside the primary/
+    alias ANMs (the --all-chara rip root).  W134-A3: a host in
+    FINALE_LAST_ANM_FOLDS (SIBYL/BAR/KAU/MAR) also folds the finale's
+    *_LAST.ANM — the map7_s03_3.c:8102-8118 runtime animFileIdx swap —
+    the same W118 fold way: "<LAST-stem>_"-prefixed clips + the aliasAnms
+    raw payload + a charaIds runtimeOverride row."""
     if roster is None:
         roster = _roster_or_die(decomp_root)
     if chara_name not in roster:
@@ -1478,6 +1543,137 @@ def emit_chara(ilm_path, tim_path, anm_path, out_path, chara_name,
             stem, voice_table, fent["name"])
     voices += [v for fent in fold for v in alias_voices[fent["name"]]]
 
+    # ---- W135-A5: THE XA REGISTRATION ROWS (the stem sharers) ------------
+    # THE ENGINE'S LAW: a driver's SD_Call(Sfx_XaAudio*) fires the
+    # gSDXATable row (sd_call.c:828-844) and the CD drive streams the
+    # payload from the XA region — the line's REGISTERED home is the
+    # SPEAKER chara's own GLB (the owner's embed law; the runtime's corpus
+    # scan registers every staged GLB's voices by sfxId, sh1_audio.c's
+    # cs_xa_corpus_register).  The stem-sharing charaId rows
+    # (chara_file_infos.c:31 MonsterIncubator + :44 Incubator -> MAR.ILM;
+    # :34 Cybil + :35 EndingCybil -> SIBYL.ILM; ...) are ONE GLB, and the
+    # single-chara factory form's speaker filter (chara_voices_for's
+    # speakerEnum == "Chara_<name>") dropped the SHARERS' rows entirely:
+    # 4696 (Sfx_XaAudio600 — the god-birth scream, the Chara_Incubator
+    # speaker, func_800E4714 case 16, map7_s03_3.c:5968) and 4698
+    # (Sfx_XaAudio602 — the god's death cry, the Chara_EndingCybil
+    # speaker, func_800E7380 case 0, :7104) sat DATA-ONLY in every MAR/
+    # SIBYL build the DMS auto-actor staged — the W134 tail's "the
+    # MAR/SIBYL registration row".  THE FIX: the voices list carries
+    # EVERY roster row REGISTERED on this ILM stem (the modelFileIdx
+    # scan — the same registration the --all-chara fold performs through
+    # alias_voices above; the fold-covered sharers dedupe so the
+    # --all-chara form does not double-embed).
+    fold_names = {fent["name"] for fent in fold}
+    reg_sharers = []
+    for nm, inf2 in sorted(roster.items(),
+                          key=lambda kv: kv[1].get("charaId") or 0):
+        if nm == chara_name or nm in fold_names:
+            continue    # the primary (decoded above) + the fold's own rows
+        if ((inf2.get("modelFile") or "").upper()
+                != (info.get("modelFile") or "").upper()):
+            continue    # not registered on this ILM stem
+        reg_sharers.append(nm)
+        voices += chara_voices_for(stem, voice_table, nm)
+    if reg_sharers:
+        report["voiceRegistrants"] = {
+            "law": ("the stem-sharing CHARA_FILE_INFOS rows registered on "
+                    "this ILM (modelFileIdx scan) — their XA voicelines "
+                    "embed in the host GLB (the single-chara form's "
+                    "speaker filter dropped them; the --all-chara fold "
+                    "carries the same rows through alias_voices)"),
+            "stem": os.path.basename(ilm_path).rsplit(".", 1)[0].upper(),
+            "rows": reg_sharers,
+            "cites": ("chara_file_infos.c (the modelFileIdx sharer rows); "
+                      "sd_call.c:828-844 Sd_XaAudioPlayTaskAdd; the sites: "
+                      "map7_s03_3.c:5968 (4696, Chara_Incubator) / "
+                      ":7104 (4698, Chara_EndingCybil)"),
+        }
+    # the dedupe: one row per (sfxId, XA stream) — the --all-chara fold's
+    # own rows and the registration pass may carry the same line (the
+    # pairedAlsoOn class rides BOTH speakers' filters).
+    _seen = set()
+    _voices = []
+    for v in voices:
+        _row = v.get("row") or {}
+        _key = (v.get("sfxId"), v.get("xaFile"),
+                _row.get("sector"), _row.get("field_8_24_file"),
+                _row.get("field_4_24_chan"))
+        if _key in _seen:
+            continue
+        _seen.add(_key)
+        _voices.append(v)
+    voices = _voices
+
+    # ---- W134-A3 (RC-1): THE FINALE'S *_LAST.ANM RUNTIME-OVERRIDE FOLD ----
+    # The engine law is quoted in full at FINALE_LAST_ANM_FOLDS above
+    # (map7_s03_3.c func_800E94C0 :8102-8118 — the four animFileIdx
+    # rewrites at :8111/:8113/:8115/:8117; func_800E9260's cases 4/5 at
+    # :8057/:8060 run it around the finale's Fs_CharaAnimDataAlloc; the
+    # restore func_800E94F4 :8121-8140 writes back the STATIC rows —
+    # SBL2/BAR/KAU2/MAR, i.e. exactly the swapped rows' staticAnimFile
+    # values).  The LAST file rides the HOST stem's GLB the same W118
+    # alias-fold way — the engine rewrites a row whose modelFileIdx IS
+    # this host's ILM, so the LAST keyframe data belongs to this one GLB
+    # (never a standalone *_LAST GLB — the W118 naming law); the
+    # bone-count gate below is the fold's own one-skeleton law.  The
+    # anim-info rows: the swapped chara's STATIC file's table (A3 doc
+    # Q-2, verbatim: "their tables are the *same* CYBIL/KAUFMANN/
+    # incubator tables per the census's sym-file anchors — only the
+    # keyframe data differs ... an implementation only needs the raw ANM
+    # swap, not new tables") — the census carries no rows for the LAST
+    # files (classification.runtimeOverride), so the clip emission
+    # redirects its table lookup there (table_file below).
+    host_stem = os.path.basename(ilm_path).rsplit(".", 1)[0].upper()
+    lspec = FINALE_LAST_ANM_FOLDS.get(host_stem)     # None off-host
+    last_fold = linfo = None
+    if lspec is not None:
+        linfo = roster.get(lspec["chara"])
+        if linfo is None:
+            raise ValueError(
+                f"FINALE_LAST_ANM_FOLDS[{host_stem!r}] names chara "
+                f"{lspec['chara']!r} — not a CHARA_FILE_INFOS roster row "
+                f"(the engine rewrites THAT row's animFileIdx, so the "
+                f"roster is the decomp's own chara_file_infos.c table)")
+        # the staged path: beside the host's primary ANM first (the
+        # battery layout — every staged ANM in one dir), beside any
+        # folded alias ANM next (a split rip), then the --all-chara rip
+        # roots (the recursive _find walk).  Not staged = a LOUD skip,
+        # never a silent loss: this fold IS the RC-1 close.
+        lpath = None
+        for _base in [anm_path] + [fent["anm_path"] for fent in fold
+                                    if fent.get("anm_path")]:
+            _cand = os.path.join(os.path.dirname(_base), lspec["anmFile"])
+            if os.path.isfile(_cand):
+                lpath = _cand
+                break
+        if lpath is None:
+            for _root in (last_anm_roots or ()):
+                lpath = _find(_root, lspec["anmFile"])
+                if lpath:
+                    break
+        if lpath is None:
+            print(f"LAST-SKIP {host_stem:8s}: the finale's "
+                  f"{lspec['anmFile']} (func_800E94C0, map7_s03_3.c:8111-"
+                  f"8117) is not staged beside the host ANM nor under the "
+                  f"search roots — the RC-1 fold does NOT fire on this GLB "
+                  f"(the finale would keep the DEFAULT set)")
+        else:
+            lbytes = open(lpath, "rb").read()
+            lanm = AnmFile(lbytes)
+            if lanm.bone_count != anm.bone_count:
+                raise ValueError(
+                    f"finale {lspec['anmFile']} boneCount {lanm.bone_count}"
+                    f" != the host {anm.bone_count} ("
+                    f"{os.path.basename(ilm_path)} rides one skeleton — the "
+                    f"engine loads the LAST file through the SAME "
+                    f"Fs_CharaAnimDataAlloc slot and Anim_BonesInit binds "
+                    f"it to this ILM's bones, chara_anim.c:190-229)")
+            last_fold = {"spec": lspec, "info": linfo, "path": lpath,
+                         "anm": lanm, "bytes": lbytes,
+                         "kfr": lanm.keyframes_parsed(lbytes),
+                         "kfc": parse_anm_keyframes(lanm, lbytes)}
+
     # ---- SH1X extras (the universal container)
     extras = {
         "SH1X": {
@@ -1576,8 +1772,9 @@ def emit_chara(ilm_path, tim_path, anm_path, out_path, chara_name,
                 # rides this ILM (the fold's charaId map — the players'
                 # spawn resolver: Chara_Spawn casts e_CharaId, the GLB
                 # answers by charaIds.rows[]).  Present ONLY on the folded
-                # (shared-stem) GLBs; the 33 single-tenant stems carry one
-                # row and stay exactly as before.
+                # (shared-stem) GLBs and the W134-A3 runtimeOverride hosts;
+                # the 33 single-tenant stems carry one row and stay exactly
+                # as before.
                 **({"charaIds": {
                     "law": ("the W118 naming law: a chara GLB is named by "
                             "its source .ILM file basename (the room-GLB "
@@ -1586,7 +1783,12 @@ def emit_chara(ilm_path, tim_path, anm_path, out_path, chara_name,
                             "— the e_CharaId-first row is the primary (name/"
                             "charaFileInfo/anm), every later sharer an alias "
                             "row here whose own ANM rides aliasAnms and "
-                            "whose voicelines ride the voices list"),
+                            "whose voicelines ride the voices list; the "
+                            "runtimeOverride:true rows are the finale's "
+                            "func_800E94C0 animFileIdx rewrites "
+                            "(map7_s03_3.c:8111/8113/8115/8117 — "
+                            "func_800E94F4 restores the static rows), "
+                            "whose LAST payload rides aliasAnms"),
                     "rows": ([{
                         "name": chara_name, "charaId": info.get("charaId"),
                         "enum": info.get("decompEnum"),
@@ -1623,14 +1825,54 @@ def emit_chara(ilm_path, tim_path, anm_path, out_path, chara_name,
                                 "itself), the ANM payload does not (a loud "
                                 "SKIP, never a silent loss)")}
                            if fent.get("anm_missing") else {}),
-                    } for fent, entry in zip(fold, folds)]),
-                }} if fold else {}),
+                    } for fent, entry in zip(fold, folds)]
+                    + ([{
+                        # W134-A3 (RC-1): the finale's runtimeOverride row —
+                        # the engine's OWN table rewrite, the documented
+                        # runtime-swap class: func_800E94C0 rewrites this
+                        # e_CharaId's animFileIdx to the *_LAST.ANM file
+                        # (map7_s03_3.c:8111/8113/8115/8117) around the
+                        # finale's Fs_CharaAnimDataAlloc; func_800E94F4
+                        # (:8121-8140) restores the static row
+                        # (staticAnimFile).  animFile here is the SWAPPED
+                        # value, so the row is the runtime truth a finale
+                        # driver resolves through.
+                        "name": lspec["chara"],
+                        "charaId": linfo.get("charaId"),
+                        "enum": linfo.get("decompEnum"),
+                        "animFile": lspec["anmFile"],
+                        "modelFile": linfo.get("modelFile"),
+                        "textureFile": linfo.get("textureFile"),
+                        "srcRow": linfo.get("srcRow"),
+                        "primary": False,
+                        "runtimeOverride": True,
+                        "staticAnimFile": lspec["staticAnimFile"],
+                        "fileEnum": lspec["fileEnum"],
+                        "anmIn": "aliasAnms",
+                        "runtimeOverrideLaw": (
+                            "the finale's func_800E94C0 rewrite of this "
+                            "row's animFileIdx (map7_s03_3.c:8102-8118, "
+                            "the SET_ANIM_FILE_IDX lines at :8111/8113/"
+                            "8115/8117); func_800E9260's cases 4/5 "
+                            "(:8057/:8060) run it around the finale's "
+                            "Fs_CharaAnimDataAlloc — the "
+                            "CHARA_FILE_INFOS[charaId].animFileIdx chain "
+                            "(fs_queue.c:102-112) then reads the "
+                            "*_LAST.ANM; func_800E94F4 (:8121-8140) "
+                            "restores the static row's animFileIdx"),
+                    }] if last_fold else [])),
+                }} if (fold or last_fold) else {}),
                 # W118: the folded alias ANMs — the same shape as the
                 # primary "anm" block (the players' one reader, keyed by
                 # chara/charaId/enum), one entry per alias row whose
                 # animFileIdx is its OWN file (SBL2/DA2/KAU2; the DUMMY.ANM
                 # /MAR.ANM sharers read the primary's anm block).  Absent
                 # when no alias ANM folded (byte-stable DUMMY/MAR class).
+                # W134-A3: the finale's *_LAST.ANM runtimeOverride entries
+                # ride the SAME list (runtimeOverride: true — the engine's
+                # func_800E94C0 payloads; map7_s03_3.c:8111-8117) —
+                # file-keyed, so the static alias entry and its LAST
+                # override stay distinct rows of one reader.
                 **({"aliasAnms": [{
                         "chara": fent["name"],
                         "charaId": fent["info"].get("charaId"),
@@ -1666,8 +1908,62 @@ def emit_chara(ilm_path, tim_path, anm_path, out_path, chara_name,
                         "keyframes": entry["kfr"],
                         "keyframeChannels": entry["kfc"],
                     } for fent, entry in zip(fold, folds)
-                      if entry["anm_folded"]]}
-                   if any(e["anm_folded"] for e in folds) else {}),
+                      if entry["anm_folded"]]
+                    + ([{
+                        # W134-A3 (RC-1): the finale's *_LAST.ANM entry —
+                        # the engine's func_800E94C0 payload (the runtime
+                        # animFileIdx of the swapped row at the finale,
+                        # map7_s03_3.c:8111/8113/8115/8117); the same
+                        # shape as the static alias entry (the one reader,
+                        # keyed by file), flagged runtimeOverride so a
+                        # finale driver picks the LAST payload over the
+                        # static one exactly when the engine does.
+                        "chara": lspec["chara"],
+                        "charaId": linfo.get("charaId"),
+                        "enum": linfo.get("decompEnum"),
+                        "charaFileInfo": linfo,
+                        "file": lspec["anmFile"],
+                        "dataOffset": last_fold["anm"].data_offset,
+                        "rotationBoneCount":
+                            last_fold["anm"].rotation_bone_count,
+                        "translationBoneCount":
+                            last_fold["anm"].translation_bone_count,
+                        "keyframeDataSize":
+                            last_fold["anm"].keyframe_data_size,
+                        "boneCount": last_fold["anm"].bone_count,
+                        "activeBoneFlags":
+                            f"0x{last_fold['anm'].active_bone_flags:08X}",
+                        "fileSize": last_fold["anm"].file_size,
+                        "keyframeCount": last_fold["anm"].keyframe_count,
+                        "scaleLog2": last_fold["anm"].scale_log2,
+                        "rootYOffset": last_fold["anm"].root_y_offset,
+                        "bindPoses": last_fold["anm"].bind_poses,
+                        "kf0Translation": last_fold["anm"].kf0_translation,
+                        "bindWorldTranslationQ8": [
+                            [float(x) for x in t]
+                            for t in bind_world_translations(last_fold["anm"])],
+                        "anmRaw": _b64(last_fold["bytes"]),
+                        "anmRawSize": len(last_fold["bytes"]),
+                        "anmRawLaw": ("the byte-exact ANIM/<*_LAST.ANM> of "
+                                       "the FINALE's runtime override — the "
+                                       "func_800E94C0 rewrite of "
+                                       "CHARA_FILE_INFOS[chara].animFileIdx "
+                                       "(map7_s03_3.c:8111/8113/8115/8117; "
+                                       "func_800E94F4 :8121-8140 restores "
+                                       "the static rows); the engine's "
+                                       "Fs_QueueStartReadAnm payload AT THE "
+                                       "FINALE, folded into the host "
+                                       "ILM-stem GLB by the W118 naming "
+                                       "law (the swapped row's modelFileIdx "
+                                       "is this host's ILM)"),
+                        "runtimeOverride": True,
+                        "staticAnimFile": lspec["staticAnimFile"],
+                        "fileEnum": lspec["fileEnum"],
+                        "keyframes": last_fold["kfr"],
+                        "keyframeChannels": last_fold["kfc"],
+                    }] if last_fold else [])}
+                   if (any(e["anm_folded"] for e in folds)
+                       or last_fold) else {}),
                 # W113: the GLB-ONLY law (the owner's directive) — the 38
                 # live HB_M slots + the HBM6_S4B/S4C/HBM7_SLS specials +
                 # the HB_WEP weapon files, RAW BYTES embedded in the chara
@@ -1733,6 +2029,21 @@ def emit_chara(ilm_path, tim_path, anm_path, out_path, chara_name,
         alias_anims[fent["name"]] = _emit_standard_animations(
             b, entry["anm"], entry["kfc"], node_of_bone, anm_fn,
             name_prefix=prefix)
+    # W134-A3 (RC-1): the FINALE'S *_LAST.ANM clips — the same
+    # _emit_standard_animations law as the alias fold above (the W118
+    # "<STEM>_" namespace: SBL_LAST_/BAR_LAST_/KAU_LAST_/MAR_LAST_), the
+    # keyframes the LAST file's own, the anim-info rows the swapped
+    # chara's STATIC file's table (table_file — the A3 Q-2 "same tables,
+    # only the keyframe data differs" law; rows past the LAST file's own
+    # keyframeCount skip per this emitter's existing clamp law — the
+    # engine never drives those statuses past the finale's trim).
+    last_anims = None
+    if last_fold:
+        lfn = last_fold["spec"]["anmFile"]
+        last_anims = _emit_standard_animations(
+            b, last_fold["anm"], last_fold["kfc"], node_of_bone, lfn,
+            name_prefix=lfn[:-4].upper() + "_",
+            table_file=last_fold["spec"]["staticAnimFile"])
     if chara_name == "Harry":
         extras["SH1X"]["chara"]["meshSwap"] = HARRY_MESH_SWAP
         _load_map_anm_embed()
@@ -1754,6 +2065,18 @@ def emit_chara(ilm_path, tim_path, anm_path, out_path, chara_name,
     total = b.write_glb(out_path)
     report["standardAnimations"] = std_anims
     report["aliasAnimations"] = alias_anims
+    report["lastAnimations"] = last_anims
+    report["lastFold"] = (
+        {"host": host_stem, "file": last_fold["spec"]["anmFile"],
+         "chara": last_fold["spec"]["chara"],
+         "charaId": last_fold["info"].get("charaId"),
+         "fileEnum": last_fold["spec"]["fileEnum"],
+         "staticAnimFile": last_fold["spec"]["staticAnimFile"],
+         "anmPath": last_fold["path"],
+         "anmRawSize": len(last_fold["bytes"]),
+         "keyframes": last_fold["anm"].keyframe_count,
+         "animations": last_anims}
+        if last_fold else None)
     report["fold"] = [{"name": fent["name"],
                        "charaId": fent["info"].get("charaId"),
                        "animFile": fent["info"].get("animFile"),
@@ -1830,7 +2153,7 @@ def _quat_from_conjugated(m9):
     return q  # [x, y, z, w]
 
 def _emit_standard_animations(b, anm, keyframe_channels, node_of_bone,
-                               anm_file, name_prefix=""):
+                               anm_file, name_prefix="", table_file=None):
     """Emit every anim-info row of the chara's ANM as a standard glTF
     animations[] entry: per-bone translation+rotation channels sampled at
     the row's keyframes, times = (kf - kfStart)/rate (the engine's own
@@ -1843,6 +2166,16 @@ def _emit_standard_animations(b, anm, keyframe_channels, node_of_bone,
     the host GLB's animations[] carries both sets without name collisions
     (SBL's and SBL2's rows share the row names — CybilAnim_Still/false
     rides both tables); the host-primary set keeps the unprefixed names.
+    W134-A3: table_file redirects the census row lookup — the finale's
+    *_LAST.ANM files carry no census rows of their own
+    (classification.runtimeOverride); their s_AnimInfo table IS the
+    swapped chara's STATIC file's table (A3 doc Q-2, verbatim: "their
+    tables are the *same* CYBIL/KAUFMANN/incubator tables ... only the
+    keyframe data differs ... an implementation only needs the raw ANM
+    swap, not new tables"), so the ROWS come from the static file's
+    table while the clip data, names and prefix stay the LAST file's
+    own (its trimmed keyframeCount clamps the row set per the law
+    above).
     W118 anim-spec: the emitted animation is glTF 2.0 §5.23 CORRECT — the
     samplers ride the animation's OWN samplers[] array and channel.sampler
     is the INTEGER index into it. An inline-object channel.sampler makes
@@ -1852,7 +2185,10 @@ def _emit_standard_animations(b, anm, keyframe_channels, node_of_bone,
     (input, output, interpolation) triples dedup to ONE sampler entry
     (the glb_rowanims_embed.py law's twin)."""
     _load_chara_anim_infos()
-    entry = CHARA_ANIM_INFOS.get(anm_file) or {}
+    # W134-A3: the LAST files have no census rows — the row table is the
+    # swapped chara's STATIC file's table (the Q-2 law above); every
+    # other caller passes no table_file and reads its own file's rows.
+    entry = CHARA_ANIM_INFOS.get(table_file or anm_file) or {}
     def _rate(r):
         v = r.get("rate")
         if isinstance(v, (int, float)) and not isinstance(v, bool):
@@ -2024,22 +2360,45 @@ def _load_map_anm_embed():
 #            anim.c:142-145), the rotation int8<<5 -> the S M S-conjugated
 #            quaternion; times = (kf-kfStart)/rate (the duration law,
 #            Anim_TimestepGet anim.c:17-29).
-# The table-less staged files (HB_MTS00/HB_MXS00/HB_DUMMY + the 11
-# HB_WEP weapon files) have NO anim-info rows on the disc (the weapon
-# block's rows are the engine's unported slots 57-75 region,
-# weapon_anim_data.c — the W96 law) — they carry no samples of their own
-# and stay raw-payload-only, REPORTED (never silently dropped).
+# The table-less staged files (HB_MTS00/HB_MXS00/HB_DUMMY) have no
+# anim-info rows on the disc — they carry no samples of their own and
+# stay raw-payload-only, REPORTED (never silently dropped).
+#
+# W135-A3 — THE WEAPON REGION JOINS THE SAME EMISSION (RC-4: the weapon
+# ANM region, statuses 56..75 / kf 568..675, was the last table-less
+# class).  The weapon rows are the engine's HARRY_WEAPON_ANIM_INFOS[]
+# (weapon_anim_data.c:17-189, 150 rows VERBATIM) + the per-AttackType
+# registry GameFs_WeaponInfoUpdate arms (player_control.c:8306-8468:
+# relAnimInfoIdx :8323-8406, the Fs_QueueStartRead(FILE_ANIM_HB_WEP*_
+# ANM, FS_BUFFER_12) bindings :8427-8464) — both generated into the
+# SAME sh1_anm_map_infos.h (tools/gen_map_anim_infos.py).  Each HB_WEP
+# file's clips are the rows of EVERY AttackType bound to it (Hammer AND
+# SteelPipe share HB_WEP2.ANM — player_control.c:8340-8357's shared
+# case; their same-status rows co-exist as same-named clips: glTF
+# animation names are not required to be unique, the counts carry both
+# sets).  The kf decode: 568 <= kf < 676 -> the weapon block (local
+# kf-568, clamped to the block's last row).  HB_WEPAL.ANM has NO
+# registry row (no load site — the A3 Q-4 open question) and stays
+# raw-payload-only.
 # ---------------------------------------------------------------------------
 KF_MAP_BASE = 676    # the map ANM block's global kf (FS_BUFFER_4; the
                      # DMS driver table's own mapAnmBaseKf, sh1_dms.c
                      # k_dmsTab rows; player_control.c:8290-8304)
+KF_WEP_BASE = 568    # the weapon block's global kf (FS_BUFFER_12 =
+                     # FS_BUFFER_0 + 89012 = dataOffset + 568*156,
+                     # fs_queue.h:23 — the A3 §3.2 weapon boundary;
+                     # GameFs_WeaponInfoUpdate's reads, player_control.c:
+                     # 8427-8464)
 
 MAP_INFOS_HEADER = None
 def _load_map_infos_header():
-    """src/sh1_anm_map_infos.h -> ({overlay: [rows]}, {file: overlay}).
+    """src/sh1_anm_map_infos.h -> ({overlay: [rows]}, {file: overlay},
+    [weapon rows], [{attack, file, offset, count}]).
     The generated per-map HARRY_M*_S*_ANIM_INFOS tables + the
     file->overlay registry (tools/gen_map_anim_infos.py — the
-    func_8007E8C0 copy law, player_control.c:8193-8205).  The same
+    func_8007E8C0 copy law, player_control.c:8193-8205) + W135-A3 the
+    VERBATIM HARRY_WEAPON_ANIM_INFOS table + the AttackType registry (the
+    GameFs_WeaponInfoUpdate law, player_control.c:8306-8468).  The same
     parse tools/glb_rowanims_embed.py carries (the room emission's own
     source) — transcribed HERE because glb_rowanims_embed imports FROM
     this module (the import direction is fixed).  Row fields: playback,
@@ -2056,30 +2415,58 @@ def _load_map_infos_header():
             r"static const AnmInfo MI_(\w+)\[\] = \{\n(.*?)\n\};",
             txt, re.S):
         overlay, body = m.group(1), m.group(5)
-        rows = []
-        for line in body.splitlines():
-            rm = re.match(r"^\{(.*)\},?$", line.strip())
-            if not rm:
-                continue
-            fs = _split_fields(rm.group(1))
-            if len(fs) != 7:
-                continue
-            st = re.match(r"ANIM_STATUS\((\d+), (\w+)\)", fs[1])
-            rt = re.match(r"ANM_Q12\(([^)]*)\)", fs[4])
-            if not st or not rt:
-                continue          # the {0} zero rows / unparsable line
-            rows.append({"playback": fs[0], "status": int(st.group(1)),
-                         "rate": float(rt.group(1).rstrip("f")),
-                         "kfStart": fs[5], "kfEnd": fs[6]})
-        tables[overlay.lower()] = rows
+        tables[overlay.lower()] = _parse_anm_info_rows(body)
     for m in re.finditer(r'\{ "(\w+\.ANM)", MI_(\w+), (\d+) \}', txt):
         # the registry's MI_<overlay> symbol IS the lowercase overlay
         # name (gen_map_anim_infos.py emits MI_<ov> with ov lowercase)
         registry[m.group(1)] = m.group(2).lower()
     if not tables or not registry:
         raise SystemExit("FATAL: %s parse failed (no tables/registry)" % path)
-    MAP_INFOS_HEADER = (tables, registry)
+    # W135-A3: the weapon table + the AttackType registry (the same
+    # generated header's weapon section; the regex shapes are the
+    # generator's own emission forms — never matched by the map rows'
+    # shapes above)
+    weapon_rows, weapon_registry = [], []
+    wm = re.search(
+        r"static const AnmInfo MI_WEAPON_INFOS\[\] = \{\n(.*?)\n\};",
+        txt, re.S)
+    if wm:
+        weapon_rows = _parse_anm_info_rows(wm.group(1))
+    for m in re.finditer(
+            r'\{ "(AttackType_\w+)", "(HB_WEP\w+\.ANM)", '
+            r'&MI_WEAPON_INFOS\[(\d+)\], (\d+), (\d+) \}', txt):
+        weapon_registry.append({
+            "attack": m.group(1), "file": m.group(2),
+            "offset": int(m.group(4)), "count": int(m.group(5))})
+    if len(weapon_rows) != 150 or not weapon_registry:
+        raise SystemExit("FATAL: %s weapon section parse failed (%d rows, "
+                         "%d registry rows — weapon_anim_data.c:17-189 + "
+                         "the player_control.c:8306-8468 registry)"
+                         % (path, len(weapon_rows), len(weapon_registry)))
+    MAP_INFOS_HEADER = (tables, registry, weapon_rows, weapon_registry)
     return MAP_INFOS_HEADER
+
+def _parse_anm_info_rows(body):
+    """One generated MI_* table body -> [{playback, status, rate,
+    kfStart, kfEnd}] rows (the s_AnimInfo layout; the negative rates of
+    the weapon rows' reverse-play class parse through the same field
+    split — ANM_Q12(-35.0f))."""
+    rows = []
+    for line in body.splitlines():
+        rm = re.match(r"^\{(.*)\},?$", line.strip())
+        if not rm:
+            continue
+        fs = _split_fields(rm.group(1))
+        if len(fs) != 7:
+            continue
+        st = re.match(r"ANIM_STATUS\((\d+), (\w+)\)", fs[1])
+        rt = re.match(r"ANM_Q12\(([^)]*)\)", fs[4])
+        if not st or not rt:
+            continue          # the {0} zero rows / unparsable line
+        rows.append({"playback": fs[0], "status": int(st.group(1)),
+                     "rate": float(rt.group(1).rstrip("f")),
+                     "kfStart": fs[5], "kfEnd": fs[6]})
+    return rows
 
 def _split_fields(src):
     """Split a row initializer on depth-0 commas (ANIM_STATUS(...) args
@@ -2098,13 +2485,16 @@ def _split_fields(src):
     fields.append(cur)
     return [f.strip() for f in fields]
 
-def _map_frame_data(base_anm, base_bytes, map_bytes, kf):
+def _map_frame_data(base_anm, base_bytes, map_bytes, kf, wep_bytes=None):
     """(buffer, byte offset) of one GLOBAL kf — the unified keyframe
     addressing with the PoC's own clamp discipline (sh1_anm.c:322-351):
     kf >= 676 -> the map block (local = kf-676; >= usable -> the LAST map
-    kf), when the block is loaded; kf < 676 -> the base file clamped to
-    its last kf (the weapon gap 568..675 rides the same clamp).  The
-    twin of tools/glb_rowanims_embed.py frame_offset."""
+    kf), when the block is loaded; W135-A3: 568 <= kf < 676 -> the WEAPON
+    block (local = kf-568, the FS_BUFFER_12 mirror — GameFs_
+    WeaponInfoUpdate's read, player_control.c:8427-8464; >= usable -> the
+    block's LAST kf, the same B2-F1 pad-slack discipline); kf < 676 ->
+    the base file clamped to its last kf.  The twin of tools/glb_
+    rowanims_embed.py frame_offset."""
     if (map_bytes is not None and kf >= KF_MAP_BASE
             and len(map_bytes) >= base_anm.keyframe_data_size):
         usable = len(map_bytes) // base_anm.keyframe_data_size
@@ -2112,21 +2502,29 @@ def _map_frame_data(base_anm, base_bytes, map_bytes, kf):
         if local >= usable:
             local = usable - 1          # the pad-slack read (B2-F1)
         return map_bytes, base_anm.keyframe_data_size * local
+    if (wep_bytes is not None and KF_WEP_BASE <= kf < KF_MAP_BASE
+            and len(wep_bytes) >= base_anm.keyframe_data_size):
+        usable = len(wep_bytes) // base_anm.keyframe_data_size
+        local = kf - KF_WEP_BASE
+        if local >= usable:
+            local = usable - 1          # the pad-slack read (B2-F1)
+        return wep_bytes, base_anm.keyframe_data_size * local
     kfb = kf
     if kfb > base_anm.keyframe_count - 1:
         kfb = base_anm.keyframe_count - 1
     return base_bytes, (base_anm.data_offset +
                         base_anm.keyframe_data_size * kfb)
 
-def _decode_map_row(base_anm, base_bytes, map_bytes, ks, ke, rate):
+def _decode_map_row(base_anm, base_bytes, map_bytes, ks, ke, rate,
+                    wep_bytes=None):
     """One kf-ranged row -> (times, {bone: tra}, {bone: rot}) — the
     chara-GLB idiom EXACTLY (tools/ilm2gltf.py _emit_standard_
     animations: times=(kf-ks)/rate; translation int8<<scaleLog2 with
     channel 0's t[1]-=rootYOffset then engine_to_gltf (the (x,-y,-z)
     *SCALE frame); rotation int8<<5 -> the S M S-conjugated quaternion).
     Bones 1..boneCount-1; traIdx/rotIdx from the BASE bind poses (the map
-    block rides the base file's bone tables — "one skeleton, two
-    buffers", sh1_anm.c:121-127)."""
+    AND weapon blocks ride the base file's bone tables — "one skeleton,
+    three buffers", sh1_anm.c's W135-A3 twin)."""
     kfs = list(range(ks, ke + 1))
     times = np.array([(kf - ks) / rate for kf in kfs], dtype=np.float32)
     tra, rot = {}, {}
@@ -2137,7 +2535,7 @@ def _decode_map_row(base_anm, base_bytes, map_bytes, ks, ke, rate):
             outs = []
             for kf in kfs:
                 buf, off = _map_frame_data(base_anm, base_bytes,
-                                           map_bytes, kf)
+                                           map_bytes, kf, wep_bytes)
                 t0 = off + ti * 3
                 tv = [v << base_anm.scale_log2 for v in
                       struct.unpack_from("<3b", buf, t0)]
@@ -2151,7 +2549,7 @@ def _decode_map_row(base_anm, base_bytes, map_bytes, ks, ke, rate):
             outs = []
             for kf in kfs:
                 buf, off = _map_frame_data(base_anm, base_bytes,
-                                           map_bytes, kf)
+                                           map_bytes, kf, wep_bytes)
                 r0 = off + base_anm.translation_bone_count * 3 + ri * 9
                 m9 = [v << 5 for v in
                       struct.unpack_from("<9b", buf, r0)]
@@ -2163,13 +2561,22 @@ def _decode_map_row(base_anm, base_bytes, map_bytes, ks, ke, rate):
 def _emit_map_anm_animations(b, base_anm, base_bytes, node_of_bone):
     """Emit every staged map ANM's parsed keyframes as standard glTF
     animations[] entries on the Harry GLB (the W127 law — see the block
-    comment above).  Returns ({fileName: clipCount}, [row-less files])
-    for the emission report."""
+    comment above) + W135-A3 the staged WEAPON ANMs' rows (the same
+    emission: HARRY_WEAPON_ANIM_INFOS + the AttackType registry, the
+    GameFs_WeaponInfoUpdate law).  Returns ({fileName: clipCount},
+    [row-less files]) for the emission report."""
     import base64
     _load_map_anm_embed()
     if not MAP_ANM_EMBED:
         return {}, []
-    tables, registry = _load_map_infos_header()
+    tables, registry, weapon_rows, weapon_registry = \
+        _load_map_infos_header()
+    # the weapon files' AttackType bindings (W135-A3): file -> [the
+    # registry's rows for every bound attack, in rowOffset order —
+    # Hammer before SteelPipe on HB_WEP2, player_control.c:8340-8357]
+    wep_of = {}
+    for w in weapon_registry:
+        wep_of.setdefault(w["file"], []).append(w)
     pb_of = {"anm_play_once": "once", "anm_play_loop": "loop",
              "anm_blend_linear": "blend"}
     per_file, rowless, total = {}, [], 0
@@ -2180,9 +2587,43 @@ def _emit_map_anm_animations(b, base_anm, base_bytes, node_of_bone):
         if len(mb) < base_anm.keyframe_data_size:
             mb = None                          # never loaded (sh1_anm.c's
                                                # zero-byte class)
+        # W135-A3: the weapon files — the AttackType registry's rows
+        # (the GameFs_WeaponInfoUpdate arm law); the kf decode rides the
+        # WEAPON branch (568 <= kf < 676 -> this file's own bytes)
+        if fn in wep_of:
+            if mb is None:
+                rowless.append(fn)
+                continue
+            emitted = 0
+            for w in wep_of[fn]:
+                for r in weapon_rows[w["offset"]:w["offset"] + w["count"]]:
+                    if (r["kfStart"] == "ANM_NO_VALUE"
+                            or r["kfEnd"] == "ANM_NO_VALUE"):
+                        continue      # the blend rows carry no own samples
+                    ks, ke = int(r["kfStart"]), int(r["kfEnd"])
+                    if r["rate"] <= 0 or ke < ks or ks < 0:
+                        continue      # the negative-rate reverse-play class
+                    pb = pb_of.get(r["playback"])
+                    if pb is None:
+                        continue
+                    name = re.sub(r"[^A-Za-z0-9_.-]+", "_",
+                                  f"{stem}_st{r['status']}_{pb}")
+                    times, tra, rot = _decode_map_row(
+                        base_anm, base_bytes, None, ks, ke, r["rate"],
+                        wep_bytes=mb)
+                    emitted += _emit_one_row_clip(
+                        b, base_anm, node_of_bone, name, times, tra, rot,
+                        {"file": fn, "attack": w["attack"],
+                         "overlay": w["attack"],
+                         "status": r["status"],
+                         "playback": r["playback"], "rate": r["rate"],
+                         "kfStart": ks, "kfEnd": ke})
+            per_file[fn] = emitted
+            total += emitted
+            continue
         ov = registry.get(fn)
         if ov is None or ov not in tables:
-            # the table-less staged class (WEP/DUMMY/MTS00/MXS00): no
+            # the table-less staged class (WEPAL/DUMMY/MTS00/MXS00): no
             # anim-info rows exist on the disc for these files — the raw
             # payload alone carries them (documented, never silent)
             rowless.append(fn)
@@ -2203,55 +2644,59 @@ def _emit_map_anm_animations(b, base_anm, base_bytes, node_of_bone):
                           f"{stem}_st{r['status']}_{pb}")
             times, tra, rot = _decode_map_row(
                 base_anm, base_bytes, mb, ks, ke, r["rate"])
-            t_acc = b._accessor(times, 5126, "SCALAR", len(times),
-                                name=f"{name}_t")
-            # W118 anim-spec: the samplers ride the animation's OWN
-            # samplers[] array and channel.sampler is the INTEGER index
-            # into it (glTF 2.0 §5.23 — the standard-viewer law; an
-            # inline-object channel.sampler makes three.js GLTFLoader
-            # reject the whole GLB).  Identical (input, output,
-            # interpolation) triples dedup to ONE sampler entry.
-            channels, samplers, smp_of = [], [], {}
-            def _sampler(inp, out):
-                key = (inp, out, "LINEAR")
-                if key not in smp_of:
-                    smp_of[key] = len(samplers)
-                    samplers.append({"input": inp, "output": out,
-                                     "interpolation": "LINEAR"})
-                return smp_of[key]
-            for bn in range(1, base_anm.bone_count):
-                if bn not in node_of_bone:
-                    continue
-                tgt = {"node": node_of_bone[bn]}
-                if bn in tra:
-                    o_acc = b._accessor(tra[bn], 5126, "VEC3",
-                                        len(tra[bn]),
-                                        name=f"{name}_b{bn}_t")
-                    channels.append({"sampler": _sampler(t_acc, o_acc),
-                                     "target": {**tgt,
-                                                "path": "translation"}})
-                if bn in rot:
-                    o_acc = b._accessor(rot[bn], 5126, "VEC4",
-                                        len(rot[bn]),
-                                        name=f"{name}_b{bn}_r")
-                    channels.append({"sampler": _sampler(t_acc, o_acc),
-                                     "target": {**tgt,
-                                                "path": "rotation"}})
-            if channels:
-                b.json.setdefault("animations", []).append({
-                    "name": name, "channels": channels,
-                    "samplers": samplers,
-                    "extras": {"SH1X": {"mapRow": {
-                        "file": fn, "overlay": ov.upper(),
-                        "status": r["status"],
-                        "playback": r["playback"], "rate": r["rate"],
-                        "kfStart": ks, "kfEnd": ke,
-                    }}},
-                })
-                emitted += 1
+            emitted += _emit_one_row_clip(
+                b, base_anm, node_of_bone, name, times, tra, rot,
+                {"file": fn, "overlay": ov.upper(),
+                 "status": r["status"],
+                 "playback": r["playback"], "rate": r["rate"],
+                 "kfStart": ks, "kfEnd": ke})
         per_file[fn] = emitted
         total += emitted
     return per_file, rowless
+
+
+def _emit_one_row_clip(b, base_anm, node_of_bone, name, times, tra, rot,
+                        map_row):
+    """One row's decoded samples -> ONE animations[] entry (the W127
+    emission core, shared by the map rows and the W135-A3 weapon rows;
+    the caller owns the row filter + the name).  Returns 1 when the clip
+    landed (channels formed), else 0 (the bone-set gate)."""
+    t_acc = b._accessor(times, 5126, "SCALAR", len(times),
+                        name=f"{name}_t")
+    # W118 anim-spec: the samplers ride the animation's OWN samplers[]
+    # array and channel.sampler is the INTEGER index into it (glTF 2.0
+    # §5.23 — the standard-viewer law; an inline-object channel.sampler
+    # makes three.js GLTFLoader reject the whole GLB).  Identical
+    # (input, output, interpolation) triples dedup to ONE sampler entry.
+    channels, samplers, smp_of = [], [], {}
+    def _sampler(inp, out):
+        key = (inp, out, "LINEAR")
+        if key not in smp_of:
+            smp_of[key] = len(samplers)
+            samplers.append({"input": inp, "output": out,
+                             "interpolation": "LINEAR"})
+        return smp_of[key]
+    for bn in range(1, base_anm.bone_count):
+        if bn not in node_of_bone:
+            continue
+        tgt = {"node": node_of_bone[bn]}
+        if bn in tra:
+            o_acc = b._accessor(tra[bn], 5126, "VEC3", len(tra[bn]),
+                                name=f"{name}_b{bn}_t")
+            channels.append({"sampler": _sampler(t_acc, o_acc),
+                             "target": {**tgt, "path": "translation"}})
+        if bn in rot:
+            o_acc = b._accessor(rot[bn], 5126, "VEC4", len(rot[bn]),
+                                name=f"{name}_b{bn}_r")
+            channels.append({"sampler": _sampler(t_acc, o_acc),
+                             "target": {**tgt, "path": "rotation"}})
+    if not channels:
+        return 0
+    b.json.setdefault("animations", []).append({
+        "name": name, "channels": channels, "samplers": samplers,
+        "extras": {"SH1X": {"mapRow": map_row}},
+    })
+    return 1
 
 
 def _find(root, name):
@@ -2324,6 +2769,7 @@ def main():
         # EndingKaufmann.glb / Incubator.glb are retired (the 43-GLB
         # corpus becomes the 38 disc-true one).
         trios = []       # (name, info, ilm_p, tim_p, anm_p) in charaId order
+        emitted_stems = []   # W155: (stem, voices) — the voice-index sidecar
         for name, info in sorted(roster.items(), key=lambda kv: kv[1].get("charaId") or 0):
             # W115: the TIM-model row class.  The None placeholder (:9)
             # and Padlock (:53) rows carry FILE_1ST_2ZANKO80_TIM as their
@@ -2417,8 +2863,10 @@ def main():
             out = os.path.join(args.outdir, stem + ".glb")
             r = emit_chara(ilm_p, tim_p, anm_p, out, name, args.model_idx,
                            roster=roster, voice_table=vtable,
-                           decomp_root=args.decomp, fold=fold)
+                           decomp_root=args.decomp, fold=fold,
+                           last_anm_roots=[root])
             made.append(r)
+            emitted_stems.append((stem, r.get("voices") or []))
             nv = sum(1 for v in r.get("voices", []) if v.get("payload"))
             foldnote = "".join(
                 f"+{f2['name']}({f2['info']['animFile']}"
@@ -2435,17 +2883,59 @@ def main():
                   + (f" mapAnims={r.get('mapAnimsEmbedded')}"
                      f" mapClips={r.get('mapAnimClipsTotal')}"
                      if r.get('mapAnimsEmbedded') else "")
-                  + (f"  [fold: {foldnote}]" if fold else ""))
+                  + (f"  [fold: {foldnote}]" if fold else "")
+                  + (f"  [last: {r['lastFold']['file']} "
+                     f"{r['lastFold']['animations']} clips "
+                     f"(runtimeOverride {r['lastFold']['chara']})]"
+                     if r.get("lastFold") else ""))
         for s in skips:
             note = ("the trio is not staged under the input dir — the rip "
                     "does not carry " + str(s[1]))
             print(f"SKIP {s[0]:16s} (no trio under {root}: ilm={s[1]} "
                   f"tim={s[2]} anm={s[3]}) — {note}")
+        # W155: THE VOICE INDEX SIDECAR — <outdir>/voice_index.json, the
+        # sfxId -> GLB-basename map the engine's lazy corpus scan consults
+        # (only the required chara GLBs open at boot; the full sweep stays
+        # the fallback when the sidecar is absent).  Built from THIS run's
+        # own emission data (no GLB is re-read or re-written); a sfxId
+        # embedded by a sharer fold maps to the host stem (the payloads
+        # are byte-identical — the register is idempotent first-come).
+        # tools/gen_voice_index.py regenerates it for any staged vintage.
+        if emitted_stems:
+            idx = {}
+            for stem, voices in emitted_stems:
+                for v in voices:
+                    sid = v.get("sfxId", 0)
+                    if sid and sid not in idx:
+                        idx[sid] = stem
+            doc = {"schema": "SH1X-VOICEINDEX", "version": 1,
+                   "voices": {str(k): idx[k] for k in sorted(idx)}}
+            vip = os.path.join(args.outdir, "voice_index.json")
+            with open(vip, "w", encoding="utf-8") as f:
+                json.dump(doc, f, indent=1, sort_keys=True)
+                f.write("\n")
+            print(f"voice index: {vip} — {len(idx)} id(s) over "
+                  f"{len(emitted_stems)} GLB(s), {os.path.getsize(vip)} bytes "
+                  "(the W155 lazy-scan sidecar; the GLBs untouched)")
     else:
         if not (args.ilm and args.anm and args.out and args.chara):
             ap.error("--ilm --anm --out --chara required (or --all-chara) "
                       "(--tim optional — the NO_VALUE-texture rows convert "
                       "materialless)")
+        # W134-W2b: the SINGLE-chara builds get the SAME voice-XA root law
+        # the --all-chara mode has (the W128-A1 owner law: the rip root's
+        # own XA/ dir FIRST + the W133 stitch) — derived from the --anm
+        # file's parent (the rip root: <root>/ANIM*/x.ANM -> <root>/XA).
+        # Without this the ending-family lines (HERO's 47xx set: 45 rows)
+        # embed data-only and the runtime prints "no payload staged".
+        anm_root = os.path.dirname(os.path.abspath(args.anm or args.ilm or
+                                                  "."))
+        for _p in (anm_root, os.path.dirname(anm_root)):
+            for _xd in ("XA", "xa"):
+                _xa = os.path.join(_p, _xd)
+                if os.path.isdir(_xa):
+                    set_voice_xa_roots([_xa])
+                    ensure_xa_stitched(_p)
         made.append(emit_chara(args.ilm, args.tim, args.anm, args.out,
                               args.chara, args.model_idx, roster=roster,
                               voice_table=vtable, decomp_root=args.decomp))
