@@ -84,6 +84,7 @@ def build_corpus():
 def run(binpath, glb, cwd, seconds=50.0):
     env = dict(os.environ)
     env["FOGPOC_STEPTRACE"] = "1"
+    env["FOGPOC_VERBOSE"] = "1"
     cmd = [binpath, "--glb", glb, "--input", cwd,
            "--cutscene", "NURSE1", "--audio-dump",
            os.path.join(cwd, "dlg.wav"), "--audio-seconds", str(seconds)]
@@ -108,12 +109,20 @@ def main():
         glb = build_corpus()
     cwd = os.path.dirname(glb)
 
-    # FONT16 beside the GLB (the glyph pass)
+    # FONT16 beside the GLB (the glyph pass) + camdat.json (the boot's
+    # cwd-relative lookup — the corpus as CWD needs both; the refusal
+    # law handles a mismatched camdat, a MISSING one is a hard exit)
     font = os.path.join(ROOT, "input", "FONT16.TIM")
     if os.path.isfile(font) and not os.path.isfile(
             os.path.join(cwd, "FONT16.TIM")):
         import shutil
         shutil.copy(font, os.path.join(cwd, "FONT16.TIM"))
+    for aux in ("camdat.json",):
+        src = os.path.join(ROOT, "input", aux)
+        if os.path.isfile(src) and not os.path.isfile(
+                os.path.join(cwd, aux)):
+            import shutil
+            shutil.copy(src, os.path.join(cwd, aux))
 
     p = run(BIN, glb, cwd)
     out = (p.stdout or "") + (p.stderr or "")

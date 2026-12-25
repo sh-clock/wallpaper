@@ -64,18 +64,27 @@ check(!!SH_VERT && !!SH_FRAG, 'SH_VERT/SH_FRAG extracted from camtrack.html');
 /* F1: the w77 saturate branch in SH_VERT */
 check(SH_VERT.includes('attribute float shQotz;'),
       'F2: SH_VERT declares the flat per-quad OTZ slab attribute shQotz');
-check(SH_VERT.includes('} else if (uPsx > 0.5) {'),
-      'F1: SH_VERT has the dedicated behind-camera branch (clip.w <= 0)');
-check(SH_VERT.includes('1183.0 / 320.0 * 2.0 - 1.0') &&
-      SH_VERT.includes('-864.0 / 320.0 * 2.0 - 1.0') &&
-      SH_VERT.includes('(-912.0) / 224.0 * 2.0') &&
-      SH_VERT.includes('1135.0 / 224.0 * 2.0'),
-      'F1: the pin targets are the PushSXY window edges (1183/-864/-912/1135 abs px)');
-check(SH_VERT.includes('mvPosition.x > 0.0 ? (1183.0') &&
-      SH_VERT.includes('mvPosition.y > 0.0 ? (1.0 - (-912.0)'),
-      'F1: the pin direction is the view-space x/y sign (IR1/IR2 — the C twin law)');
-check(SH_VERT.includes('vDepth = 0.0;             /* PushSZ saturation: SZ3 = 0 */'),
-      'F1: the behind corner carries the saturated SZ3 = 0 depth');
+/* F1 (W130 SUPERSESSION): the dedicated behind-camera branch + the explicit
+   PushSXY pin-target expressions were superseded by the W130 GTE fixed-point
+   landing: SH_VERT now consumes the shGtePos attribute — the hardware's OWN
+   saturated outputs from the verbatim RTPS (the PushSXY [-1024,1023]
+   window in the IR1/IR2 sign direction, swanstation gte.cpp:353-380/695-698,
+   + the PushSZ SZ3 = 0 for behind corners, :382-399) — so the w77 stretch
+   comes from the same arithmetic that produces every other vertex, with NO
+   shader branch and NO view-space sign re-derivation. The law is asserted
+   on the new carriers (the stretch itself is proven bit-exact against
+   swanstation by tools/tests/w130_gte_gate.py's [R] family). */
+check(SH_VERT.includes('attribute vec3 shGtePos;'),
+      'F1/W130: SH_VERT consumes the GTE fixed-point outputs (shGtePos)');
+check(SH_VERT.includes('(160.0 + shGtePos.x)') &&
+      SH_VERT.includes('(112.0 + shGtePos.y)') &&
+      SH_VERT.includes('if (uPsx > 0.5) {'),
+      'F1/W130: the psx screen position is the PushSXY-saturated SXY2 (center-relative, the window x [-864,1183] y [-912,1135] abs)');
+check(!SH_VERT.includes('} else if (uPsx > 0.5) {') &&
+      !SH_VERT.includes('uPsx > 0.5 && clip.w'),
+      'F1/W130: the pin branch + clip.w gate are GONE — behind corners carry the GTE\'s own saturated outputs (the hardware stretch)');
+check(html.includes('depth = sz3 / 256;'),
+      'F1/W130: the vertex depth is the exact PushSZ SZ3 (the behind corner saturates to 0)');
 check(!/if \(uPsx > 0\.5 && clip\.w > 0\.0\) \{[\s\S]*?\} else \{\s*gl_Position = clip;/.
       test(SH_VERT.slice(0, SH_VERT.indexOf('float bucketDepth') + 400)),
       'F1: the raw clip fall-through no longer swallows the near-plane class');
@@ -103,8 +112,12 @@ check(!html.includes('if (qok[vi0] && qok[vi1] && qok[vi2] && (nv === 3 || qok[v
       'F1: the far-cull walk no longer gates on "every corner in front" (qok)');
 check(!html.includes('nv === 4 && qok[vi0] && qok[vi1] && qok[vi2] && qok[vi3]'),
       'F1: the nclip walk no longer gates behind corners out of the verdict');
+/* the CPU walk's saturated behind-corner pins (the SXY FIFO) — the float
+   --modern path keeps its own sign-pick form; the W130 psx path carries
+   the GTE's own saturated ints ((160+sx2)*scale, asserted above) */
 check(html.includes("a.qsx[i] = (mvx > 0 ? 1183 : mvx < 0 ? -864 : 160) * gteScaleX;") &&
-      html.includes('a.qsy[i] = (mvy > 0 ? -912 : mvy < 0 ? 1135 : 112) * gteScaleY;'),
+      html.includes('a.qsy[i] = (mvy > 0 ? -912 : mvy < 0 ? 1135 : 112) * gteScaleY;') &&
+      html.includes('a.qsx[i] = (160 + sx2) * gteScaleX;'),
       'F1: the CPU walk carries the saturated behind-corner screen pins (the SXY FIFO)');
 check(html.includes("geo.setAttribute('shQotz', qotz);"),
       'F2: the geometry carries the shQotz attribute (the shader binding)');

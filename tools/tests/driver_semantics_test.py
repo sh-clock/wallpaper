@@ -44,10 +44,41 @@ CHECKS (all must pass):
     GLB's SH1X.cutscenes.<NAME>.driver (NURSE1 msgs[17,17,18,24,27] +
     audioCmds present), the BIN chunk byte-identical (md5) pre/post,
     and the second run is IDEMPOTENT (byte-identical output).
+ 6. W134-A7 THE MASTER CHAIN: the 9 ending-family drivers carry the
+    `chain` graph — the master func_800E3390 (map7_s03_3.c:5256, the
+    D_800F4805 machine) with the savegame flag branches (449 ?
+    func_800E3F30 : func_800E4714; vial ? func_800E514C :
+    func_800E70F0; the 3C48 ENDAB/ENDBB dispatch), the DMS load
+    branches (LAST3/LAST4 vs LAST5, ENDAA vs ENDBA, the 449-only ENDC),
+    the skip law (:5263), the master's own flow writes + the live-DMS
+    selector, the 4 dispatcher machines with their MAP_EVENTS rows,
+    and the Cybil prelude's own row (msgs 15/21/22/23 + the D_800EDA04
+    white-noise overlay).
+ 7. THE DISPATCH FIELD: every fnGroup carries dispatch = event |
+    sequential (with cite); PARK's 4 fns are 4 SEPARATE map events
+    (A1 D-2a); the ending sub-drivers are sequential.
+ 8. THE TIMER BOOLS VERBATIM: the full per-site re-walk — every
+    Event_CutsceneTimerAdvance site in the corpus (324) matched
+    value-by-value against the timerSteps rows (clampToEnd/autoAdvance
+    + the three Q12 literals); LAST5's own conversation rows verbatim
+    (2->33 clamp-only, 2->41 clamp+auto, 42->68 clamp+auto).
+ 9. THE SPAWNS2 MODEL-LOAD FAMILY: the func_800E9260/9444/94C0/94F4/
+    9490 helper-site conservation (61 of 65 corpus sites — the 4 inside
+    func_800E9260's own body are not driver sites), LAST12's Incubator
+    model load + god slot spawn (:5913/:6007), the chain's case-8 rows,
+    the animDataIdx 4/5 anmSwapDuring tables (the 4 *_LAST files), the
+    9 anmRestore rows, and the D_800F4806 live-DMS selector writes.
+10. THE npcSetState BLOCK: the per-driver NPC SetState summary (161
+    rows / 30 drivers), each driver's rows == its NPC charaStates
+    content, NURSE1's 6 rows == the runtime table's known reach, and
+    the raw SetState conservation (the 53 table fns' sites == 323
+    charaStates rows).  Plus the extractor reproducibility check: a
+    fresh run regenerates driver_semantics.json byte-identically.
 
 Usage: python3 -I driver_semantics_test.py
-       The decomp root: $SH1_DECOMP or /home/z/my-project/repos/silent-
-       hill-decomp.  The rip root: $SH1_ASSETS or /home/z/my-project/
+       The decomp root: $SH1_DECOMP or /home/z/my-project/
+       silent-hill-decomp (the old repos/ path as a fallback).  The rip
+       root: $SH1_ASSETS or /home/z/my-project/
        sh1_assets.  The room GLB for check 5: the first of out/glbs_all/
        ERFBFC.glb, glbs_all/ERFBFC.glb, $NURSE1E2E/ERFBFC.glb,
        /home/z/my-project/nurse1e2e/ERFBFC.glb — absent => the check
@@ -66,8 +97,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, "tools"))
 
-DEC = os.environ.get(
-    "SH1_DECOMP", "/home/z/my-project/repos/silent-hill-decomp")
+DEC = os.environ.get("SH1_DECOMP", "")
+if not DEC:
+    # W134-A7: the decomp root moved to /home/z/my-project/silent-
+    # hill-decomp (the old repos/ path stays as a fallback)
+    for _cand in ("/home/z/my-project/silent-hill-decomp",
+                  "/home/z/my-project/repos/silent-hill-decomp"):
+        if os.path.isdir(_cand):
+            DEC = _cand
+            break
 RIP = os.environ.get(
     "SH1_ASSETS", "/home/z/my-project/sh1_assets")
 SEM = os.path.join(REPO, "tools", "driver_semantics.json")
@@ -85,51 +123,56 @@ NURSE1_NEXT2 = [4665, 4683]
 # (c) THE CENSUS — the decomp sweep's own output, frozen (44 rows):
 # dms, WithAudio msgs, plain msgs, audioCmds (unique array entries),
 # sfxCalls, charaStates, spawns, waits, gaps
+# W157: the sfxCalls column gained the Sd_SfxStop + NULL/Mono/NoDist
+# WithFlagsPlay rows (func_800E3EF4 et al) — see sfx_driver_rows_test.py.
 CENSUS = [
-    ('AMUSE1', 9, 0, 24, 3, 9, 2, 0, 0),
-    ('AMUSE2', 8, 0, 34, 2, 12, 4, 1, 0),
-    ('AMUSE2B', 9, 0, 34, 1, 8, 1, 0, 0),
-    ('AQRM', 5, 0, 8, 3, 5, 1, 3, 0),
-    ('AQSH1', 17, 0, 84, 1, 8, 1, 5, 0),
-    ('CAFE', 14, 1, 44, 3, 11, 3, 4, 0),
+    ('AMUSE1', 9, 0, 24, 7, 9, 2, 0, 0),
+    ('AMUSE2', 8, 0, 34, 8, 12, 4, 1, 0),
+    ('AMUSE2B', 9, 0, 34, 2, 8, 1, 0, 0),
+    ('AQRM', 5, 0, 8, 4, 8, 1, 3, 0),      # W134-A7: +3 Cybil rows
+    ('AQSH1', 17, 0, 84, 1, 13, 1, 5, 0),   # W134-A7: +5 Cybil rows
+    ('CAFE', 14, 1, 44, 3, 20, 3, 4, 0),    # W134-A7: +9 Cybil rows
     ('CAFE2', 2, 0, 2, 2, 4, 0, 2, 0),
-    ('CHRC', 12, 0, 20, 1, 3, 2, 9, 0),
+    ('CHRC', 12, 0, 20, 1, 8, 2, 9, 0),     # W134-A7: +5 Dahlia rows
     ('DRIVR', 0, 0, 0, 0, 2, 0, 2, 0),
     ('DWSTWY', 0, 0, 0, 0, 1, 1, 0, 0),
-    ('ENDAA', 0, 0, 0, 1, 11, 0, 0, 0),
-    ('ENDAB', 0, 0, 0, 0, 7, 0, 0, 0),
-    ('ENDBA', 0, 0, 0, 0, 2, 0, 0, 0),
-    ('ENDBB', 0, 0, 0, 0, 2, 0, 0, 0),
-    ('ENDC', 1, 0, 2, 0, 5, 0, 1, 0),
+    ('ENDAA', 0, 0, 0, 8, 11, 0, 0, 0),
+    ('ENDAB', 0, 0, 0, 2, 7, 0, 0, 0),
+    ('ENDBA', 0, 0, 0, 3, 2, 0, 0, 0),
+    ('ENDBB', 0, 0, 0, 3, 2, 0, 0, 0),
+    ('ENDC', 1, 0, 2, 3, 5, 0, 1, 0),
     ('GARAGE1', 4, 6, 16, 1, 7, 2, 0, 0),
     ('HALLWAY', 6, 0, 14, 1, 7, 5, 0, 0),
     ('HIDDEN1', 1, 0, 16, 0, 5, 8, 1, 0),
     ('HP1F03', 11, 0, 32, 0, 11, 1, 6, 0),
-    ('HSPTL2', 9, 0, 20, 1, 9, 2, 3, 0),
+    ('HSPTL2', 9, 0, 20, 2, 9, 2, 3, 0),
     ('HSPTL3', 12, 0, 32, 2, 6, 2, 5, 0),
     ('HSPTL4', 6, 0, 34, 1, 3, 2, 1, 0),
     ('HSPTL5', 8, 0, 32, 1, 11, 2, 1, 0),
-    ('HSPTL6', 8, 2, 24, 2, 6, 1, 4, 0),
+    ('HSPTL6', 8, 2, 24, 2, 10, 1, 4, 0),   # W134-A7: +4 Lisa rows
     ('KITCHEN1', 0, 0, 0, 2, 1, 2, 1, 0),
-    ('LAST12', 6, 0, 28, 2, 13, 0, 1, 0),
+    # W134-A7: the LAST12 row gained the Cybil prelude fn func_800E3F30
+    # (the master's case-1 EventFlag_449 branch — msgs 15/21/22/23, +4
+    # msgs/+10 audioCmds/+6 charaStates/+1 wait) alongside func_800E4714
+    ('LAST12', 10, 0, 38, 2, 19, 0, 2, 0),
     ('LAST3', 7, 0, 22, 1, 19, 0, 1, 0),
-    ('LAST4', 0, 0, 0, 3, 17, 0, 1, 0),
+    ('LAST4', 0, 0, 0, 7, 17, 0, 1, 0),
     ('LAST5', 9, 0, 16, 2, 5, 0, 0, 0),
     ('LOCKER', 0, 1, 0, 0, 2, 2, 3, 0),
     ('LOOKAR', 0, 0, 0, 0, 2, 3, 0, 0),
     ('NURSE1', 10, 0, 24, 4, 14, 12, 2, 0),
     ('NURSE2', 0, 0, 0, 4, 8, 2, 4, 0),
     ('OPEN', 0, 3, 0, 0, 2, 2, 3, 0),
-    ('PARK', 0, 1, 0, 3, 9, 4, 1, 0),
+    ('PARK', 0, 1, 0, 4, 9, 4, 1, 0),
     ('POOL1', 5, 0, 16, 1, 17, 5, 5, 0),
-    ('RSU', 4, 1, 4, 3, 6, 0, 1, 0),
+    ('RSU', 4, 1, 4, 5, 6, 0, 1, 0),
     ('SIP', 18, 0, 70, 1, 19, 5, 8, 0),
     ('SQSU', 2, 2, 2, 1, 2, 0, 3, 0),
-    ('UFO1', 1, 1, 2, 1, 0, 0, 2, 0),
-    ('UFO2', 1, 1, 2, 1, 0, 0, 2, 0),
-    ('UFO3', 1, 1, 2, 1, 0, 0, 2, 0),
-    ('UFO4', 1, 1, 2, 1, 0, 0, 2, 0),
-    ('UFO5', 1, 1, 2, 2, 0, 0, 3, 0),
+    ('UFO1', 1, 1, 2, 2, 0, 0, 3, 0),   # W137: +1 hand-counted wait (case 9)
+    ('UFO2', 1, 1, 2, 1, 0, 0, 3, 0),   # W137: +1 hand-counted wait (case 9)
+    ('UFO3', 1, 1, 2, 2, 0, 0, 3, 0),   # W137: +1 hand-counted wait (case 9)
+    ('UFO4', 1, 1, 2, 2, 0, 0, 3, 0),   # W137: +1 hand-counted wait (case 9)
+    ('UFO5', 1, 1, 2, 4, 0, 0, 3, 0),
 ]
 
 fails = []
@@ -359,7 +402,433 @@ def main():
     ok("44 DMS drivers in the corpus", len(drivers) == 44,
        "got %d" % len(drivers))
 
-    print("5. the embed — the pinned fields into the room GLB (BIN "
+    # ---------------- W134-A7: the master-chain + bools + spawns2 ----
+    print("5. W134-A7 — the master chain (the D_800F4805 ending "
+          "dispatch, A6 root cause 1)")
+    chain_drv = [k for k, e in drivers.items() if "chain" in e]
+    ok("the 9 ending-family drivers carry the chain field",
+       sorted(chain_drv) == sorted(["LAST12", "LAST3", "LAST4", "LAST5",
+                                   "ENDAA", "ENDAB", "ENDBA", "ENDBB",
+                                   "ENDC"]), "got %s" % chain_drv)
+    ch = drivers.get("LAST12", {}).get("chain") or {}
+    ok("the master is func_800E3390 (map7_s03_3.c:5256)",
+       ch.get("master") == "func_800E3390"
+       and "map7_s03_3.c:5256" in (ch.get("masterCite") or ""))
+    br = {(b.get("flag"), b.get("machine")): b
+          for b in ch.get("branches", [])}
+    b449 = br.get(("EventFlag_449", "func_800E3390"))
+    ok("the master's case-1 branch: EventFlag_449 ? func_800E3F30 : "
+       "func_800E4714 (map7_s03_3.c:5325-5333)",
+       b449 and b449.get("true") == "func_800E3F30"
+       and b449.get("false") == "func_800E4714"
+       and b449.get("state") == 1)
+    bvial = br.get(("EventFlag_M5S03_KaufmannHasMotorcycleVial",
+                    "func_800E3390"))
+    ok("the master's case-3 branch: vial ? func_800E514C : func_800E70F0 "
+       "(:5341-5348)",
+       bvial and bvial.get("true") == "func_800E514C"
+       and bvial.get("false") == "func_800E70F0"
+       and bvial.get("state") == 3)
+    ok("the func_800E3C48 branch: 449 ? func_800E787C : func_800E86BC "
+       "(:5569-5580)",
+       br.get(("EventFlag_449", "func_800E3C48"), {}).get("true")
+       == "func_800E787C"
+       and br.get(("EventFlag_449", "func_800E3C48"), {}).get("false")
+       == "func_800E86BC")
+    lb = {}
+    for b in ch.get("loadBranches", []):
+        lb.setdefault((b.get("fn"), b.get("state"), b.get("flag")),
+                      []).append(b)
+    lbm = lb.get(("func_800E3390", 8,
+                  "EventFlag_M5S03_KaufmannHasMotorcycleVial"), [])
+    ok("the master case-8 loads: LAST3+LAST4 (vial) vs LAST5 (no-vial) "
+       "(:5390/:5398/:5435 — two load pairs)",
+       {b.get("trueLoad") for b in lbm} ==
+       {"FILE_ANIM_LAST3_DMS", "FILE_ANIM_LAST4_DMS"}
+       and all(b.get("falseLoad") == "FILE_ANIM_LAST5_DMS" for b in lbm)
+       and len(lbm) == 2)
+    lb29 = lb.get(("func_800E4714", 29,
+                   "EventFlag_M5S03_KaufmannHasMotorcycleVial"), [])
+    ok("the LAST12 case-29 load: LAST3 vs LAST5 (:6084/:6089)",
+       len(lb29) == 1
+       and lb29[0].get("trueLoad") == "FILE_ANIM_LAST3_DMS"
+       and lb29[0].get("falseLoad") == "FILE_ANIM_LAST5_DMS")
+    lb38 = lb.get(("func_800E62CC", 38, "EventFlag_449"), [])
+    ok("the E62CC case-38 load: ENDAA vs ENDBA by flag 449 "
+       "(:6899/:6903)",
+       len(lb38) == 1
+       and lb38[0].get("trueLoad") == "FILE_ANIM_ENDAA_DMS"
+       and lb38[0].get("falseLoad") == "FILE_ANIM_ENDBA_DMS")
+    lb11 = lb.get(("func_800E7380", 11, "EventFlag_449"), [])
+    ok("the ENDC load is 449-only (func_800E7380 case 11, :7179)",
+       len(lb11) == 1
+       and lb11[0].get("trueLoad") == "FILE_ANIM_ENDC_DMS"
+       and "false" not in lb11[0])
+    ok("the master's LAST12 load (:5307) + the 4 dispatcher machines "
+       "(3B6C/3C48/3D18/3E84) with their MAP_EVENTS rows",
+       any(d.get("file") == "FILE_ANIM_LAST12_DMS"
+           and "map7_s03_3.c:5307" in d.get("cite", "")
+           for d in ch.get("dmsLoads", []))
+       and [m["fn"] for m in ch.get("machines", [])] ==
+           ["func_800E3390", "func_800E3B6C", "func_800E3C48",
+            "func_800E3D18", "func_800E3E84"]
+       and all(m.get("event") for m in ch.get("machines", [])))
+    ok("the skip law: Pad skip -> D_800F4805 = 5 (:5263)",
+       len(ch.get("skip", [])) == 1
+       and "Pad_ButtonClickedBind" in ch["skip"][0]["guard"]
+       and ch["skip"][0]["write"] == "= 5")
+    ok("the master's own flow writes (machineSets): case-8 = NO_VALUE "
+       "(:5480) + default = 0 (:5520) + case-0 ++ (:5322)",
+       {(r["machine"], r["step"], r["write"]) for r in
+        ch.get("machineSets", [])} >=
+       {("func_800E3390", 8, "= NO_VALUE"),
+        ("func_800E3390", -1, "= 0"),
+        ("func_800E3390", 0, "++"),
+        ("func_800E3390", 1, "++")})
+    ok("the live-DMS selector writes (dmsIndexWrites): master case 0 "
+       "= 0 (:5311), case 8 = 1 (:5402/:5441)",
+       [(r["step"], r["value"]) for r in
+        ch.get("dmsIndexWrites", [])] ==
+       [(0, 0), (8, 1), (8, 1)])
+    # the Cybil prelude's own row (A6 E3)
+    l12 = drivers.get("LAST12", {})
+    prelude = [m for m in l12.get("msgs", [])
+               if m.get("fn") == "func_800E3F30"]
+    ok("the Cybil prelude func_800E3F30's own row: msgs 15/21/22/23 + "
+       "the D_800EDA04 white-noise overlay",
+       [m["msgIdx"] for m in prelude] == [15, 21, 22, 23]
+       and [(r["step"], r["value"]) for r in l12.get("fxFlags", [])]
+       == [(-2, 0), (0, 0), (15, 1)])
+
+    print("6. W134-A7 — the dispatch field (PARK's 4 events, A1 D-2a)")
+    bad = []
+    ng = 0
+    for base, e in drivers.items():
+        for g in e.get("fnGroups", []):
+            ng += 1
+            if g.get("dispatch") not in ("event", "sequential",
+                                          "unattributed") \
+                    or not g.get("dispatchCite"):
+                bad.append("%s:%s" % (base, g.get("fn")))
+    ok("all %d fnGroups carry dispatch + dispatchCite" % ng, not bad,
+       "; ".join(bad[:5]))
+    park = [g.get("dispatch") for g in
+            drivers.get("PARK", {}).get("fnGroups", [])]
+    ok("PARK's 4 fns are 4 separate map events (event dispatch — the "
+       "interleaved Cybil fight the linear walk erased)",
+       park == ["event", "event", "event", "event"], "got %s" % park)
+    l5 = [g.get("dispatch") for g in
+           drivers.get("LAST5", {}).get("fnGroups", [])]
+    ok("LAST5's 2 fns are sequential (the master/dispatcher chain)",
+       l5 == ["sequential", "sequential"], "got %s" % l5)
+    l12g = [g.get("dispatch") for g in l12.get("fnGroups", [])]
+    ok("LAST12's 2 fns (prelude + god-birth) are sequential",
+       l12g == ["sequential", "sequential"], "got %s" % l12g)
+
+    print("7. W134-A7 — the per-step clamp/autoAdvance bools (A2 D2, "
+          "the LAST5 10-20 s fast)")
+    # the RAW per-site re-walk: every Event_CutsceneTimerAdvance site in
+    # the corpus, args split at top-level commas, the two bools + the
+    # three Q12 literals compared verbatim against the JSON row keyed
+    # by the cite (file:line).  The header carries exactly TWO bools
+    # (clampToEnd, autoAdvance — Event_CutsceneTimerAdvance.h:17-43;
+    # the startTime clamp-up is the unconditional early return).
+    TIMER = re.compile(r"Event_CutsceneTimerAdvance\(\s*([^;]*?)\)\s*;")
+
+    def split_args(s):
+        out, depth, cur = [], 0, ""
+        for ch in s:
+            if ch in "([":
+                depth += 1
+            elif ch in ")]":
+                depth -= 1
+            if ch == "," and depth == 0:
+                out.append(cur.strip())
+                cur = ""
+            else:
+                cur += ch
+        if cur.strip():
+            out.append(cur.strip())
+        return out
+
+    jr = {}
+    for base, e in drivers.items():
+        for r in e.get("timerSteps", []):
+            mm = re.match(r"(src/maps/[\w/]+\.c):(\d+)", r["cite"])
+            if mm:
+                jr[(mm.group(1), int(mm.group(2)))] = r
+    sites = 0
+    mism = []
+    if os.path.isdir(DEC):
+        for root, _dirs, files in os.walk(os.path.join(DEC, "src",
+                                                       "maps")):
+            for f in sorted(files):
+                if not f.endswith(".c"):
+                    continue
+                p = os.path.join(root, f)
+                relf = os.path.relpath(p, DEC)
+                for i, ln in enumerate(open(p, errors="replace")
+                                       .read().splitlines()):
+                    m = TIMER.search(ln)
+                    if not m:
+                        continue
+                    sites += 1
+                    r = jr.get((relf, i + 1))
+                    if r is None:
+                        mism.append("%s:%d no row" % (relf, i + 1))
+                        continue
+                    args = split_args(m.group(1))
+                    if len(args) != 6:
+                        mism.append("%s:%d arg split" % (relf, i + 1))
+                        continue
+                    errs = []
+                    for pos, jf in ((1, r["rateF"]), (2, r["fromF"]),
+                                    (3, r["capF"])):
+                        qm = re.match(r"^Q12\(\s*([-\d.]+)f?\s*\)$",
+                                      args[pos])
+                        if qm and jf is not None \
+                                and abs(jf - float(qm.group(1))) > 1e-6:
+                            errs.append("arg%d" % pos)
+                    if r["clampToEnd"] != (args[4] == "true"):
+                        errs.append("clamp")
+                    if r["autoAdvance"] != (args[5] == "true"):
+                        errs.append("auto")
+                    if errs:
+                        mism.append("%s:%d %s" % (relf, i + 1,
+                                                  ",".join(errs)))
+    ok("the full per-site law: %d decomp sites == %d timerSteps rows, "
+       "bools + literals VERBATIM (0 mismatches)"
+       % (sites, len(jr)),
+       sites == 324 and len(jr) == 343 and not mism,
+       "; ".join(mism[:5]))
+    l5t = [r for r in drivers.get("LAST5", {}).get("timerSteps", [])
+           if r.get("fn") == "func_800E70F0"]
+    ok("LAST5's own rows verbatim: case 3 2->33 clamp-only, case 5 "
+       "2->41 clamp+auto, case 6 42->68 clamp+auto (the conversation "
+       "timeline)",
+       [(r["step"], r["fromF"], r["capF"], r["clampToEnd"],
+         r["autoAdvance"]) for r in l5t]
+       == [(3, 2.0, 33.0, True, False), (5, 2.0, 41.0, True, True),
+           (6, 42.0, 68.0, True, True)])
+    nbool = sum(1 for r in jr.values()
+                if r["clampToEnd"] is False or r["autoAdvance"] is False)
+    ok("%d of %d rows carry a non-default bool (clamp=false or "
+       "auto=false — the port's blanket default is the D2 divergence)"
+       % (nbool, len(jr)), nbool == 190, "got %d" % nbool)
+
+    print("8. W134-A7 — the spawns2 model-load family (A6 root cause "
+          "2, the Incubator model)")
+    HELPS = ("func_800E9260", "func_800E9444", "func_800E94C0",
+             "func_800E94F4", "func_800E9490")
+    jsites = set()
+    for base, e in drivers.items():
+        for r in e.get("spawns2", []):
+            mm = re.match(r"(src/maps/[\w/]+\.c):(\d+)", r["cite"])
+            if mm:
+                jsites.add((mm.group(1), int(mm.group(2))))
+        c = e.get("chain")
+        if c:
+            for r in c.get("spawns2", []):
+                mm = re.match(r"(src/maps/[\w/]+\.c):(\d+)",
+                              r["cite"])
+                if mm:
+                    jsites.add((mm.group(1), int(mm.group(2))))
+    hsites = []
+    if os.path.isdir(DEC):
+        for root, _dirs, files in os.walk(os.path.join(DEC, "src",
+                                                       "maps")):
+            for f in sorted(files):
+                if not f.endswith(".c"):
+                    continue
+                p = os.path.join(root, f)
+                relf = os.path.relpath(p, DEC)
+                for i, ln in enumerate(open(p, errors="replace")
+                                       .read().splitlines()):
+                    for h in HELPS:
+                        if h + "(" in ln and ("void %s(" % h) not in ln:
+                            hsites.append((relf, i + 1))
+    # the 4 calls INSIDE func_800E9260 itself (its own cases 4/5 wrap
+    # the swap/restore around the load — the modelLoad rows carry the
+    # animDataIdx) are not driver sites.
+    internal = {("src/maps/map7_s03/map7_s03_3.c", n)
+                for n in (8057, 8060, 8064, 8067)}
+    ok("the helper-site conservation: %d corpus call sites, %d in the "
+       "JSON (the only absent 4 are func_800E9260's own internals)"
+       % (len(hsites), len(jsites)),
+       set(hsites) - jsites == internal
+       and len(jsites) == len(hsites) - len(internal),
+       "missing: %s" % sorted(set(hsites) - jsites)[:5])
+    inc = [r for r in l12.get("spawns2", [])
+           if r.get("charaId") == "Chara_Incubator"]
+    ok("LAST12's own rows: the Incubator MODEL LOAD (func_800E9260, "
+       ":5913) + the GOD SLOT SPAWN func_800E9444(Chara_Incubator, "
+       "&NPC_CHARA(4)) (:6007)",
+       any(r["kind"] == "modelLoad" and r.get("animDataIdx") == 1
+           and "map7_s03_3.c:5913" in r["cite"] for r in inc)
+       and any(r["kind"] == "slotSpawn" and r.get("slot") == "NPC4"
+           and "map7_s03_3.c:6007" in r["cite"] for r in inc))
+    chs = drivers.get("LAST5", {}).get("chain", {}).get("spawns2", [])
+    ok("the chain's case-8 rows: modelLoad Incubator + slotSpawn NPC4 "
+       "+ Incubus/NPC2 + the despawn-ALL loop (:5447/:5453/:5409/:5415/"
+       ":5383)",
+       any(r["kind"] == "modelLoad"
+           and r.get("charaId") == "Chara_Incubator" for r in chs)
+       and any(r["kind"] == "slotSpawn" and r.get("slot") == "NPC4"
+               and r.get("charaId") == "Chara_Incubator" for r in chs)
+       and any(r["kind"] == "slotSpawn" and r.get("slot") == "NPC2"
+               and r.get("charaId") == "Chara_Incubus" for r in chs)
+       and any(r["kind"] == "slotDespawn" and r.get("slot") == "ALL"
+               for r in chs))
+    LASTFILES = {"FILE_ANIM_SBL_LAST_ANM", "FILE_ANIM_BAR_LAST_ANM",
+                 "FILE_ANIM_KAU_LAST_ANM", "FILE_ANIM_MAR_LAST_ANM"}
+    swap45 = [r for base, e in drivers.items()
+              for r in e.get("spawns2", [])
+              if r["kind"] == "modelLoad"
+              and r.get("animDataIdx") in (4, 5)]
+    ok("6 modelLoad animDataIdx 4/5 rows carry the anmSwapDuring table "
+       "(the 4 *_LAST files + the base restore — the A6 E12 remap)",
+       len(swap45) == 6
+       and all({t["file"] for t in r["anmSwapDuring"]["last"]}
+               == LASTFILES for r in swap45))
+    arest = [r for base, e in drivers.items()
+             for r in e.get("spawns2", [])
+             if r["kind"] == "anmRestore"]
+    chrest = [r for base, e in drivers.items()
+              for r in (e.get("chain") or {}).get("spawns2", [])
+              if r["kind"] == "anmRestore"]
+    ok("the anmRestore rows carry the base restore table (the master "
+       "case-0 func_800E94F4 :5317 — 1 chain site x the 9 ending rows)",
+       not arest
+       and len(chrest) == 9
+       and all("map7_s03_3.c:5317" in r["cite"] for r in chrest)
+       and all({t["file"] for t in r["targetFiles"]}
+               == {"FILE_ANIM_SBL2_ANM", "FILE_ANIM_BAR_ANM",
+                   "FILE_ANIM_KAU2_ANM", "FILE_ANIM_MAR_ANM"}
+               for r in chrest))
+    dmsw = sum(len(e.get("dmsIndexWrites", []))
+               for e in drivers.values())
+    chdi = len(drivers.get("LAST12", {}).get("chain", {}) .get(
+        "dmsIndexWrites", []) or [])
+    ok("the D_800F4806 live-DMS selector: 13 driver rows + 3 chain "
+       "rows == the 16 decomp sites",
+       dmsw == 13 and chdi == 3,
+       "got %d+%d" % (dmsw, chdi))
+
+    print("9. W134-A7 — the npcSetState block (A3 RC-5, the runtime "
+          "table source)")
+    ns = sem.get("npcSetState") or {}
+    ok("the block exists (law + drivers)",
+       bool(ns.get("law")) and isinstance(ns.get("drivers"), dict)
+       and sem["counts"].get("npcSetStateDrivers") == 30
+       and sem["counts"].get("npcSetStateRows") == 161)
+    bad = []
+    for base, blk in ns.get("drivers", {}).items():
+        npc_rows = [c for c in drivers.get(base, {}).get("charaStates", [])
+                    if str(c.get("target", "")).startswith("NPC")]
+        if blk.get("count") != len(npc_rows):
+            bad.append("%s: %d vs %d" % (base, blk.get("count"),
+                                         len(npc_rows)))
+        elif {(r["step"], r["target"], r["state"]) for r in
+              blk.get("rows", [])} != {(r["step"], r["target"],
+                                        r["state"]) for r in npc_rows}:
+            bad.append("%s: content" % base)
+    ok("every driver's block rows == its NPC charaStates rows (content)",
+       not bad, "; ".join(bad[:5]))
+    n1 = ns.get("drivers", {}).get("NURSE1", {})
+    ok("NURSE1's rows == the runtime's known table (Lisa NPC0 5/17/18 "
+       "@ steps 8/11/17, both twins — k_dmsNpcSetStateFiles' own "
+       "2-driver reach today)",
+       n1.get("count") == 6
+       and [(r["step"], r["target"], r["state"], r["fn"])
+           for r in n1.get("rows", [])] ==
+       [(8, "NPC0", 5, "func_800D725C"),
+        (11, "NPC0", 17, "func_800D725C"),
+        (17, "NPC0", 18, "func_800D725C"),
+        (8, "NPC0", 5, "func_800DA248"),
+        (11, "NPC0", 17, "func_800DA248"),
+        (17, "NPC0", 18, "func_800DA248")])
+    cyb = ns.get("drivers", {}).get("CAFE", {})
+    ok("CAFE's 10 Cybil NPC0 rows present (the cybilChara alias "
+       "widening — A3 RC-5's own gap; 9 of them were invisible to the "
+       "old sweep)",
+       cyb.get("count") == 10
+       and all(r["target"] == "NPC0" for r in cyb.get("rows", [])))
+    # the SetState conservation: the raw corpus walk over the table's
+    # driver fns == the JSON's charaStates total (323 — the A1 census's
+    # "335" counted a wider fn universe; the per-fn conservation is
+    # the ground truth the extractor enforces).
+    ss_tot = 0
+    if os.path.isdir(DEC):
+        SS = re.compile(r"Event_CharaAnimCmdExecute\(\s*"
+                        r"CharaAnimCmd_SetState\s*,")
+        walked = set()
+        for key, rows in cut["overlays"].items():
+            for row in rows:
+                dspec = row.get("driver") or ""
+                last_file = None
+                for part in re.split(r"\s*\+\s*", dspec):
+                    part = part.strip()
+                    if ":" in part:
+                        last_file, fn = part.split(":", 1)
+                    else:
+                        fn = part
+                    wk = (key, last_file, fn)
+                    if wk in walked:
+                        continue
+                    walked.add(wk)
+                    srcf = os.path.join(DEC, "src", "maps",
+                                        key.lower(), last_file)
+                    if not os.path.isfile(srcf):
+                        continue
+                    text = open(srcf, errors="replace").read()
+                    pat = re.compile(
+                        r"^void\s+%s\s*\(" % re.escape(fn))
+                    lines = text.splitlines()
+                    for i, ln in enumerate(lines):
+                        if pat.match(ln):
+                            depth, started, cnt = 0, False, 0
+                            for j in range(i, len(lines)):
+                                for ch in lines[j]:
+                                    if ch == "{":
+                                        depth += 1
+                                        started = True
+                                    elif ch == "}":
+                                        depth -= 1
+                                if started:
+                                    cnt += lines[j].count(
+                                        "Event_CharaAnimCmdExecute("
+                                        "CharaAnimCmd_SetState")
+                                if started and depth <= 0 and j > i:
+                                    break
+                            ss_tot += cnt
+                            break
+    st_tot = sum(len(e["charaStates"]) for e in drivers.values())
+    ok("the SetState conservation: the raw walk of the 53 table fns "
+       "== the charaStates rows (%d)" % st_tot,
+       ss_tot == st_tot == 323, "raw %d vs json %d" % (ss_tot, st_tot))
+
+    print("10. W134-A7 — the extractor reproducibility (byte-stable "
+          "re-run)")
+    gen = os.path.join(REPO, "tools", "gen_driver_semantics.py")
+    if os.path.isfile(gen) and os.path.isdir(DEC) and os.path.isdir(RIP):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "ds.json")
+            r = subprocess.run(
+                [sys.executable, gen, "--decomp", DEC,
+                 "--rip-root", RIP, "--out", out],
+                capture_output=True, text=True)
+            same = (r.returncode == 0 and os.path.isfile(out)
+                    and open(out, "rb").read()
+                    == open(SEM, "rb").read())
+            ok("gen_driver_semantics.py regenerates driver_semantics.json "
+               "byte-identically (idempotent, no decomp drift)", same,
+               r.stderr[-200:] if r.returncode else "")
+    else:
+        print("  SKIP (the decomp/rip roots absent)")
+
+    print("11. the embed — the pinned fields into the room GLB (BIN "
           "byte-identity + idempotence)")
     src_glb = find_room_glb()
     if not src_glb:
