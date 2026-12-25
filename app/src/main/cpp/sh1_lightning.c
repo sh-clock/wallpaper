@@ -2185,6 +2185,10 @@ static void ln_world_draw_flat(LnWorld *w) {
  * (loop 1 only — the engine's promotion loop has no D9114 call), the
  * timer tail, the draw. Shared by D917C's two loops. */
 static void ln_world_one(LnWorld *w, int decay) {
+    /* W167/F1: the update's return descriptor (D9DF8's ret) — NULL only
+     * on the case-1 re-arm tick; D917C's draw gate (:1898) is
+     * ptr1 != NULL && field_48 != NULL, never a field_4 re-check */
+    int retNull = 0;
     if (w->updateMode == 0) {
         /* func_800D9DF8 (:2252-2323): case 0 the fall, case 1 the
          * post-landing re-arm (field_C = 0, timer 5 s, field_44 =
@@ -2196,13 +2200,16 @@ static void ln_world_one(LnWorld *w, int decay) {
             if (w->pos[1] > LN_Q12(5.0f)) {
                 w->active = 0;
                 w->pending = 0;
-                return;
-            }
-            /* the floor landing (Collision_SurfaceGet -> the flat
-             * y=0 model): vy = floor, field_48 = NULL (the draw
-             * kill — D9C20's case 0 restores it next tick), the 5 s
-             * timer, substate 1 */
-            if (0 < w->pos[1]) {
+                /* W167/F1: no early return — the engine's kill tick
+                 * still walks the node (D9DF8:2305) and D917C still
+                 * draws the last sprite + runs the D9114 decay (the
+                 * draw gate never re-checks field_4); the slot is
+                 * skipped only from the NEXT tick */
+            } else if (0 < w->pos[1]) {
+                /* the floor landing (Collision_SurfaceGet -> the flat
+                 * y=0 model): vy = floor, field_48 = NULL (the draw
+                 * kill — D9C20's case 0 restores it next tick), the 5 s
+                 * timer, substate 1 */
                 w->pos[1] = 0;
                 w->drawMode = -1;         /* field_48 = NULL */
                 w->timer = LN_Q12(5.0f);
@@ -2211,11 +2218,15 @@ static void ln_world_one(LnWorld *w, int decay) {
                  * :2287-2291) — the documented open item */
             }
         } else {
-            /* D9DF8 case 1 (:2303-2310) */
+            /* D9DF8 case 1 (:2313-2318) — the re-arm: ret stays NULL
+             * (:2261) — no D88E8 walk this tick, so D917C's ptr1 ==
+             * NULL gate skips BOTH the draw and the node walk (the
+             * only ret == NULL tick) */
             w->substate = 0;
             w->timer = LN_Q12(5.0f);
             w->updateMode = 1;            /* field_44 = func_800D9C20 */
             w->sizeScale *= 2;            /* field_14 *= 2 */
+            retNull = 1;
         }
     } else {
         /* func_800D9C20 (:2192-2250) */
@@ -2268,7 +2279,11 @@ static void ln_world_one(LnWorld *w, int decay) {
     if (decay) ln_world_decay(w);   /* func_800D9114 — loop 1 only */
     w->timer -= g_lnDt;             /* the update's own tail (D9C20:2248) */
 
-    if (w->active == 0) return;
+    /* W167/F1: D917C:1898's gate carried verbatim — ptr1 != NULL (the
+     * re-arm's ret) && field_48 != NULL (drawMode); the engine never
+     * re-checks field_4, so the kill ticks (D9DF8 case 0's vy > 5,
+     * D9C20 case 2's timer kill) still draw + walk their last sprite */
+    if (retNull) return;
     if (w->drawMode == 0)      ln_world_draw_rot(w);
     else if (w->drawMode == 1) ln_world_draw_flat(w);
     else {
