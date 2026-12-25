@@ -121,6 +121,8 @@ HU02FF.glb
 HUFF00.glb
 HUFF01.glb
 HUFF02.glb
+ICU.glb
+KAU.glb
 LISA.glb
 MAR.glb
 SCFC00.glb
