@@ -2276,26 +2276,32 @@ static void ln_world_one(LnWorld *w, int decay) {
         }
     }
 
-    if (decay) ln_world_decay(w);   /* func_800D9114 — loop 1 only */
     w->timer -= g_lnDt;             /* the update's own tail (D9C20:2248) */
 
     /* W167/F1: D917C:1898's gate carried verbatim — ptr1 != NULL (the
      * re-arm's ret) && field_48 != NULL (drawMode); the engine never
      * re-checks field_4, so the kill ticks (D9DF8 case 0's vy > 5,
      * D9C20 case 2's timer kill) still draw + walk their last sprite */
-    if (retNull) return;
-    if (w->drawMode == 0)      ln_world_draw_rot(w);
-    else if (w->drawMode == 1) ln_world_draw_flat(w);
-    else {
-        /* drawMode == -1 (the landed hold, field_48 = NULL): the engine's
-         * UPDATE still walks the node chain each tick (D9DF8's D88E8 at
-         * :2305-2310) — the sprite stays invisible but its texture cycle
-         * keeps moving; the port runs the same walk so the re-shown
-         * sprite's cycle position matches the engine's. */
-        LnWalk hold = { w->node, w->countdown, w->isB };
-        (void)ln_node_walk(&hold, g_lnDt);
-        w->node = hold.node; w->countdown = hold.countdown;
+    if (!retNull) {
+        if (w->drawMode == 0)      ln_world_draw_rot(w);
+        else if (w->drawMode == 1) ln_world_draw_flat(w);
+        else {
+            /* drawMode == -1 (the landed hold, field_48 = NULL): the engine's
+             * UPDATE still walks the node chain each tick (D9DF8's D88E8 at
+             * :2305-2310) — the sprite stays invisible but its texture cycle
+             * keeps moving; the port runs the same walk so the re-shown
+             * sprite's cycle position matches the engine's. */
+            LnWalk hold = { w->node, w->countdown, w->isB };
+            (void)ln_node_walk(&hold, g_lnDt);
+            w->node = hold.node; w->countdown = hold.countdown;
+        }
     }
+    /* W167/order: D9114 runs AFTER the draw (D917C:1910 follows the
+     * :1898-1901 draw call) and unconditionally per loop-1 slot — the
+     * re-arm tick (ret == NULL, no draw) still decays. The old position
+     * (before the draw) painted every sprite one greyDecay step darker
+     * than the engine. */
+    if (decay) ln_world_decay(w);   /* func_800D9114 — loop 1 only */
 }
 
 /* func_800D917C (:1878-1943) — the 80-slot pool walk, VERBATIM shape:
