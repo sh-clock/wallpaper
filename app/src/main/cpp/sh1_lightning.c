@@ -703,8 +703,14 @@ static void ln_blit_sprite(int x0, int y0, int x1, int y1, int x2, int y2,
  * split, TR_i = dot(R_i, A - cam) >> 12, then the RTPS instruction
  * (sh1_gte.c — the engine's Vw_TransformAndProjectPoint,
  * vw_calc.c:196-231). Outputs CENTER-RELATIVE engine px (SXY2) + the Q8
- * depth (SZ3). Returns 0 when the depth collapses to 0 (the gate the
- * engine's flags&(1<<17) performs). The ctx's rt/camQ8 are the
+ * depth (SZ3). Returns 0 when the GTE's divide-overflow FLAG (bit 17)
+ * fires — UNRDivide(H, SZ3) sets it when SZ3*2 <= H (gte.cpp:416-420,
+ * lhs=H, rhs=SZ3) — the engine's near-plane cull, read through the
+ * projection helpers' flag output (func_800DBA08:3097-3106 gates BOTH
+ * endpoints on it; func_800DADE0:2764-2768 and func_800D8954:1645-1649
+ * gate the flat sprites on 0x20000; func_800D8D90:1794's quad gate is
+ * 0x60000 — the bit-18 half is SZ saturation, depth >= 256 m,
+ * unreachable in-room). The ctx's rt/camQ8 are the
  * renderer's ShGteView fields (gte_build_view's form: camQ8 =
  * (x, -y, -z)*256 of the world camera) — the fx pass fills them from
  * the live view. */
@@ -735,7 +741,10 @@ static int ln_project(const int32_t worldQ12[3], int32_t *sx, int32_t *sy,
     *sx = outXY[0];
     *sy = outXY[1];
     *sz = (int32_t)sz3;
-    return sz3 != 0;
+    /* the bit-17 law above: UNRDivide(H, SZ3) overflow ⟺ SZ3*2 <= H
+     * (u32 compare — sz3 is the PUSHED u16, H the u16 viewH; sz3=0
+     * fires it too, subsuming the old `sz3 != 0` gate) */
+    return !((unsigned)sz3 * 2u <= (unsigned)c->viewH);
 }
 
 /* the ctx's actor reads: the engine's NPC_CHARA(4).position (the god),
@@ -1729,7 +1738,7 @@ static void ln_static_draw_slot(LnStatic *p) {
         g_lnStaticAnchor[2] + p->pos[2],
     };
     int32_t sx, sy, sz;
-    if (!ln_project(world, &sx, &sy, &sz) || sz == 0) return;
+    if (!ln_project(world, &sx, &sy, &sz)) return;
 
     const LnTexDesc *desc =
         ln_node_walk((LnWalk *)&p->node, g_lnDt);
@@ -2148,7 +2157,7 @@ static void ln_world_draw_flat(LnWorld *w) {
         g_lnStaticAnchor[2] + w->pos[2],
     };
     int32_t sx, sy, sz;
-    if (!ln_project(world, &sx, &sy, &sz) || sz == 0) return;
+    if (!ln_project(world, &sx, &sy, &sz)) return;
     LnWalk walk = { w->node, w->countdown, w->isB };
     const LnTexDesc *desc = ln_node_walk(&walk, g_lnDt);
     w->node = walk.node; w->countdown = walk.countdown;
