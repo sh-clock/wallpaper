@@ -51,11 +51,14 @@
 # ============================================================================
 import argparse
 import json
+import logging
 import os
 import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+log = logging.getLogger("xa_stitch")
 
 SECTOR_SYNC = bytes([0x00]) + bytes([0xFF] * 10) + bytes([0x00])
 RAW_SECTOR_SIZE = 2352
@@ -347,7 +350,8 @@ def gate_battery(report, carved, voice_table_path, xa_dir):
                 failures.append(
                     "sfxId %d (%s %s) still decodes 0 sectors" % (
                         fx, l["xaFile"], l.get("speaker")))
-        print("voice rows decoding after stitch: %d/%d" % (n_ok, len(known)))
+        log.info("gate: voice rows decoding after stitch: %d/%d",
+                 n_ok, len(known))
     return failures
 
 
@@ -364,36 +368,49 @@ def main():
                     help="comma list to carve (default: all)")
     ap.add_argument("--voice-table",
                     default=os.path.join(HERE, "chara_voice_table.json"))
+    ap.add_argument("-v", "--verbose", action="count", default=0,
+                    help="log law (W155): -v = INFO milestones, -vv = "
+                         "DEBUG detail; default WARNING (quiet success)")
     args = ap.parse_args()
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose >= 2 else
+        (logging.INFO if args.verbose >= 1 else logging.WARNING),
+        format="%(levelname)s %(message)s")
     out = args.out or (args.xa_dir.rstrip("/\\") + "_stitched")
     names = set(args.names.split(",")) if args.names else None
     report, carved = stitch(args.xa_dir, args.filetable, out,
                            gate=args.gate, names=names,
                            voice_table=args.voice_table)
     for r in report["rips"]:
-        print("rip %-10s n=%-6d [%d..%d] prefix=%-5d tail=%-4d msf_ok=%s"
-              % (r["name"], r["n"], r["first_lba"], r["last_lba"],
-                 r["prefix_len"], r["tail_len"], r["msf_arithmetic_ok"]))
+        log.debug("rip %-10s n=%-6d [%d..%d] prefix=%-5d tail=%-4d msf_ok=%s",
+                  r["name"], r["n"], r["first_lba"], r["last_lba"],
+                  r["prefix_len"], r["tail_len"], r["msf_arithmetic_ok"])
     for g in report["gaps"]:
         if g.get("reconstructed"):
-            print("gap  %d reconstructed via %s->%s fragments" % (
-                g["gap_lba"], g["between"][0], g["between"][1]))
+            log.debug("gap %d reconstructed via %s->%s fragments",
+                      g["gap_lba"], g["between"][0], g["between"][1])
         else:
-            print("gap  %d ERROR %s" % (g.get("gap_lba", -1), g.get("error")))
+            log.error("gap %d ERROR %s", g.get("gap_lba", -1),
+                      g.get("error"))
+    n_written = 0
     for f in report["files"]:
-        print("file %-10s lba=%-6d law=%-6d present=%-6d missing=%-4d %s%s"
-              % (f["name"], f["lba"], f["lawSectors"], f["present"],
-                 f["missingCount"],
-                 "WROTE " + f.get("written", "") if f.get("written") else "",
-                 (" msfBad=%d" % f["msfMismatch"]) if f["msfMismatch"] else ""))
+        if f.get("written"):
+            n_written += 1
+        log.debug("file %-10s lba=%-6d law=%-6d present=%-6d missing=%-4d "
+                  "%s%s", f["name"], f["lba"], f["lawSectors"], f["present"],
+                  f["missingCount"],
+                  "WROTE " + f.get("written", "") if f.get("written") else "",
+                  (" msfBad=%d" % f["msfMismatch"]) if f["msfMismatch"] else "")
+    log.info("stitched: %d rip(s), %d file(s) carved -> %s",
+             len(report["rips"]), n_written, out)
     if args.gate:
         fails = gate_battery(report, carved, args.voice_table, args.xa_dir)
         if fails:
-            print("\n%d GATE FAILURES:" % len(fails))
+            log.error("%d GATE FAILURES:", len(fails))
             for f in fails[:40]:
-                print("  -", f)
+                log.error("  - %s", f)
             sys.exit(1)
-        print("\nGATE: ALL PASS")
+        log.info("GATE: ALL PASS")
 
 
 if __name__ == "__main__":

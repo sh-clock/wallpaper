@@ -102,6 +102,7 @@
 # ============================================================================
 
 import argparse
+import logging
 import re
 import io
 import json
@@ -113,6 +114,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ipd2gltf import (SCALE, TimFile, GltfBuilder, u8, s8, u16, s16, u32)
+
+log = logging.getLogger("ilm2gltf")
 
 # ---------------------------------------------------------------------------
 # The verbatim CHARA_FILE_INFOS rows (src/bodyprog/sys/chara_file_infos.c
@@ -230,8 +233,8 @@ def _roster_or_die(decomp_root=DECOMP_ROOT):
     try:
         return load_chara_roster(decomp_root)
     except (OSError, ValueError) as e:
-        print(f"WARNING: the decomp roster parse failed ({e}) — falling "
-              f"back to the fetched-4 dict", file=sys.stderr)
+        log.warning("the decomp roster parse failed (%s) — falling "
+                    "back to the fetched-4 dict", e)
         return dict(CHARA_FILE_INFOS)
 
 
@@ -1653,11 +1656,12 @@ def emit_chara(ilm_path, tim_path, anm_path, out_path, chara_name,
                 if lpath:
                     break
         if lpath is None:
-            print(f"LAST-SKIP {host_stem:8s}: the finale's "
-                  f"{lspec['anmFile']} (func_800E94C0, map7_s03_3.c:8111-"
-                  f"8117) is not staged beside the host ANM nor under the "
-                  f"search roots — the RC-1 fold does NOT fire on this GLB "
-                  f"(the finale would keep the DEFAULT set)")
+            log.warning("LAST-SKIP %s: the finale's %s (func_800E94C0, "
+                        "map7_s03_3.c:8111-8117) is not staged beside "
+                        "the host ANM nor under the search roots — the "
+                        "RC-1 fold does NOT fire on this GLB (the finale "
+                        "would keep the DEFAULT set)",
+                        host_stem, lspec['anmFile'])
         else:
             lbytes = open(lpath, "rb").read()
             lanm = AnmFile(lbytes)
@@ -2121,8 +2125,8 @@ def _load_chara_anim_infos():
         d = _j.load(open(path))
         CHARA_ANIM_INFOS = d.get("anims", {})
     except Exception as e:
-        print(f"[ilm2gltf] WARN: chara_anim_infos.json unreadable ({e}); "
-              "no standard animations[] emission")
+        log.warning("chara_anim_infos.json unreadable (%s); no standard "
+                    "animations[] emission", e)
         CHARA_ANIM_INFOS = {}
 
 def _quat_from_conjugated(m9):
@@ -2726,7 +2730,14 @@ def main():
     ap.add_argument("--decomp", default=DECOMP_ROOT,
                     help="silent-hill-decomp root (the live CHARA_FILE_"
                          "INFOS roster parse)")
+    ap.add_argument("-v", "--verbose", action="count", default=0,
+                    help="log law (W155): -v = INFO milestones, -vv = "
+                         "DEBUG detail; default WARNING (quiet success)")
     args = ap.parse_args()
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose >= 2 else
+        (logging.INFO if args.verbose >= 1 else logging.WARNING),
+        format="%(levelname)s %(message)s")
 
     roster = _roster_or_die(args.decomp)
     vtable = load_voice_table()
@@ -2782,11 +2793,11 @@ def main():
             # resolves and emit_chara would open a TIM as an ILM — the CI
             # glb-factory crash (run #875).  SKIP loudly, do not convert.
             if (info["modelFile"] or "").upper().endswith(".TIM"):
-                print(f"SKIP {name:16s} (modelFile {info['modelFile']} is a "
-                      f"TIM, not an ILM — the None/Padlock placeholder row "
-                      "class, chara_file_infos.c:9/:53; the engine loads "
-                      "these rows through the 1ST TIM overlay, never "
-                      "IlmFile)")
+                log.warning("SKIP %s (modelFile %s is a "
+                            "TIM, not an ILM — the None/Padlock placeholder row "
+                            "class, chara_file_infos.c:9/:53; the engine loads "
+                            "these rows through the 1ST TIM overlay, never "
+                            "IlmFile)", name, info['modelFile'])
                 continue
             ilm_p = _find(root, info["modelFile"] or "")
             # W110-C: the NO_VALUE-texture rows (DummyNurse/DummyDoctor —
@@ -2855,10 +2866,10 @@ def main():
                     # the charaId row still folds (the metadata law), the
                     # ANM payload is a LOUD skip — never a silent loss
                     fent["anm_missing"] = True
-                    print(f"FOLD-SKIP {aname:16s} on {stem} (its own ANM "
-                          f"{ainfo['animFile']} is not staged under {root} "
-                          "— the charaId row folds, the ANM payload does "
-                          "not)")
+                    log.warning("FOLD-SKIP %s on %s (its own ANM "
+                                "%s is not staged under %s "
+                                "— the charaId row folds, the ANM payload does "
+                                "not)", aname, stem, ainfo['animFile'], root)
                 fold.append(fent)
             out = os.path.join(args.outdir, stem + ".glb")
             r = emit_chara(ilm_p, tim_p, anm_p, out, name, args.model_idx,
@@ -2868,31 +2879,31 @@ def main():
             made.append(r)
             emitted_stems.append((stem, r.get("voices") or []))
             nv = sum(1 for v in r.get("voices", []) if v.get("payload"))
+            log.info("%s %s.glb: %d models, %d bones, %d kf, %d anims, "
+                     "%d/%d voices, %.1f KiB%s",
+                     name, stem, r['models'], r['bones'],
+                     r.get('keyframes') or 0,
+                     (r.get('standardAnimations') or 0)
+                     + sum((r.get('aliasAnimations') or {}).values()),
+                     nv, len(r.get('voices', [])), r.get('bytes', 0) / 1024.0,
+                     (f", lastFold {r['lastFold']['file']} "
+                      f"({r['lastFold']['animations']} clips)"
+                      if r.get("lastFold") else ""))
             foldnote = "".join(
                 f"+{f2['name']}({f2['info']['animFile']}"
                 f"{', same ANM' if f2.get('same_anm') else ''}"
                 f"{', ANM MISSING' if f2.get('anm_missing') else ''})"
                 for f2 in fold)
-            print(f"{name:16s} {stem}.glb: {r['models']} models "
-                  f"{r['bones']} bones {r['packs']} packs {r['vertices']} "
-                  f"verts {r['indices']} idx variants={r['variants']} "
-                  f"anmRaw={r.get('anmRawSize')}B kf={r.get('keyframes')} "
-                  f"anims={r.get('standardAnimations')}"
-                  f"+{r.get('aliasAnimations') or {}} "
-                  f"voices={nv}/{len(r.get('voices', []))}"
-                  + (f" mapAnims={r.get('mapAnimsEmbedded')}"
-                     f" mapClips={r.get('mapAnimClipsTotal')}"
-                     if r.get('mapAnimsEmbedded') else "")
-                  + (f"  [fold: {foldnote}]" if fold else "")
-                  + (f"  [last: {r['lastFold']['file']} "
-                     f"{r['lastFold']['animations']} clips "
-                     f"(runtimeOverride {r['lastFold']['chara']})]"
-                     if r.get("lastFold") else ""))
+            if foldnote:
+                log.debug("%s %s.glb fold: %s", name, stem, foldnote)
+            if r.get("mapAnimsEmbedded"):
+                log.debug("%s %s.glb map anims: %d clips",
+                          name, stem, r.get("mapAnimClipsTotal"))
         for s in skips:
             note = ("the trio is not staged under the input dir — the rip "
                     "does not carry " + str(s[1]))
-            print(f"SKIP {s[0]:16s} (no trio under {root}: ilm={s[1]} "
-                  f"tim={s[2]} anm={s[3]}) — {note}")
+            log.warning("SKIP %s (no trio under %s: ilm=%s tim=%s anm=%s) "
+                        "— %s", s[0], root, s[1], s[2], s[3], note)
         # W155: THE VOICE INDEX SIDECAR — <outdir>/voice_index.json, the
         # sfxId -> GLB-basename map the engine's lazy corpus scan consults
         # (only the required chara GLBs open at boot; the full sweep stays
@@ -2914,9 +2925,10 @@ def main():
             with open(vip, "w", encoding="utf-8") as f:
                 json.dump(doc, f, indent=1, sort_keys=True)
                 f.write("\n")
-            print(f"voice index: {vip} — {len(idx)} id(s) over "
-                  f"{len(emitted_stems)} GLB(s), {os.path.getsize(vip)} bytes "
-                  "(the W155 lazy-scan sidecar; the GLBs untouched)")
+            log.info("voice index: %s — %d id(s) over %d GLB(s), %d bytes "
+                     "(the W155 lazy-scan sidecar; the GLBs untouched)",
+                     vip, len(idx), len(emitted_stems),
+                     os.path.getsize(vip))
     else:
         if not (args.ilm and args.anm and args.out and args.chara):
             ap.error("--ilm --anm --out --chara required (or --all-chara) "
@@ -2942,6 +2954,10 @@ def main():
     if args.json_out:
         with open(args.json_out, "w") as f:
             json.dump(made, f, indent=1)
+    if made:
+        log.info("done: %d chara GLB(s) -> %s", len(made), args.outdir)
+    # the emission report stays on stdout (the tool's data product — the
+    # log law's inspection exception, W155)
     print(json.dumps([{k: v for k, v in m.items()
                        if k not in ("voices", "keyframes")} for m in made],
                      indent=1))
