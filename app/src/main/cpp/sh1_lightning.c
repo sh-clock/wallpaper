@@ -2357,6 +2357,22 @@ void sh1_lightning_ground_static(int on) {
  * (:7196-7220). step = the driver's g_SysWork.sysStateSteps[0] (the row
  * index; the D_800ED8B0 rows 6-11 carry the overlay). */
 void sh1_lightning_epilogue(int on, int step) {
+    /* W167/F3: the arm-site pool re-init — func_800D947C (the E7380
+     * case-5 arm, map7_s03_3.c:7136; body :1982-2008: all 80 slots'
+     * field_4/field_6 = 0 + the (64, 0, -64) anchor — the port's const
+     * — + D_800F3D8C = 0, unmodeled): a re-arm must not resume fallers
+     * frozen by a gate-down. The engine's arm runs once per case-5
+     * entry (the step machine moves off 5 the same tick); the port's
+     * driver re-calls this every tick for the E7380 tail feed (W148),
+     * so the clear rides the 0 -> 1 transition of the gate.
+     * func_800D7E50 (:7135) re-inits the noise-grid family (FS_BUFFER_25
+     * -> func_800D7D08) — the documented open item, no port state. */
+    if (on && !g_lnEpilogueStatic) {
+        for (int i = 0; i < 80; i++) {     /* func_800D947C's pool clear */
+            g_lnWorld[i].active = 0;
+            g_lnWorld[i].pending = 0;
+        }
+    }
     g_lnEpilogueStatic = (on != 0) ? 1 : 0;   /* D_800F4820 */
     g_lnEpilogueStep = step;
 }
