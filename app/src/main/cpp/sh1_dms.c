@@ -3963,9 +3963,10 @@ extern int  sh1_anm_npc_playback_end(const char *charaName);
  * chara instance's GLB re-bind: the FROM chara's instances render the
  * TO chara's model; NURSE1 case 19's Lisa -> BloodyLisa swap). */
 extern int  sh1_anm_npc_rebind(const char *from, const char *to);
-/* W122-A4: the dialogue XA fire/stop (sh1_audio.c — the unity order puts
- * sh1_audio.c before sh1_dms.c, so the externs resolve) */
-extern int  sh1_audio_dialogue_xa_fire(int sfxId);
+/* W122-A4: the dialogue XA stop (sh1_audio.c — the unity order puts
+ * sh1_audio.c before sh1_dms.c, so the externs resolve). W158: the XA
+ * FIRE enters sh1_audio.c through sh1_audio_sd_call now (the engine's
+ * SD_Call task switch — sem_fire_next, below). */
 /* W157: the driver SFX sinks (sh1_audio.c — the sh1_audio_sfx.h surface:
  * the SD_Call-rows' play + the Sd_SfxStop row's stop) */
 extern int  sh1_audio_sfx_play(int sfxId, int sdVol, int balance);
@@ -4069,7 +4070,14 @@ static int sem_audio_at(const Sh1DmsSemMsg *m, int idx) {
     if (idx < m->nAudio + m->nAdj) return m->adjacent[idx - m->nAudio];
     return -1;
 }
-/* the fire: one audioCmd per page-Finish (the engine's own law) */
+/* the fire: one audioCmd per page-Finish (the engine's own law,
+ * events_util.c:577 — SD_Call(audioCmds[*audioIdx])). W158: the cmd
+ * dispatches through the SD_Call TASK switch (sd_call.c:105-149), NOT
+ * straight to the XA fire — the array holds XA ids by design, but the
+ * READ-PAST words past its end are raw .data whose task bytes can
+ * select real arms (CHRC's cmd 1 -> the mono set; SIP's 3072 ->
+ * Sd_LastSfxStop, 768 -> Sd_SetupBgmMidiChannels; HALLWAY's 791/1861
+ * likewise) — the direct fire dropped every one. */
 static void sem_fire_next(Sh1DmsPlayer *p, const Sh1DmsSemMsg *m) {
     int id = sem_audio_at(m, p->semAudioIdx);
     if (id < 0) return;
@@ -4077,7 +4085,7 @@ static void sem_fire_next(Sh1DmsPlayer *p, const Sh1DmsSemMsg *m) {
         fprintf(stderr, "[cuttrace] the READ-PAST fire: audioCmds[%d] = %d "
                 "(the adjacent .data — the engine's own u8 cursor reads "
                 "past the array end)\n", p->semAudioIdx, id);
-    sh1_audio_dialogue_xa_fire(id);
+    sh1_audio_sd_call(id);
     p->semAudioIdx++;
 }
 /* W157: THE SFX ROW DISPATCH — the three engine forms the sfxCalls rows
