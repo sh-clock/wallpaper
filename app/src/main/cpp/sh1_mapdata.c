@@ -617,8 +617,13 @@ static void sh1x_mapdata_spawn_exec(Sh1x *sx) {
          * position, so every live slot places its actor (engine-fresh). */
         Sh1xSpawnInst *si = &md->spawnInst[md->nSpawnInst++];
         si->taken = 1;
-        si->slot = i;                 /* attackingNpcIdx (npc_main.c:142) —
-                                       * the savegame mapEnemyStates bit */
+        si->slot = cs->group * 16 + cs->slot;   /* attackingNpcIdx
+                                       * (npc_main.c:142) — the LINEAR index
+                                       * over the full charaSpawnInfos[2][16]
+                                       * table (curCharaSpawn = &[0][0] :74,
+                                       * the i++ walk :91; 16 = the row width,
+                                       * map.h:553), the savegame
+                                       * mapEnemyStates bit (npc_main.c:100) */
         si->charaId = cs->charaIdEffective;  /* :131-139 (resolved at
                                        * parse, the group fallback) */
         si->stateStep = cs->flags;    /* model.stateStep (npc_main.c:
