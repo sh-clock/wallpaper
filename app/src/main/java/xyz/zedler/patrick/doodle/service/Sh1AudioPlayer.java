@@ -307,7 +307,7 @@ final class Sh1AudioPlayer {
            * sLock — the exact stop. (Latent on the shipped corpus: the
            * 3 all-wd rooms are neighbor-only; a restage or BYOA GLB
            * with an all-rain bed hits it. The flip path re-enters HERE
-           * via applySettingsToEngine's scheduleBoot.) */
+           * via applySettingsToEngine's scheduleBedReassert.) */
           buildTracks(rain);
         }
         // W99-G (the KDT BGM consumer): the BGM arm — the SAME poll
@@ -328,15 +328,14 @@ final class Sh1AudioPlayer {
     });
   }
 
-  /**
-   * Build one MODE_STATIC AudioTrack per playable voice: constructed at
-   * the voice's OWN rate, PCM16 mono, the WAV payload written whole,
-   * setLoopPoints(loopStart, loopEnd, -1) while looping (FRAME indices
-   * — the smpl chunk's SPU loop points), the voice gain as the volume.
-   */
-  private static void buildTracks(boolean rain) {
-    List<AudioTrack> built = new ArrayList<>();
-    List<Float> builtGains = new ArrayList<>();  // W107: the parallel base gains
+  /** the row walk + the per-voice build — buildTracks' own body,
+   *  shared verbatim with the rain-flip bed re-assert
+   *  (scheduleBedReassert): the same playable law (bootPlay &&
+   *  (!weatherDependent || rain)), the same buildVoice, the same pool
+   *  cap. Returns false on failure (the partial built list is
+   *  released here). W182. */
+  private static boolean buildBedTracks(boolean rain, List<AudioTrack> built,
+      List<Float> builtGains) {
     try {
       int base = 0;   // the parse appends the rows' voices consecutively
       for (int row = 0; row < 16 && built.size() < MAX_TRACKS; row++) {
@@ -370,6 +369,21 @@ final class Sh1AudioPlayer {
       for (AudioTrack track : built) {
         track.release();
       }
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Build one MODE_STATIC AudioTrack per playable voice: constructed at
+   * the voice's OWN rate, PCM16 mono, the WAV payload written whole,
+   * setLoopPoints(loopStart, loopEnd, -1) while looping (FRAME indices
+   * — the smpl chunk's SPU loop points), the voice gain as the volume.
+   */
+  private static void buildTracks(boolean rain) {
+    List<AudioTrack> built = new ArrayList<>();
+    List<Float> builtGains = new ArrayList<>();  // W107: the parallel base gains
+    if (!buildBedTracks(rain, built, builtGains)) {
       return;
     }
     synchronized (sLock) {
@@ -386,6 +400,106 @@ final class Sh1AudioPlayer {
       Log.i(TAG, "build: " + built.size() + " AudioTrack(s) built paused"
           + " (muted=" + sMuted + ", active=" + sActive + ")");
     }
+  }
+
+  /**
+   * W182 (the rain-verdict flip): the BED-ONLY re-assert — the twin's
+   * own sh1_audio_bed_start law (sh1_audio.c:2858-2919: it re-keys ONLY
+   * the bed rows' voices with the caller's rain verdict and never
+   * touches the BGM clock or the cutscene timeline — the twin's runtime
+   * weather change, K_W in sh1_main.c:1536-1597 / the Android weather
+   * seam in sh1_android_glue.c:584-605, touches the audio state ONLY
+   * through this bed surface). The old flip path rode the FULL
+   * scheduleBoot against the RUNNING engine, whose scheduleBgm +
+   * scheduleXa re-arms hard-restarted the room's song from t=0
+   * (armBgmSong's stopBgmLocked + finishBgmFadeLocked + songBase = 0)
+   * and replayed every already-fired XA voiceline (the engine's fired
+   * latch, sh1_audio.c:5456-5462, is never cleared while the program is
+   * armed — a fresh XaArm polls the same still-fired rows). The engine
+   * itself was never restarted here — only the bed's rain verdict
+   * changed, so only the bed re-keys.
+   *
+   * @param prefs the caller's settings (the "Ambient sound" toggle)
+   * @param rain  the NEW rain verdict for the weatherDependent bed rows
+   */
+  static void scheduleBedReassert(SharedPreferences prefs, boolean rain) {
+    final int gen = sBootGen.get();  /* NO bump: the armed song's and the
+                                       armed XaArm's generations stay
+                                       valid (a bump would retire the
+                                       XaArm at xaPass's gen check) */
+    final boolean enabled = prefs.getBoolean(PREF.SH1_AUDIO, DEF.SH1_AUDIO);
+    sBootExecutor.execute(() -> {
+      try {
+        if (gen != sBootGen.get() || !Sh1Native.isRunning()) {
+          return;   /* a real boot (scheduleBoot bumps) / engine dying
+                       owns the surface */
+        }
+        if (!enabled) {
+          return;   /* the OFF class: the ON-flip re-arms through
+                       scheduleBoot, which re-asserts the bed with the
+                       CURRENT rain verdict */
+        }
+        /* the C's own bed re-assert — stop every old bed voice, start
+         * the new playable set (the g_csSup suppression applies inside,
+         * sh1_audio.c:2866-2867) */
+        int playable = Sh1Native.nativeAudioBedStart(rain);
+        /* the armed XA lines' tracks ride sTracks for the lifecycle but
+         * their owner is the arm — preserve them across the rebuild (a
+         * mid-line pause must resume on its OWN AudioTrack; a released
+         * track would kill every later fire — the old path's release-
+         * Locked collateral) */
+        List<AudioTrack> xaKeep = new ArrayList<>();
+        synchronized (sXaLock) {
+          if (sXa != null) {
+            for (XaLine line : sXa.lines) {
+              xaKeep.add(line.track);
+            }
+          }
+        }
+        List<AudioTrack> built = new ArrayList<>();
+        List<Float> builtGains = new ArrayList<>();
+        if (!buildBedTracks(rain, built, builtGains)) {
+          return;
+        }
+        /* v50 E-F2's own stop law scoped to the BED's tracks: the EMPTY
+         * build still stops the stale rain loops (the rain->dry flip on
+         * an all-weatherDependent room) */
+        List<AudioTrack> kept = new ArrayList<>();
+        List<Float> keptGains = new ArrayList<>();
+        synchronized (sLock) {
+          for (int i = 0; i < sTracks.size(); i++) {
+            AudioTrack t = sTracks.get(i);
+            if (xaKeep.contains(t)) {
+              kept.add(t);
+              if (i < sTrackGains.size()) {
+                keptGains.add(sTrackGains.get(i));
+              }
+            } else {
+              try {
+                t.pause();
+              } catch (IllegalStateException ignored) {
+              }
+              t.release();
+            }
+          }
+          sTracks.clear();
+          sTrackGains.clear();
+          sTracks.addAll(built);
+          sTrackGains.addAll(builtGains);
+          sTracks.addAll(kept);
+          sTrackGains.addAll(keptGains);
+        }
+        if (shouldPlay()) {
+          for (AudioTrack track : built) {
+            track.play();
+          }
+        }
+        Log.i(TAG, "bed re-assert: playable " + playable
+            + (rain ? " (rain)" : "") + " — the BGM/XA arms untouched");
+      } catch (Exception e) {
+        Log.e(TAG, "bed re-assert: failed", e);
+      }
+    });
   }
 
   /** one voice -> one AudioTrack (with its base gain recorded for the
