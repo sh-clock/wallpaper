@@ -90,7 +90,9 @@ int main(int argc, char **argv) {
      * verdict (the same call nativeAudioBedStart wraps) */
     sh1_audio_bed_start(0);
 
-    char st[128];
+    char st[192];   /* the desktop convention (sh1_main.c ast[192]); the
+                     * W16X-A embed tail pushed the worst case to 140
+                     * chars — 128 would cut any embed-tail assert */
     sh1_audio_status(st, (int)sizeof(st));
     printf("%s\n", st);
 

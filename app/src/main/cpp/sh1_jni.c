@@ -842,7 +842,14 @@ SH1_JNI_FN(nativeAudioMasterVolumeGet)(JNIEnv *env, jclass clz) {
 JNIEXPORT jstring JNICALL
 SH1_JNI_FN(nativeAudioStatus)(JNIEnv *env, jclass clz) {
     (void)clz;
-    char buf[128];
+    char buf[192];   /* the desktop convention — every sh1_main.c caller
+                      * is ast[192]/astat[192] (wallpaper sh1_main.c
+                      * :2044/:2211/:2682/:7038/:7065, PoC the same five):
+                      * the W16X-A embed tail pushed the worst case to 140
+                      * chars (a rawBank line with a 10-char VAB name is
+                      * 131) — 128 cut the ", embed SH1X-AMBIENT)" proof
+                      * string (sh1_audio.c:6159-6178, the four-player
+                      * contract's own observable, camtrack.html v1.4.16) */
     sh1_audio_status(buf, (int)sizeof(buf));
     return (*env)->NewStringUTF(env, buf);
 }
