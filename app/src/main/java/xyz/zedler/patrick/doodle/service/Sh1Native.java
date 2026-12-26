@@ -354,7 +354,7 @@ public final class Sh1Native {
      * owns the noteOn/noteOff wall-clock timing + the loop wrap) ---- */
 
     /** the BGMEV_* event kinds (sh1_bgm.c's own enum — the "type" field
-     *  of {@link #nativeBgmEvent(int)}'s double[6]) */
+     *  of {@link #nativeBgmEvent(int)}'s double[7]) */
     public static final int BGM_EV_NOTEON = 0;   /* carries the voices[] */
     public static final int BGM_EV_NOTEOFF = 1;
     public static final int BGM_EV_KEYOFF = 2;
@@ -383,11 +383,16 @@ public final class Sh1Native {
     public static native double[] nativeBgmLoopTimes();
 
     /**
-     * One event as {time, type, channel, note, vel, nVoices} — time is
-     * the ABSOLUTE second on the tempo timeline (the emitted field, the
-     * ripper's tick_time law), type one of the {@code BGM_EV_*}
-     * constants above. Null when index is out of range (the caller
-     * iterates 0 .. {@link #nativeBgmEventCount()}).
+     * One event as {time, type, channel, note, vel, nVoices, cc7} —
+     * time is the ABSOLUTE second on the tempo timeline (the emitted
+     * field, the ripper's tick_time law), type one of the
+     * {@code BGM_EV_*} constants above, cc7 the W137 stream-CC7 payload
+     * of a ctrl-0x07 event (-1 = not a CC7 event — the scheduler's own
+     * tracker consumes it at the event's fire moment, mirroring the
+     * engine's control_change case 0x7, smf_io.c:1548-1552; the C twin's
+     * bgm_fire BGMEV_OTHER branch, sh1_bgm.c:731-736). Null when
+     * index is out of range (the caller iterates
+     * 0 .. {@link #nativeBgmEventCount()}).
      */
     public static native double[] nativeBgmEvent(int index);
 
@@ -433,6 +438,19 @@ public final class Sh1Native {
      * the legacy all-channels form: every voice's factor stays 1).
      */
     public static native int[] nativeBgmLayerRow();
+
+    /**
+     * W137: the stream-CC7 law's own row — the 16-entry layerChannels
+     * row under the ROW gate (the row parsed without the flags still
+     * governs the unmanaged-channel stream CC7, sh1_bgm.c:455-459);
+     * EMPTY when the block carries no row at all (the legacy form:
+     * every stream factor stays 1). The scheduler's own per-channel CC7
+     * tracker (seeded 127 at the arm, written by the stream's
+     * ctrl-0x07 events at their fire moments) consumes it at the note
+     * key-on bake — the engine's volume_calc mvol_3 term
+     * (smf_io.c:310, consumed at key-on :1148).
+     */
+    public static native int[] nativeBgmLayerRowCh();
 
     /**
      * W109: the fresh-boot layerFlags as the 8 slot targets — entry s is

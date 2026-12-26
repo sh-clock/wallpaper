@@ -116,7 +116,7 @@ extern const char *sh1_bgm_kdt_name(void);
 extern double sh1_bgm_loop_start_time(void);
 extern double sh1_bgm_loop_end_time(void);
 extern int  sh1_bgm_event_get(int i, double *time, int *type, int *channel,
-                              int *note, int *vel, int *nVoices);
+                              int *note, int *vel, int *nVoices, int *cc7);
 extern int  sh1_bgm_event_voice_get(int ev, int v, int *vag, int *pitch,
                                     double *rate, double *gain);
 extern const short *sh1_bgm_voice_pcm(int ev, int v, int *frames,
@@ -131,6 +131,11 @@ extern const short *sh1_bgm_voice_pcm(int ev, int v, int *frames,
 extern const int    *sh1_bgm_layer_row(void);
 extern const double *sh1_bgm_layer_flags(void);
 extern double sh1_bgm_layer_fade(void);
+/* W137: the stream-CC7 law's own row — the 16-entry layerChannels row
+ * under the ROW gate (g_bgmHaveLayerCh, sh1_bgm.c:455-459 — "the
+ * flags gate the FACTORS, the row gates the stream-CC7 law"); NULL
+ * when the block carries no row at all (the legacy form). */
+extern const int    *sh1_bgm_layer_row_ch(void);
 
 /* v48 WAN-3: stop() no longer posts K_QUIT through the single key slot
  * (g_and_key, fog_poc.c) — a key() call landing between the post and
@@ -1027,24 +1032,28 @@ SH1_JNI_FN(nativeBgmLoopTimes)(JNIEnv *env, jclass clz) {
     return arr;
 }
 
-/* event i as {time, type, channel, note, vel, nVoices} — time is the
- * ABSOLUTE second on the tempo timeline, type one of the BGMEV_* kinds
- * (0 noteOn, 1 noteOff, 2 keyOff, 3 other — see the Java constants).
+/* event i as {time, type, channel, note, vel, nVoices, cc7} — time is
+ * the ABSOLUTE second on the tempo timeline, type one of the BGMEV_*
+ * kinds (0 noteOn, 1 noteOff, 2 keyOff, 3 other — see the Java
+ * constants), cc7 the W137 stream-CC7 payload of a ctrl-0x07 event
+ * (-1 = not a CC7 event — the Java scheduler's own tracker consumes
+ * it at the event's fire moment, mirroring the C's bgm_fire
+ * BGMEV_OTHER branch, sh1_bgm.c:731-736).
  * NULL when i is out of range (the caller iterates 0 .. count). */
 JNIEXPORT jdoubleArray JNICALL
 SH1_JNI_FN(nativeBgmEvent)(JNIEnv *env, jclass clz, jint i) {
     (void)clz;
     double time;
-    int type, channel, note, vel, nVoices;
+    int type, channel, note, vel, nVoices, cc7;
     if (!sh1_bgm_event_get((int)i, &time, &type, &channel, &note, &vel,
-                           &nVoices))
+                           &nVoices, &cc7))
         return NULL;
-    double f[6] = { time, (double)type, (double)channel, (double)note,
-                    (double)vel, (double)nVoices };
-    jdoubleArray arr = (*env)->NewDoubleArray(env, 6);
+    double f[7] = { time, (double)type, (double)channel, (double)note,
+                    (double)vel, (double)nVoices, (double)cc7 };
+    jdoubleArray arr = (*env)->NewDoubleArray(env, 7);
     if (arr == NULL)
         return NULL;
-    (*env)->SetDoubleArrayRegion(env, arr, 0, 6, (const jdouble *)f);
+    (*env)->SetDoubleArrayRegion(env, arr, 0, 7, (const jdouble *)f);
     return arr;
 }
 
@@ -1163,4 +1172,24 @@ JNIEXPORT jdouble JNICALL
 SH1_JNI_FN(nativeBgmLayerFade)(JNIEnv *env, jclass clz) {
     (void)env; (void)clz;
     return sh1_bgm_layer_fade();
+}
+
+/* W137: the stream-CC7 law's own row — the 16-entry layerChannels row
+ * under the ROW gate (the row parsed WITHOUT the flags still governs
+ * the unmanaged-channel stream CC7, sh1_bgm.c:455-459/:1512-1514);
+ * EMPTY when the block carries no row at all (the legacy form keeps
+ * every stream factor 1). The Java scheduler's own CC7 tracker (seeded
+ * 127 per channel at the arm, written by the stream's ctrl-0x07 events
+ * at their fire moments) consumes it at the note key-on bake. */
+JNIEXPORT jintArray JNICALL
+SH1_JNI_FN(nativeBgmLayerRowCh)(JNIEnv *env, jclass clz) {
+    (void)clz;
+    const int *row = sh1_bgm_layer_row_ch();
+    jsize n = row ? 16 : 0;
+    jintArray arr = (*env)->NewIntArray(env, n);
+    if (arr == NULL)
+        return NULL;
+    if (row)
+        (*env)->SetIntArrayRegion(env, arr, 0, 16, (const jint *)row);
+    return arr;
 }
