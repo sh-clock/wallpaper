@@ -111,8 +111,12 @@ for sym in sh1_bgm_event_count sh1_bgm_kdt_name sh1_bgm_loop_start_time \
         || { echo "   FAIL: $sym not exported by the unity TU"; exit 1; }
 done
 echo "   sh1_bgm_* getters: 10/10"
-# the JNI TU's own object: the 11 nativeAudio + the 10 nativeBgm bridges
-# (W109 adds the nativeBgmLayer* trio) + the full Java_ set.
+# the JNI TU's own object: the 13 nativeAudio + the 11 nativeBgm bridges
+# (W109 adds the nativeBgmLayer* trio; the W182-B #357 wave adds the
+# nativeBgmEvent + nativeBgmLayerRowCh pair — the CC7 row surface — the
+# expectation bumped 10 -> 11 at the W183 twin carry, the gate had been
+# counting the wave's own 11th bridge as a FAIL since #357 merged) + the
+# full Java_ set.
 # -Wno-format-truncation/-Wno-format mirror the APK CMake target's own
 # compile options (app/src/main/cpp/CMakeLists.txt) — the glbPathBuf
 # snprintf in start() is sized 600 by design and known-truncation-safe
@@ -126,10 +130,10 @@ na=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_.*_nativeAudio') || true
 echo "   nativeAudio* JNI bridges: $na/13"
 [ "$na" = "13" ] || { echo "   FAIL: expected 13 nativeAudio bridges"; exit 1; }
 nb=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_.*_nativeBgm') || true
-echo "   nativeBgm* JNI bridges: $nb/10"
-[ "$nb" = "10" ] || { echo "   FAIL: expected 10 nativeBgm bridges"; exit 1; }
+echo "   nativeBgm* JNI bridges: $nb/11"
+[ "$nb" = "11" ] || { echo "   FAIL: expected 11 nativeBgm bridges"; exit 1; }
 jb=$(nm bench/w95p3_jni_probe.o | grep -c ' T Java_') || true
 echo "   Java_ bridges total: $jb"
-[ "$jb" = "43" ] || { echo "   FAIL: expected 43 Java_ bridges"; exit 1; }
+[ "$jb" = "44" ] || { echo "   FAIL: expected 44 Java_ bridges"; exit 1; }
 echo "ANDROID GRAFT GATE: PASS"
 rm -f bench/w94g_graft_probe.o bench/w95p3_jni_probe.o

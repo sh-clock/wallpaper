@@ -2271,12 +2271,17 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
          * curPosX/curPosZ the subcell window above derived from cam->pos.
          * The gated-out neighbour items (their whole merged range, BILLBOARD
          * anchors included) get mask 0 and the collect loop below skips them
-         * exactly like the frustum/backface-gated items. Exterior rooms only
-         * (the interior merged set is the boot Fs_QueueChunksLoad stand-in,
-         * map.c:774 — the interior ring never admits neighbours). */
-        if (g_chunkStream && sc->nbChunkCount > 0 && sc->sh1x.mapLink.isExterior) {
+         * exactly like the frustum/backface-gated items.
+         * W183 (the W181-S5 carry): the gate now takes the ADMISSION point
+         * AND the projPos (sh1_sh1x_ot.c's interior law — the own-cell-only
+         * admission + the projPos-cell draw match, map.c:774/:1136-1145) and
+         * the isExterior short-circuit is retired (sh1_water.c:4945). This
+         * HW form has no player staging — the camera point feeds BOTH args,
+         * exactly the PoC's no-player arm (sh1_water.c:4947-4949: adm =
+         * havePlayer ? crPos>>4 : curPos; here havePlayer == 0). */
+        if (g_chunkStream && sc->nbChunkCount > 0) {
             unsigned char nbVis[8];
-            sh1x_chunkstream_gate(sc, curPosX, curPosZ, nbVis);
+            sh1x_chunkstream_gate(sc, curPosX, curPosZ, curPosX, curPosZ, nbVis);
             for (int n = 0; n < sc->nbChunkCount && n < 8; n++) {
                 if (nbVis[n]) continue;
                 int lo = sc->nbChunk[n].firstItem;

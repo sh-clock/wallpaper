@@ -143,3 +143,81 @@ ALL WORK PRIOR TO SHIPPING; NO FALSE POSITIVES; ONE PR PER ISSUE; CITE THE
 DECOMP LINES IN EVERY PR; NEVER FORCE PUSH; ACCURACY OVER MODERNITY;
 VERBATIM-GROUNDED FIXES; COORDINATE VIA WORKLOG.MD; RE-FETCH origin/main BEFORE
 OPENING ANY PR; RESPOND IN ENGLISH ONLY.
+
+## SESSION W183 RECORD (2026-12-26) — THE W183 ENGINE-TU TWIN CARRY (PoC main 6696c163, v33.345 — the W182/W183 wave)
+
+The four-program sync law applied: the shared engine TUs the PoC's
+W182+W183 wave changed (the #874-#893 aggregate: the corpus-scan init,
+the player-control freeze law, the interior chunk admission, the NURSE1
+SongChange family, the SD_Call hex extraction, the XA-load hold + the
+ended-edge play-out, the per-step cadence walk, the fog-seam quad
+diagonal, the D1 closure, the UFO-ending Track41/Track5 + vial-path
+Track40 crossfade, the clock pin, the blood R1 wave, the ambient embed,
+the audio-less walk + OPEN's W99 trace), carried to this twin. This
+closes the W182-B record's own item 6 (the 13 shared TUs' wave-lag vs
+PoC HEAD — the standing carry convention).
+
+Pre-carry audit (the W177/W109 convention): every twin file md5-matched
+against its PoC base — the W181-carried 11-TU set + sh1_bgm.c matched
+`ae90979` verbatim (the twins' base); sh1_render.c was the 1f4a22f8 base
++ the #351 W167b anchor-consumer graft (subsumed by the carry);
+sh1_playback_selfview.c/sh1_preview.c/sh1_vcam.c were the 1f4a22f8 base
+(no twin grafts); the W164-recorded stale set (sh1_env.c, sh1_gte.c,
+sh1_gte.h, sh1_json.c, sh1_lens_flare.c, sh1_billboard.c,
+sh1_mapdata.c, sh1_anm_npc_infos.h, sh1_audio_sfx.h, sh1_inflate.c)
+stands as the W181/W164 records left it — none changed by this wave.
+
+Carried VERBATIM (20 files, md5 == PoC main 6696c163): sh1_dms.c (1048
+wave lines — the corpus-scan init, the interior chunk admission's
+sh1_dms_cad_tab.h walk, the SD_Call hex, the D1 closure), sh1_audio.c
+(300 — the SongChange family, the ambient embed, the XA corpus scan),
+sh1_water.c (792 — the blood collect + the chunk-stream gate's new
+caller), sh1_anm.c (26), sh1_anm.h (4), sh1_bgm.c (153 — the UFO-ending
+Track41/Track5 event-chain + the vial-path Track40 crossfade),
+sh1_mapmsg.c (112 — the XA-load hold + the ended-edge play-out),
+sh1_raster.c (53 — the quad diagonal), sh1_render.c (39 — the blood
+sheets/regions), sh1_sh1x_ot.c (100 — the interior chunk admission),
+sh1_playback_selfview.c (26), sh1_preview.c (47), sh1_vcam.c (14),
+sh1_rain.c (15)/sh1_snow.c (8) (the data_190 plumbing),
+sh1_dms_dr_tab.h (254 — the union table regens), sh1_platform.c (7 —
+the blood_bld_data.h include); NEW: sh1_blood.c (1030 — the W181-S6
+blood family), blood_bld_data.h (695), sh1_dms_cad_tab.h (320 — the
+per-step cadence walk's generated table, sh1_dms.c:719's include).
+sh1_fire.c/sh1_scene.c/sh1_perf.c verified ALREADY byte-identical to
+PoC main (the wave did not change them — no copy needed).
+sh1_main.c = PoC + the twin's 2-hunk Android surface seam regrafted
+byte-identical (seam count 2, 12 lines: the W173 run_window_android
+fwd-decl block + the run_realtime __ANDROID__ dispatch arm) — the patch
+succeeded at offset 174 on the new base, zero fuzz.
+fog_poc.c: the `#include "sh1_blood.c"` include-order line inserted at
+the PoC's fog_poc.c:83 slot (after the smoke/ufo family, before
+sh1_raster.c, the 12-line comment block verbatim) — the twin's own
+end-of-file W173 graft (sh1_android_glue.c/sh1_hw_render.c gates)
+untouched, the rest of the twin's fog_poc.c is now byte-PoC.
+
+Twin-side adaptations the wave's API changes required (the twin's OWN
+files, not shared-TU parity): (1) sh1_hw_render.c's chunk-stream call
+site re-based to the W181-S5 interior-admission signature —
+sh1x_chunkstream_gate gained the projQ8 pair and the isExterior
+short-circuit retired (sh1_water.c:4945-4949); this HW form has no
+player staging so the camera point feeds both args, exactly the PoC's
+no-player arm. (2) bench/android_host_compile.sh's gate-4 expectations
+re-pinned to the W182-B #357 JNI surface (nativeBgm 10->11, Java_ total
+43->44) — the gate had been red since #357 merged (verified on the
+pre-carry worktree at cfdb2cc: the counts were already 11/44 there);
+bench-only, the carry itself never touches sh1_jni.c/Java.
+
+Checks: the unity-TU syntax compile on the twin's own fog_poc.c
+`cc -fsyntax-only -std=c99 -I.` rc=0, ZERO diagnostics. The android
+host compile gate (bench/android_host_compile.sh) ALL 4 gates PASS
+(unity TU + sh1_jni.c under -D__ANDROID__ -DSH1_HW_RENDER=1 with 0
+errors/0 warnings; 18/18 bridges; the graft statics + HW seam; the
+10/10 + 8/8 + 10/10 getters; 13/13 nativeAudio + 11/11 nativeBgm + 44
+Java_ bridges). The audio JNI gate's compile leg (the
+bench/audio_jni_test.c mini-unity build + link, -O2) EXIT=0 with only
+the documented sh1x_mapdata_parse note; its runtime legs SKIP in this
+sandbox (no /home/z/riptest corpus). The grafted sh1_main.c produces the
+identical diagnostic set as the PoC's own file (the seam adds zero
+errors — the gate-1 zero-warning proof). 20 carried files
+md5-identical to PoC main 6696c163; sh1_main.c = PoC + the exact 12
+seam lines (verified: diff(poc, twin) == the seam, byte-identical).
