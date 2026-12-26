@@ -764,13 +764,17 @@ final class Sh1AudioPlayer {
     final int channel;
     final int note;
     final int vel;
+    final int cc7;                      /* W137: the stream CC7 payload
+                                          * (-1 = not a CC7 event) */
     BgmVoice[] voices;                 /* non-empty for the noteOn kind */
-    BgmEvent(double time, int type, int channel, int note, int vel) {
+    BgmEvent(double time, int type, int channel, int note, int vel,
+        int cc7) {
       this.time = time;
       this.type = type;
       this.channel = channel;
       this.note = note;
       this.vel = vel;
+      this.cc7 = cc7;
       this.voices = new BgmVoice[0];
     }
   }
@@ -811,6 +815,13 @@ final class Sh1AudioPlayer {
     final double[] layerVol = new double[BGM_LAYER_SLOTS];  /* from 0 */
     final double[] layerTarget = new double[BGM_LAYER_SLOTS]; /* flags */
     double layerFade = 0.0;                  /* the Q12 fadeSpeed       */
+    /* W137: the stream-CC7 law — the ROW under the C's own gate
+     * (g_bgmHaveLayerCh, sh1_bgm.c:455-459) + the per-channel tracker
+     * (seeded 127 at the arm, the parse's fresh-session law
+     * sh1_bgm.c:1479-1483 / smf_io.c:700; written by the stream's CC7
+     * events at fire) */
+    int[] cc7Row = null;
+    final int[] cc7 = new int[16];
   }
 
   /**
@@ -869,6 +880,14 @@ final class Sh1AudioPlayer {
          * engine default Q12(0.1)) */
         song.layerFade = layerFade > 0.0 ? layerFade : 0.1;
       }
+      /* W137: the stream-CC7 law's own row — under the ROW gate
+       * (g_bgmHaveLayerCh, sh1_bgm.c:455-459: "the flags gate the
+       * FACTORS, the row gates the stream-CC7 law") — NOT the law
+       * gate above: a row parsed without the flags still governs the
+       * unmanaged-channel stream CC7. EMPTY = the legacy block (every
+       * stream factor 1). */
+      int[] cc7Row = Sh1Native.nativeBgmLayerRowCh();
+      song.cc7Row = (cc7Row != null && cc7Row.length > 0) ? cc7Row : null;
       /* the stream (the C parse's time-sorted order) + the (vag,pitch)
        * tone pool: ONE AudioTrack per pair, built at the pair's OWN
        * rate (the lossless no-resample law) with the SPU loop points */
@@ -881,7 +900,8 @@ final class Sh1AudioPlayer {
           return;                        /* the stream changed mid-read */
         }
         BgmEvent ev = new BgmEvent(e[0], (int) e[1], (int) e[2],
-            (int) e[3], (int) e[4]);
+            (int) e[3], (int) e[4],
+            e.length >= 7 ? (int) e[6] : -1);  /* W137: the CC7 payload */
         int nVoices = (int) e[5];
         if (ev.type == Sh1Native.BGM_EV_NOTEON && nVoices > 0) {
           ArrayList<BgmVoice> voices = new ArrayList<>(nVoices);
@@ -1067,6 +1087,11 @@ final class Sh1AudioPlayer {
       sBgmDuckPassPosted = false;
       if (sBgmHandler != null) {
         sBgmHandler.removeCallbacks(sBgmDuckPass);
+      }
+      /* W137: the fresh-slot CC7 seed — the parse's fresh-session law
+       * (the mvol_3 default 127, smf_io.c:700; sh1_bgm.c:1479-1483) */
+      for (int c = 0; c < 16; c++) {
+        song.cc7[c] = 127;
       }
       long now = SystemClock.uptimeMillis();
       song.wallBase = now;
@@ -1387,6 +1412,24 @@ final class Sh1AudioPlayer {
     return song.layerVol[slot];
   }
 
+  /** W137: the stream's OWN CC7 factor for a channel the layer never
+   *  writes — the engine's mvol_3 law (smf_io.c:310's product term;
+   *  seeded 127 at smf_io.c:700, written by the stream's control_change
+   *  case 0x7 — the C twin's bgm_stream_cc7_factor, sh1_bgm.c:487-493).
+   *  A MANAGED slot keeps 1.0 (the layer's per-frame CC7 write owns the
+   *  channel — bgmSlotLayerLocked IS that law); no row parsed at all
+   *  (the legacy block) keeps the all-audible form. */
+  private static double bgmStreamCc7Locked(BgmSong song, int channel) {
+    if (song.cc7Row == null) {
+      return 1.0;            /* legacy: no row emitted */
+    }
+    int slot = song.cc7Row[channel & 0xF];
+    if (slot > 0 && slot < BGM_LAYER_SLOTS) {
+      return 1.0;           /* managed: the layer's own CC7 write */
+    }
+    return (double) song.cc7[channel & 0xF] / 127.0;
+  }
+
   /** W109: the two together — the per-voice layer gain every retrigger
    *  and the master-volume re-apply multiply in (read at the call's own
    *  moment: the fire moment / the re-apply moment — the fade is live) */
@@ -1427,8 +1470,16 @@ final class Sh1AudioPlayer {
       } else if (ev.type == Sh1Native.BGM_EV_NOTEOFF
           || ev.type == Sh1Native.BGM_EV_KEYOFF) {
         bgmNoteOffLocked(song, ev);
+      } else if (ev.type == Sh1Native.BGM_EV_OTHER && ev.cc7 >= 0) {
+        /* W137: the stream's own CC7 event — the tracker update (the
+         * engine's control_change case 0x7, smf_io.c:1548-1552; the
+         * C twin's bgm_fire branch, sh1_bgm.c:731-736). Only the
+         * unmanaged channels consume it (at the note fire, in the bake
+         * below); every corpus CC7 precedes every note — all at t=0
+         * (sh1_bgm.c:440-445) */
+        song.cc7[ev.channel & 0xF] = ev.cc7;
       }
-      /* the data-only kinds ride the stream untouched (BGMEV_OTHER) */
+      /* the other data-only kinds ride the stream untouched */
     }
   }
 
@@ -1522,13 +1573,29 @@ final class Sh1AudioPlayer {
        * (toneVol/127)/32 (sh1_bgm.c:624-625) multiplied verbatim in the
        * mixer (:504); the old [0,1] clamp capped a hostile vel/toneVol
        * the engine scales raw (a platform rejection logs below) */
-      float vol = (float) (gain * sMasterVol
+      /* W137: the unmanaged-channel stream CC7 bakes into the key-on
+       * gain — the engine's volume_calc mvol_3 term (smf_io.c:310)
+       * consumed at key-on (smf_io.c:1148; the C twin's
+       * v->gain = evv->gain * bgm_stream_cc7_factor(ev->channel),
+       * sh1_bgm.c:714). The pass dispatches the stream's CC7 events at
+       * their own wall moments first, so the tracker value here IS the
+       * C's own tracker at this note's key-on (every corpus CC7 precedes
+       * every note — all at t=0, sh1_bgm.c:440-445; a later CC7
+       * re-volumes only LATER notes here where the engine re-volumes
+       * the sounding ones too, smf_io.c:1783-1793 — the corpus carries
+       * none). The baked gain becomes the track's lastGain base so
+       * every live re-apply site inherits it (the C's v->gain IS the
+       * baked voice gain — the mix multiplies master x layer on top,
+       * sh1_bgm.c:1413) */
+      double baked = gain * bgmStreamCc7Locked(song, channel);
+      float vol = (float) (baked * sMasterVol
           * bgmVoiceLayerGainLocked(song, channel));  /* W107 x the bus,
-                                                          W109 x the law */
+                                                          W109 x the law,
+                                                          W137 x the CC7 */
       if (track.setVolume(vol) != AudioTrack.SUCCESS) {
         Log.w(TAG, "bgm: retrigger volume " + vol + " rejected");
       }
-      tone.lastGain = gain;        /* W107: the live re-apply's base */
+      tone.lastGain = baked;     /* W107/W137: the baked base (the C's v->gain) */
       tone.lastChannel = channel;  /* W109: the re-apply's layer slot */
       if (play) {
         track.play();

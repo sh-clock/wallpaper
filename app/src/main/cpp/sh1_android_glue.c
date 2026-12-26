@@ -926,7 +926,7 @@ double sh1_bgm_loop_end_time(void) {
 }
 
 int sh1_bgm_event_get(int i, double *time, int *type, int *channel,
-                      int *note, int *vel, int *nVoices) {
+                      int *note, int *vel, int *nVoices, int *cc7) {
     if (i < 0 || i >= g_bgmEventCount || !g_bgmEvents) return 0;
     const BgmEvent *e = &g_bgmEvents[i];   /* the time-sorted stream slot */
     if (time)    *time    = e->time;      /* the ABSOLUTE tempo second   */
@@ -935,6 +935,7 @@ int sh1_bgm_event_get(int i, double *time, int *type, int *channel,
     if (note)    *note    = e->note;
     if (vel)     *vel     = e->vel;
     if (nVoices) *nVoices = e->nVoices;   /* noteOn only; 0 otherwise   */
+    if (cc7)     *cc7     = e->cc7;   /* W137: -1 = not a CC7 event     */
     return 1;
 }
 
@@ -991,6 +992,21 @@ const double *sh1_bgm_layer_flags(void) {
 
 double sh1_bgm_layer_fade(void) {
     return g_bgmHaveLayerLaw ? g_bgmFadeSpeed : 0.0;
+}
+
+/* W137: the stream-CC7 law's own row — the 16-entry layerChannels row
+ * under the ROW gate (g_bgmHaveLayerCh, NOT the factors'
+ * g_bgmHaveLayerLaw: "the flags gate the FACTORS, the row gates the
+ * stream-CC7 law", sh1_bgm.c:455-459). The Java scheduler's own CC7
+ * tracker consumes the stream's ctrl-0x07 events at their fire
+ * moments (the C's bgm_fire BGMEV_OTHER branch, sh1_bgm.c:731-736)
+ * and bakes the unmanaged-channel factor at the note key-on
+ * (the engine's volume_calc mvol_3 term, smf_io.c:310/:1148; the
+ * C's v->gain = evv->gain * bgm_stream_cc7_factor(ev->channel),
+ * sh1_bgm.c:714). NULL when the block carries no row at all (the
+ * legacy form keeps every stream factor 1). */
+const int *sh1_bgm_layer_row_ch(void) {
+    return g_bgmHaveLayerCh ? g_bgmLayerCh : NULL;
 }
 
 /* ============================================================================
