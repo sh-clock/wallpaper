@@ -2277,6 +2277,12 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
     }
 
     /* ---- collect the QUADS (ALL materials) as per-quad OT entries ------ */
+    int nMeshOtfDrop = 0;   /* V45 B2-F1: the guard's drop counter (below) —
+                            * the twin's own form (sh1_water.c:4265); the
+                            * guard drops the quad and counts it, mirroring
+                            * the fire/glass loops' own full-cap drop
+                            * discipline. The engine itself can never drop
+                            * a mesh quad (its OT is a linked list) */
     for (int i = 0; i < nItems; i++) {
         if (R->dbgItem >= 0 && i != R->dbgItem) continue;
         if (sh1xItemMask && !sh1xItemMask[i]) continue;   /* v24 window  */
@@ -2433,16 +2439,31 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                 }
             }
             if (bucket >= 0) {
-                PostEnt pe;
-                memset(&pe, 0, sizeof(pe));
-                pe.bucket = bucket; pe.seq = seq++;
-                pe.kind = 0; pe.item = i;
-                pe.tri0 = k; pe.ntri = isQuad ? 2 : 1;
-                post[nPost++] = pe;
+                /* V45 B2-F1 (W182): the twin's capacity guard
+                 * (sh1_water.c:4593-4603) — the ONE unguarded post[]
+                 * writer; with the glass/TV reserves already in nPostCap
+                 * it can only fire on a schema change that decouples the
+                 * overlay binding or a hostile GLB — the shipped
+                 * one-string overlay binding makes every reachable family
+                 * combo fit. The engine itself can never drop a mesh quad
+                 * (its OT is a linked list). */
+                if (nPost >= nPostCap) {
+                    nMeshOtfDrop++;
+                } else {
+                    PostEnt pe;
+                    memset(&pe, 0, sizeof(pe));
+                    pe.bucket = bucket; pe.seq = seq++;
+                    pe.kind = 0; pe.item = i;
+                    pe.tri0 = k; pe.ntri = isQuad ? 2 : 1;
+                    post[nPost++] = pe;
+                }
             }
             k += isQuad ? 6 : 3;
         }
     }
+    if (nMeshOtfDrop && getenv("FOGPOC_ITDBG"))
+        fprintf(stderr, "ITDBG mesh OT overflow: dropped %d quads "
+                "(nPostCap=%d)\n", nMeshOtfDrop, nPostCap);
 
     /* v43: the engine's WorldGfx_Draw order (draw.c:431-446): objects ->
      * chunks -> 2dEffects — shLensFlareExec's compute half (the light
