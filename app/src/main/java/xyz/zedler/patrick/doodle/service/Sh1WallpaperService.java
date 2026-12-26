@@ -1747,10 +1747,14 @@ public class Sh1WallpaperService extends WallpaperService {
     // W95-P3: a runtime weather delta that flips the RAIN verdict (the
     // effective target's 5-8 band — the engine's own E0CB0>>14 class law)
     // re-keys the ambient bed: the weatherDependent rows (the rain
-    // loops) start/stop with it (the boot observer re-asserts the bed +
-    // rebuilds the AudioTracks)
+    // loops) start/stop with it. W182: the BED-ONLY re-assert — the
+    // engine keeps the BGM clock and the cutscene timeline through a
+    // runtime weather change (sh1_audio_bed_start re-keys ONLY the bed,
+    // sh1_audio.c:2858-2919); the old full scheduleBoot hard-restarted
+    // the room's song from t=0 and replayed every already-fired XA
+    // voiceline against the RUNNING engine.
     if (audioRain(sAppliedWeather) != rainWas) {
-      Sh1AudioPlayer.scheduleBoot(prefs, audioRain(sAppliedWeather));
+      Sh1AudioPlayer.scheduleBedReassert(prefs, audioRain(sAppliedWeather));
       Log.i(TAG, "applySettingsToEngine: bed rain verdict -> "
           + audioRain(sAppliedWeather));
     }
