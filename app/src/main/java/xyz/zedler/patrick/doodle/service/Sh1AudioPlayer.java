@@ -2044,9 +2044,20 @@ final class Sh1AudioPlayer {
     for (XaLine line : arm.lines) {
       if (!line.played) continue;
       try {
-        if (line.track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING
-            && (line.frames <= 0
-                || line.track.getPlaybackHeadPosition() < line.frames)) {
+        int state = line.track.getPlayState();
+        /* W149/W182: a PAUSED fired line keeps the chain — the frozen-
+         * timeline law (an invisible wallpaper's engine idles, no ticks;
+         * the XA stop task's Cleanup — the volumeBgm restore — is ONE
+         * STATE PER GAME TICK, sh1_audio.c:5329-5332/:5398-5402,
+         * sd_call.c:1125-1137 — so the duck stays armed through the
+         * whole freeze; the Java pause is that same freeze, and the
+         * line's remainder resumes with the duck still down). The old
+         * PLAYING-only check retired the arm under a merely paused
+         * line: the resumed tail played with no duck at all. */
+        if ((state == AudioTrack.PLAYSTATE_PLAYING
+                && (line.frames <= 0
+                    || line.track.getPlaybackHeadPosition() < line.frames))
+            || state == AudioTrack.PLAYSTATE_PAUSED) {
           keep = true;
         }
       } catch (IllegalStateException ignored) {
