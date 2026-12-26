@@ -28,6 +28,13 @@
 #include <string.h>
 
 #include "sh1_platform.c"
+#include "sh1_perf.c"    /* W182: the W181 twin carry brought sh1_scene.c's
+                          * W128-F perf instrumentation (sh1_perf_enter/
+                          * exit @ glb_open, sh1_scene.c:2541/:2570) — the
+                          * mini-unity must carry the perf TU like the real
+                          * unity does (fog_poc.c:18, right after the
+                          * platform TU); without it the gate's build died
+                          * at the implicit declarations */
 #include "sh1_json.c"
 #include "sh1_inflate.c"
 #include "sh1_math.c"
@@ -36,6 +43,20 @@
 #include "sh1_bgm.c"     /* W99-G: sh1_audio.c now references the BGM
                           * sequencer (parse/free/mix) — the mini-unity
                           * carries it like the real unity does */
+
+/* W182: the carried TUs reference the W155 canonical log tier
+ * (sh1_log_verbose, declared extern in sh1_log.h; the canonical
+ * definition lives in the app TU sh1_main.c:26 — g_verbose's default
+ * 0).  The harness's own form: the default tier, never verbose (the
+ * gate asserts the DEFAULT output; the riptest legs never pass -v). */
+int sh1_log_verbose(void) { return 0; }
+
+/* W182: the app-TU seam the carried sh1_audio.c references (the
+ * established cross-TU convention, sh1_audio.c:104/:649; the canonical
+ * definition sh1_main.c:244-246 returns the --cutscene-glb dir or
+ * NULL).  The harness's own form: no cutscene override — NULL, the
+ * engine's default (the gate passes the GLB path directly). */
+const char *sh1_main_glb_dir(void) { return NULL; }
 
 /* the FNV-1a digest of a voice's PCM payload — the stable, printable
  * identity of the exact PCM the nativeAudioVoicePcm bridge hands to
