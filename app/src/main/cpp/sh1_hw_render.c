@@ -2454,8 +2454,14 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
      * AFTER the walk = ON TOP of the water floor (the octagonal blob
      * 'lens effect above the water'). */
     fx_lens_exec(fb, R, cam);
-    fx_water_zone_collect(fb, R, cam, post, &nPost, &seq,
-                          nQuadMax + SNOW_COUNT_MAX + 65 + 112);   /* W92-n: the twin's own narrow cap (sh1_water.c:3748-3749 == PoC :3802-3803) — was nPostCap, the W78 371a569 drift W92-d flagged for the next seam touch */
+    /* W182: the twin's CURRENT form (poc sh1_water.c:4623) passes
+     * nPostCap — the W92-n narrow cap (nQuadMax + SNOW_COUNT_MAX + 65
+     * + 112) was an alignment to the W78-era twin (371a569), and the
+     * twin has since grown the cap to the full nPostCap (the fire/
+     * acid-smoke/drool/glass-TV reserves). The W92-d drift flag
+     * resolves HERE: the HW walk now admits the same kind-6 ring/glint
+     * pressure band the SW twin admits. */
+    fx_water_zone_collect(fb, R, cam, post, &nPost, &seq, nPostCap);
 
     qsort(post, (size_t)nPost, sizeof(PostEnt), postent_cmp);
 
