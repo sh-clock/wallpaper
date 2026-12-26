@@ -1559,10 +1559,22 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
                 if (var_s1 < 2) var_s1 = 2;                   /* MAX(var_s1, 2)  */
                 int hc = (var_s1 + 1) >> 1;                  /* halfSizeCeil    */
                 int hf = -(var_s1 >> 1);                      /* halfSizeFloor   */
-                int c0x = 160 + rx + hc, c0y = 112 + ry + hc;   /* x0: (+ceil, +ceil)  */
-                int c1x = 160 + rx + hf, c1y = 112 + ry + hc;   /* x1: (+floor, +ceil) */
-                int c2x = 160 + rx + hc, c2y = 112 + ry + hf;   /* x2: (+ceil, +floor) */
-                int c3x = 160 + rx + hf, c3y = 112 + ry + hf;   /* x3: (+floor, +floor)*/
+                /* fire.c:309-312 packed-s32 corner additions: a low-16-bit
+                 * vx carry/borrow propagates +/-1 into high-16-bit vy when
+                 * rx + dx crosses 0 (func_68 uses separate setXY*Fast).
+                 * W182: the twin's verbatim form (sh1_water.c:3312-3326)
+                 * replaces the old per-axis adds — they lost the vx->vy
+                 * carry (any flame within a half-width left of the 160-px
+                 * center line sat 1 px off vs the engine AND the SW twin. */
+                uint32_t base = (uint32_t)(uint16_t)rx | ((uint32_t)(uint16_t)ry << 16);
+                uint32_t p0 = base + (uint32_t)hc + ((uint32_t)hc << 16);
+                uint32_t p1 = base + (uint32_t)hf + ((uint32_t)hc << 16);
+                uint32_t p2 = base + (uint32_t)hc + ((uint32_t)hf << 16);
+                uint32_t p3 = base + (uint32_t)hf + ((uint32_t)hf << 16);
+                int c0x = 160 + (int16_t)(p0 & 0xFFFFu), c0y = 112 + (int16_t)(p0 >> 16);
+                int c1x = 160 + (int16_t)(p1 & 0xFFFFu), c1y = 112 + (int16_t)(p1 >> 16);
+                int c2x = 160 + (int16_t)(p2 & 0xFFFFu), c2y = 112 + (int16_t)(p2 >> 16);
+                int c3x = 160 + (int16_t)(p3 & 0xFFFFu), c3y = 112 + (int16_t)(p3 >> 16);
                 fd->x0 = (int)floorf((float)c0x * scaleX); fd->y0 = (int)floorf((float)c0y * scaleY);
                 fd->x1 = (int)floorf((float)c1x * scaleX); fd->y1 = (int)floorf((float)c1y * scaleY);
                 fd->x2 = (int)floorf((float)c2x * scaleX); fd->y2 = (int)floorf((float)c2y * scaleY);
