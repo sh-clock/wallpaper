@@ -504,6 +504,58 @@ static void sh_env_set_pair(ShEnv *env, int presetIdx0, int presetIdx1) {
     env->env1C[1] = env->env84[1];
 }
 
+/* the cutscene's WorldEnv_PresetsSet request. The engine's
+ * driver case body calls WorldEnv_PresetsSet(idx0, idx1) (world/effects.c:
+ * 301-305) and the same tick's WorldEnv_Update reads the new state; the
+ * walk queues it (sh1_dms.c) and the per-frame env sync drains it into
+ * the ShEnv it is about to simulate — the same one-frame ordering. One
+ * pending request: the engine's write is a state change, not a queue. */
+static int s_cutEnvPair[2];
+static int s_cutEnvPairArmed;
+
+void sh1_env_cutscene_pair_request(int idx0, int idx1) {
+    if (idx0 < 0 || idx0 >= SH_PRESET_COUNT ||
+        idx1 < 0 || idx1 >= SH_PRESET_COUNT) {
+        /* the engine indexes WORLD_ENV_PRESETS unchecked; a corpus row is
+         * always in range (the max is 20 = the table's last index), so an
+         * out-of-range row is a malformed embed — refuse it loudly. */
+        LOG_WARN("[env] WorldEnv_PresetsSet(%d,%d): index outside the "
+                 "%d-entry MAP_EFFECTS_INFOS — REFUSED\n",
+                 idx0, idx1, SH_PRESET_COUNT);
+        return;
+    }
+    s_cutEnvPair[0] = idx0;
+    s_cutEnvPair[1] = idx1;
+    s_cutEnvPairArmed = 1;
+}
+
+/* drain (returns 1 and reports the pair when a request is pending) */
+int sh1_env_cutscene_pair_take(int *idx0, int *idx1) {
+    if (!s_cutEnvPairArmed) return 0;
+    s_cutEnvPairArmed = 0;
+    *idx0 = s_cutEnvPair[0];
+    *idx1 = s_cutEnvPair[1];
+    return 1;
+}
+
+/* apply the pair to a live env — the verbatim WorldEnv_PresetsSet body */
+void sh1_env_cutscene_pair_apply(ShEnv *env, int idx0, int idx1) {
+    sh_env_set_pair(env, idx0, idx1);
+    LOG_INFO("[env] WorldEnv_PresetsSet(%d, %d) — the instant preset swap "
+             "(world/effects.c:301-305: TransitionStart(PrimitiveType_None) "
+             "+ Update); spot %d wLI %d fog %s %d (%d,%d,%d)\n",
+             idx0, idx1,
+             SH_MAP_EFFECTS_INFOS[idx0].spotLightIntensity,
+             SH_MAP_EFFECTS_INFOS[idx0].worldLightIntensity,
+             SH_MAP_EFFECTS_INFOS[idx0].field_E
+                 ? (SH_MAP_EFFECTS_INFOS[idx0].field_E == 3 ? "DYN" : "ON ")
+                 : "OFF",
+             SH_MAP_EFFECTS_INFOS[idx0].fogDistance,
+             SH_MAP_EFFECTS_INFOS[idx0].fogColor[0],
+             SH_MAP_EFFECTS_INFOS[idx0].fogColor[1],
+             SH_MAP_EFFECTS_INFOS[idx0].fogColor[2]);
+}
+
 /* func_8003FD38 — fog-value adjustment inside the blend (verbatim) */
 static void sh_blend_fog_values(ShEnvEntry *target, const ShEnvEntry *e0,
                                 const ShEnvEntry *e1, int w0, int w1, int alphaTo) {

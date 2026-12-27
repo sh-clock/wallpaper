@@ -140,6 +140,18 @@ void sh1_lens_flare_enable(void)
 {
     g_flaresys.flareInhibit = 0;
 }
+
+/* W171 (lens-flare audit): LensFlare_LensFlareDisable — lens_flare.c:36-39
+ * VERBATIM (`g_LensFlareWork.flare_inhibit_f = true`). The drivers' case
+ * BODIES call it (36 sites over 18 corpus fns): 12 drivers disable at their
+ * first case so the `if (!flare_inhibit_f)` gate at lens_flare.c:63-64
+ * keeps the flare (AND, through the same flag, the water-shimmer walk) off
+ * for the whole cutscene, and the driver's own default clause re-enables.
+ * Public for sh1_dms.c (the unity TU's sh1_dms.c rides before this file). */
+void sh1_lens_flare_disable(void)
+{
+    g_flaresys.flareInhibit = 1;
+}
 /* v45 (N1-F1): the tick-fired easing gate. The ENGINE eases the rate
  * once per 30 Hz MainLoop iteration (shLensFlareDraw inside the single
  * while(true) body, game_main.c:222 — one iteration = one displayed
