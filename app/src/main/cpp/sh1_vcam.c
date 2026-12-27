@@ -1528,6 +1528,18 @@ static void vc_cam_tgt_mv_vec_is_fliped_from_chara_front(int32_t tgt_mv_vec[3], 
     }
 }
 
+/* Q12(v) / g_DeltaTime with the engine's MIPS div-by-zero law: when the
+ * gate is dt==0 AND VC_WARP_CAM_TGT_F, the console executes a divide by
+ * zero; SwanStation models LO = -1 for a non-negative numerator, +1 for a
+ * negative one (cpu_recompiler_code_generator.c:1455-1457). The old PoC
+ * divided by zero and SIGFPE'd (the cutscene boot on a hold/off-window
+ * tick while paused can pass dt 0 with the warp flag armed). */
+static int32_t vc_q12_div_dt(int32_t v, int32_t dtQ12) {
+    if (dtQ12 != 0)
+        return (int32_t)((int64_t)v * 4096 / dtQ12);
+    return (v >= 0) ? -1 : 1;   /* MIPS LO on div-by-zero */
+}
+
 /* vcAutoRenewalCamTgtPos (vc_main.c:1835-1908, 0x800836E8) */
 static void vc_auto_renewal_cam_tgt_pos(VcWork *w_p, int32_t cam_mv_type, const VcCamMvParam *cam_mv_prm_p,
                                         uint32_t cur_rd_flags, int32_t cur_rd_area_size, int32_t far_watch_rate) {
@@ -1557,9 +1569,9 @@ static void vc_auto_renewal_cam_tgt_pos(VcWork *w_p, int32_t cam_mv_type, const 
         w_p->cam_tgt_pos.vx += tgt_vec[0];
         w_p->cam_tgt_pos.vy += tgt_vec[1];
         w_p->cam_tgt_pos.vz += tgt_vec[2];
-        w_p->cam_tgt_velo.vx = (int32_t)((int64_t)tgt_vec[0] * 4096 / g_vc_delta_time);
-        w_p->cam_tgt_velo.vy = (int32_t)((int64_t)tgt_vec[1] * 4096 / g_vc_delta_time);
-        w_p->cam_tgt_velo.vz = (int32_t)((int64_t)tgt_vec[2] * 4096 / g_vc_delta_time);
+        w_p->cam_tgt_velo.vx = vc_q12_div_dt(tgt_vec[0], g_vc_delta_time);
+        w_p->cam_tgt_velo.vy = vc_q12_div_dt(tgt_vec[1], g_vc_delta_time);
+        w_p->cam_tgt_velo.vz = vc_q12_div_dt(tgt_vec[2], g_vc_delta_time);
         w_p->cam_tgt_spd = vc_ret_3d_length(w_p->cam_tgt_velo.vx, 0, w_p->cam_tgt_velo.vz);
         return;
     }
