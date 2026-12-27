@@ -738,7 +738,12 @@ static void hw_push_tri(const RVert *vA, const RVert *vB, const RVert *vC,
         const RVert *VA = vA, *VB = vB, *VC = vC;
         float ddaArea = (vB->sx - vA->sx) * (vC->sy - vA->sy) -
                         (vC->sx - vA->sx) * (vB->sy - vA->sy);
-        if (ddaArea < 0.0f) { const RVert *t = VB; VB = VC; VC = t; }
+        /* W195 (AUD-5 #4, W125-R3): remember the canonicalization swap —
+         * the core-vertex chain below must see the PACKET order
+         * (vA,vB,vC), which this swap exchanges (the SW twin's own note,
+         * sh1_raster.c:704-711).                                          */
+        const int canonicalSwapped = (ddaArea < 0.0f);
+        if (canonicalSwapped) { const RVert *t = VB; VB = VC; VC = t; }
         int32_t ex[3], ey[3], iu[3], iv[3];
         for (int k = 0; k < 3; k++) {
             const RVert *Vv2 = (k == 0) ? VA : (k == 1) ? VB : VC;
@@ -757,13 +762,38 @@ static void hw_push_tri(const RVert *vA, const RVert *vB, const RVert *vC,
             in->ddaDudy = (uint32_t)(int32_t)((int64_t)det_ux * 4096 / det) << 12;
             in->ddaDvdx = (uint32_t)(int32_t)((int64_t)det_vy * 4096 / det) << 12;
             in->ddaDvdy = (uint32_t)(int32_t)((int64_t)det_vx * 4096 / det) << 12;
-            /* the x-MINIMUM core vertex — the cvtemp chain verbatim */
+            /* W195 (AUD-5 #4, W125-R3): the x-MINIMUM core vertex — the
+             * cvtemp chain runs on the PACKET order (vA,vB,vC), NOT on
+             * the canonicalized (VA,VB,VC) this block arrays: SwanStation
+             * computes cvtemp on the three pointers EXACTLY as DrawPolygon
+             * passed them (gpu_sw_backend.cpp:410-417) and only THEN
+             * y-sorts, the swap network permuting the cvtemp bits so the
+             * tracked x-minimum vertex — the PACKET order's tie-break —
+             * survives. Run on the swapped order it re-breaks the x ties:
+             * with A(5,0) B(5,400) C(10,200) (negative area) the GPU
+             * anchors at B (packet slot 1: v1.x<=v0.x && v2.x>v1.x) while
+             * the canonicalized chain (A,C,B) anchored at A — the
+             * truncated step times the lever arm then shifts the whole
+             * sampling plane by a CONSTANT (the W125-R3 note: 70/715
+             * doubly-covered px of the cited case sample a shifted texel).
+             * Ported VERBATIM from the SW law (sh1_raster.c:878-891):
+             * evaluate the chain on the packet order's x's (mapped through
+             * the swap) and map the chosen slot back — the anchor slot
+             * feeds ddaU0/V0/X0/Y0 below.                                */
             int core;
-            if (ex[1] <= ex[0]) {
-                if (ex[2] <= ex[1]) core = 2;
-                else                core = 1;
-            } else if (ex[2] < ex[0]) core = 2;
-            else                      core = 0;
+            {
+                int p1x = canonicalSwapped ? ex[2] : ex[1];   /* packet slot 1 */
+                int p2x = canonicalSwapped ? ex[1] : ex[2];   /* packet slot 2 */
+                if (p1x <= ex[0]) {
+                    if (p2x <= p1x) core = 2;
+                    else            core = 1;
+                } else if (p2x < ex[0]) core = 2;
+                else                      core = 0;
+                if (canonicalSwapped) {          /* packet slot -> canonical slot */
+                    if (core == 1)      core = 2;
+                    else if (core == 2) core = 1;
+                }
+            }
             in->ddaU0 = ((uint32_t)(uint8_t)iu[core] << 24) + (2048u << 12);
             in->ddaV0 = ((uint32_t)(uint8_t)iv[core] << 24) + (2048u << 12);
             in->ddaX0 = (int32_t)((int64_t)ex[core] << 12);
