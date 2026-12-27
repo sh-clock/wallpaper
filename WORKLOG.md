@@ -221,3 +221,58 @@ identical diagnostic set as the PoC's own file (the seam adds zero
 errors — the gate-1 zero-warning proof). 20 carried files
 md5-identical to PoC main 6696c163; sh1_main.c = PoC + the exact 12
 seam lines (verified: diff(poc, twin) == the seam, byte-identical).
+
+## SESSION W197 RECORD (2026-12-28) — THE AUTOMATED-AUDIT TWIN-SYNC WAVE: THE WALLPAPER TWIN TO PoC main 147c4ea1 (v33.359), 2 PRs (#364/#365), THE W197-A/V2 FLEET
+
+THE MANDATE (the AutomatedCodeAuditor cron order, Job 587966): the sequential
+workflow — commandments + worklog tail + open-PR state first (PoC main fetched
+fresh at 147c4ea1 v33.359; the twin mapped at PoC 6696c163 v33.345 = 262
+commits behind; the 5 open PRs #359-#363 mapped as collision territory), the
+randomized chunk order (the wallpaper twin-content files -> the lively set ->
+the twin-own API drift -> the camtrack sync), the parallel zero-trust audit
+fleet (W197-A), the verification agent pass on every authored construction
+(W197-V2), one PR per verified issue, no false positives, decomp/PoC cites in
+every PR, never force push.
+
+THE 2 PRs:
+- **#364 (anm-data)** — the twin's sh1_anm_npc_infos.h was the d316fff7 vintage
+  (4 regenerations behind) while its consumer sh1_anm.c (6696c163) indexes BY
+  PACKED STATUS: STALKER/CLD2 93 rows vs the engine's 96 (statuses 93-95
+  REFUSED), Kaufmann 5 vs 46, no W170-B spacer rows, and NPCINF_Q12(+0.5f)
+  breaking every NEGATIVE Q12 rate (CLD2 row91 -12.0 -> -49151 vs the ROM's
+  -49152) — the exact 3be35c9c bug class ("Kaufmann and Cybil play the wrong
+  rows"). Fixed: the PoC HEAD regeneration verbatim (the truncation law
+  ((int32_t)((v)*4096.0f)) + the binary-decode tables + spacers).
+- **#365 (the carry)** — 39 TUs verbatim + 4 graft files constructed (sh1_main.c
+  = HEAD + the 12-line Android surface seam; sh1_env.c = HEAD + the 2 S32
+  struct/set_pair grafts; sh1_billboard.c = HEAD + the 3 S32 grafts; fog_poc.c
+  = HEAD + the 23-line EOF W173 graft) + the NEW sh1_npc_anim_sfx.h. Carries
+  the W184-W196 law families (the W187 cutscene display path, W188
+  GLB-factory/scene hardening, W189 second-fleet, W191 div-by-zero/tint/slerp,
+  W194 selfview LIM_UP/boot-projection/head-pan, W195/W196 camdat + the union
+  regens). SUBSUMES #359 (the env-pair/lens-flare providers — this carry brings
+  the complete W172/W187-CULL2 families at HEAD, not the two-function minimal
+  restore) and #360 (PoC #971's vcam div-by-zero law is in HEAD's sh1_vcam.c).
+  PROOFS: android_host_compile ALL 4 GATES PASS (18/18 bridges, the graft
+  statics, 10/10+8/8+10/10 surfaces, 13/13+11/11+44 JNI — the twin-own files
+  needed NO adaptation); build_host_engine BUILD OK + nm 0 undefined (the
+  2-symbol link break fixed as a side effect); the S32 blend gate ALL CHECKS
+  PASSED (the graft law on the HEAD base); the DRU0100 renders (t=2.0/7.5)
+  BYTE-IDENTICAL to PoC main's own build.
+
+THE W197-V2 VERIFICATION (the zero-trust pass on the authored constructions):
+all 8 graft texts byte-identical to the pre-carry twin (62527fd), all 8 anchors
+correct, the S32 arm semantically sound — 3 cosmetic whitespace deviations
+flagged (the billboard EOF blank, the fog EOF-graft newlines, the main seam's
+13-vs-12 lines) and FIXED in the follow-up commit (the seam shapes now
+byte-verified against 62527fd; the diffs vs PoC HEAD exactly +28/-0, +58/-2,
++12/-0, +23/-0). Verdict post-fix: SHIP.
+
+THE HONEST REMAINS: #364 and #365 are independent (either merge order works;
+#365 subsumes #359/#360 — close them as superseded when it lands, or merge
+them first and #365 rebases cleanly). The riptest-corpus audio-JNI runtime
+legs remain SKIP in this sandbox (compile leg green). The W196 record's
+"four-program sync" is now 3 of 4 done (wallpaper + lively + camtrack; the
+clock repo's gltf_wallpaper engine is a separate codebase, not a PoC twin).
+
+**THE COMMANDMENTS (embedded): PRIORITIZE ACCURACY ABOVE ALL ELSE; TEST ALL WORK PRIOR TO SHIPPING; NO FALSE POSITIVES; ONE PR PER ISSUE; CITE THE DECOMP LINES; NEVER FORCE PUSH; ACCURACY OVER MODERNITY; VERBATIM-GROUNDED FIXES; COORDINATE VIA WORKLOG.MD; RE-FETCH origin/main BEFORE OPENING ANY PR; ENGLISH ONLY.**
