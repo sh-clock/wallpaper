@@ -927,6 +927,43 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
             return 0;
         }
     }
+    /* W195 (AUD-5 #2, the queue's minimal fix — WORKLOG.md:113-117): the
+     * W179 CHARA SEMI-TRANSPARENCY gate. The engine's chara draw path is
+     * func_8005AC50's ST-bit code word (the isTransparent prim bit -> the
+     * GPU ABE bit, bodyprog_80056D8C.c:1968/:2027) plus the file-shipped
+     * ILM STP class, and the SW twin's pass select (the law,
+     * sh1_water.c:5534-5556) draws BOTH as ABR dst-read classes:
+     * charaT > 0 (a TransparentSet(true) chara — the vbase-owned
+     * transpState lookup, sh1_anm.c:4229-4244) -> RP_ADD_TEX_STP /
+     * RP_AVG_TEX_STP / RP_SUB_TEX by the abrOverride || charaAbr;
+     * charaT < 0 && charaStp && charaAbr >= 0 (the file-shipped ghost
+     * class — sh1xStp + the CHARA_FILE_INFOS sh1xBlendMode extra,
+     * sh1_water.c:5544-5550) -> RP_AVG_TEX / RP_ADD_TEX / RP_SUB_TEX
+     * (enum sh1_raster.c:426-427, the dst-read blend arms :1385/:1466).
+     * Neither HW backend has a dst-read chain (the same replacer gap as
+     * the water gates above) and quadPass's own select (:2607-2609) has
+     * NO chara arm — alphaMode alone picks OPAQUE/MASK/BLEND, so a
+     * transparent chara rendered OPAQUE on GLES/Vulkan. The gate is the
+     * LAW'S OWN BRANCH PREDICATE lifted to the frame level: any frame
+     * whose scene carries a chara item that would take an ABR branch
+     * falls the whole frame back to the software twin (render_frame
+     * draws the RP_*_STP / RP_AVG_TEX branches engine-verbatim). The
+     * same fallback class as the waterLive/waterAdd gates above; the
+     * full shader ABR arms stay queued (WORKLOG.md:117).               */
+    for (int i = 0; i < sc->itemCount; i++) {
+        const DrawItem *it = &sc->item[i];
+        const MaterialInfo *cm = (it->matIdx >= 0 && it->matIdx < sc->matCount)
+                               ? &sc->mat[it->matIdx] : NULL;
+        int charaT = sh1_anm_item_transparent(it->vbase);
+        if (charaT > 0 || (charaT < 0 && cm && cm->charaStp && cm->charaAbr >= 0)) {
+            HWLOGE("item %d '%s' flags the W179 chara semi-transparency "
+                   "(transpState %d, charaStp %d, charaAbr %d) — the ABR "
+                   "dst-read class is software-twin territory; falling "
+                   "back for this frame", i, it->name, charaT,
+                   cm ? cm->charaStp : 0, cm ? cm->charaAbr : -1);
+            return 0;
+        }
+    }
     if (g_lightDump && R->env) {
         const ShLight *Ld = &R->env->light;
         fprintf(g_lightDump, "POSE F%d pos=%d,%d,%d dir=%d,%d,%d f28=%d,%d,%d f30=%d,%d,%d dqa=%d int=%d cam=%.3f,%.3f,%.3f\n",
