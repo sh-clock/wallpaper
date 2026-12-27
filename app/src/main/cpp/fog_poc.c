@@ -145,6 +145,7 @@
                               * (sh1x_rot_matrix_zxy_neg, r2_cam_mat_noise),
                               * before sh1_main.c (--vcam) */
 #include "sh1_main.c"
+
 /* ============================================================================
  * W173 — the Android graft re-home seam (the twin's documented android
  * divergence; fog_poc.c is wallpaper infrastructure, not one of the

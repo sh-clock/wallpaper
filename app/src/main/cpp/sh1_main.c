@@ -3017,7 +3017,6 @@ static int run_window_x11(LiveApp *A) {
 static int run_window_android(LiveApp *A);
 #endif
 
-
 /* ------------------------------------------------------------------ */
 /* realtime dispatcher + headless benchmark                            */
 /* ------------------------------------------------------------------ */

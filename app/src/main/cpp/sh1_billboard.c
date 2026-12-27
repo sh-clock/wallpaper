@@ -1021,3 +1021,4 @@ static void sh_env_reset(ShEnv *env, double t) {
      * preset — see 15152-15209).                                   */
     env->primType = 0;                 /* cancel any in-flight S32 blend    */
 }
+
