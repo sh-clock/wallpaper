@@ -831,6 +831,17 @@ static int run_window_android(LiveApp *A) {
             double cap = g_and_fps_cap;
             if (cap <= 0.0 || (A->maxFps > 0.0 && cap > A->maxFps))
                 cap = A->maxFps;
+            /* W195 (BUG-1): in the sub-15 sampled-presentation regime the
+             * PRESENT pass must ride the SAME 30 Hz cadence as the skip
+             * passes — the F26 law above. Pacing it at 1/cap instead
+             * stretches this pass's dt past the 2-tick V_BLANKS_MAX
+             * catch-up clamp in live_advance (sh1_preview.c:246-251), and
+             * the excess wall time is DROPPED — the world running at
+             * (30+cap)/(60-cap) speed (80% at cap 10, 52% at 1). The
+             * accumulator still samples cap/30 of the passes, so the
+             * long-term present rate stays EXACTLY cap/s.                  */
+            if (cap > 0.0 && cap < 15.0)
+                cap = 30.0;
             live_pace(t0, cap > 0.0 ? 1.0 / cap : 0.0);
         }
     }

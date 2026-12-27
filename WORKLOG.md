@@ -221,3 +221,55 @@ identical diagnostic set as the PoC's own file (the seam adds zero
 errors — the gate-1 zero-warning proof). 20 carried files
 md5-identical to PoC main 6696c163; sh1_main.c = PoC + the exact 12
 seam lines (verified: diff(poc, twin) == the seam, byte-identical).
+
+## SESSION W195 RECORD (2026-12-27) — THE SUB-15 PRESENT-PASS CADENCE FIX (VER-C/BUG-1, the W195 audit branch)
+
+The zero-trust audit defect, independently VERIFIED on this worktree
+(base 62527fd): sh1_android_glue.c's bottom pacing block paced the
+sub-15 F26 sampled-presentation regime's PRESENT pass at 1/cap while
+every skip pass rides the 30 Hz grid — the present pass's dt then
+exceeds live_advance's 2-tick V_BLANKS_MAX catch-up clamp
+(sh1_preview.c:246-251; the engine's g_IntervalVBlanks=2 30 Hz grid,
+decomp game_sys_states.c:90) and the excess wall time is DROPPED: the
+world runs at (30+cap)/(60-cap) speed — 80% at cap 10, 63.6% at 5,
+52.5% at 1 — and the present rate lands at 30*cap/(60-cap), BELOW the
+documented cap/s. This violated the F26 law documented 20 lines above
+the defect (sh1_android_glue.c:721-731: "the tick grid (and the world)
+keeps advancing at real time") and the JNI contract (sh1_jni.c:287-293
+"sub-15 rates ... world speed stays real-time"; Sh1Native.java:33-36).
+Reachable: the settings fps slider 1..60 step 1
+(fragment_settings.xml:176-184 -> SettingsFragment.java:162-172 ->
+getBootFps, Sh1WallpaperService.java:1550-1556 -> the engine's own
+--fps -> A->maxFps), the F1 governor ladder's step-downs (cap*0.8,
+cap*2/3 — a user cap 20 steps to 13.33; 15 steps to 12/10), and any
+setFpsCap < 15.
+
+THE FIX (one law line + guard + comment, sh1_android_glue.c:830-846):
+in the sub-15 regime the present pass rides the SAME 30 Hz cadence —
+`if (cap > 0.0 && cap < 15.0) cap = 30.0;` before live_pace — so the
+accumulator still samples cap/30 of the passes (present rate EXACTLY
+cap/s) while every pass's dt stays one 30 Hz tick (world speed
+EXACTLY 1.0). caps >= 15 and the uncapped path are untouched.
+
+PROOFS: (1) the closed forms re-derived and confirmed by the host
+harness bench/w195_present_pacing_test.c (a faithful transcription of
+the glue pass loop + live_advance's clamp/fire + live_pace, run on a
+virtual clock between pattern-aligned present completions): the
+UNFIXED law matches world=(30+cap)/(60-cap) and present=30*cap/(60-cap)
+to <1e-9 for cap 1/5/10/14/13.333; the FIXED law gives world speed
+1.000000000 and present rate exactly cap/s for the same caps; caps
+15/24/30/60 bit-identical under both laws (the fix inert). Build line:
+cc -O2 -std=c99 -Wall -Wextra -o w195_present_pacing_test
+bench/w195_present_pacing_test.c -lm (rc=0, 0 warnings, PASS).
+(2) bench/android_host_compile.sh ALL 4 gates PASS on the fixed tree;
+unity-TU check `cc -fsyntax-only -std=c99 -I. fog_poc.c` rc=0 zero
+diagnostics; the changed TU standalone under the gate's Android flag
+set: 0 errors, 0 warnings.
+
+Adjacent observation (NOT fixed here — a candidate for its own wave):
+the render-every-pass band 16..29 has its own remainder-drop at
+non-divisor caps (cap 16: the fractional tick remainder builds to the
+2-tick clamp and drops 25 ms per 125 ms — 80% world speed; 18: 90%;
+19: 95%); the F26 comment's own "15/24/30/60 stay EXACTLY" list is
+accurate, but the v7 comment's blanket "lower present rate only
+duplicates tick state" over-claims for those caps.
