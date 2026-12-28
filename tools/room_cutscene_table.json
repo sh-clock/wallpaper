@@ -3553,7 +3553,7 @@
      "line": 424,
      "site": "src/maps/map6_s02/map6_s02_2.c:424 Fs_QueueStartRead(FILE_ANIM_UFO5_DMS, FS_BUFFER_13)"
     },
-    "driver": "map6_s02_2.c:func_800CFC34",
+    "driver": "map6_s02_2.c:func_800CFC34 + func_800D0500 + func_800D32D0",
     "trigger": {
      "idx": 9,
      "completeFlag": "EventFlag_460",
@@ -3661,7 +3661,27 @@
      "src/maps/map6_s02/map6_s02_2.c:455 (Dms_HeaderFixOffsets(FS_BUFFER_13))",
      "src/maps/map6_s02/map_events.c:84-92"
     ],
-    "proven": true
+    "proven": true,
+    "eventChain": {
+     "note": "W181 (the S3/BGM family remainder): the UFO ending's three fns are ONE deterministic event-scanner chain — the engine walks them back-to-back and the port compiles the class 'event-chain' (the sequential hand-off at the walk's fn-group END). The headless walk takes the chain branch at EVERY link (the chain is the UFO ending path itself).",
+     "links": [
+      {
+       "fromFn": "func_800CFC34",
+       "flag": "EventFlag_469",
+       "setCite": "src/maps/map6_s02/map6_s02_2.c:415-421 (case 0: the set gated on EventFlag_456+457+458+459 — the four extra-ending clears, all TRUE on the UFO ending path the channeling stone trigger already proved)",
+       "handoffCite": "src/maps/map6_s02/map_events.c:93-101 (MAP_EVENTS[10]: requiredFlag EventFlag_469, EventTriggerType_Tick -> eventParam 5 = func_800D0500)",
+       "endGateCite": "src/maps/map6_s02/map6_s02_2.c:558-561 (the fn0 default clause: flag 469 set -> SysWork_StateSetNext(SysState_Gameplay) — the scan tick that fires the next link)",
+       "toFn": "func_800D0500"
+      },
+      {
+       "fromFn": "func_800D0500",
+       "flag": "EventFlag_588",
+       "setCite": "src/maps/map6_s02/map6_s02_2.c:954 (the case-13 ScreenFadeState_FadeOutComplete: Savegame_EventFlagSet(EventFlag_588) + SysWork_StateSetNext(SysState_Gameplay))",
+       "handoffCite": "src/maps/map6_s02/map_events.c:76-83 (MAP_EVENTS[8]: requiredFlag EventFlag_588, EventTriggerType_Tick -> eventParam 6 = func_800D32D0)",
+       "toFn": "func_800D32D0"
+      }
+     ]
+    }
    }
   ],
   "MAP6_S04": [
@@ -6262,6 +6282,7 @@
      "src/maps/map7_s03/map7_s03_3.c:6084 (Fs_QueueStartRead(FILE_ANIM_LAST3_DMS, FS_BUFFER_18))",
      "src/maps/map7_s03/map7_s03_3.c:6084 (Fs_QueueStartRead(FILE_ANIM_LAST3_DMS, FS_BUFFER_18))",
      "src/maps/map7_s03/map7_s03_3.c:5332 (the call site inside func_800E3390)",
+     "src/maps/map7_s03/map7_s03_3.c:5390 (func_800E3390 case 8 vial branch: Fs_QueueStartRead(FILE_ANIM_LAST3_DMS, FS_BUFFER_18) gated !D_800F4815; the twin of the boot queue func_800E4714 case 29 :6084 — fires only on the Pad-skip path, D_800F4805 = 5 at :5263)",
      "src/maps/map7_s03/map7_s03_3.c:5839 (driver func_800E4714)",
      "src/maps/map7_s03/map_events.c:63-68",
      "src/maps/map7_s03/map7_s03_3.c:6084 (func_800E4714 case 29: Fs_QueueStartRead(FILE_ANIM_LAST3_DMS, FS_BUFFER_18) - the queue by the PREVIOUS driver)",
@@ -6582,6 +6603,7 @@
      "src/maps/map7_s03/map7_s03_3.c:6533 (Fs_QueueStartRead(FILE_ANIM_LAST4_DMS, FS_BUFFER_20))",
      "src/maps/map7_s03/map7_s03_3.c:6533 (Fs_QueueStartRead(FILE_ANIM_LAST4_DMS, FS_BUFFER_20))",
      "src/maps/map7_s03/map7_s03_3.c:5343 (the call site inside func_800E3390)",
+     "src/maps/map7_s03/map7_s03_3.c:5398 (func_800E3390 case 8 vial branch: Fs_QueueStartRead(FILE_ANIM_LAST4_DMS, FS_BUFFER_20) gated !D_800F4816; the twin of the boot queue func_800E514C case 56 :6533 — fires only on the Pad-skip path, D_800F4805 = 5 at :5263)",
      "src/maps/map7_s03/map7_s03_3.c:6111 (driver func_800E514C)",
      "src/maps/map7_s03/map7_s03_3.c:6123 (Dms_HeaderFixOffsets(FS_BUFFER_18))",
      "src/maps/map7_s03/map_events.c:63-68",
