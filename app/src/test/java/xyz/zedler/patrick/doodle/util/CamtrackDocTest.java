@@ -479,6 +479,86 @@ public class CamtrackDocTest {
   }
 
   /* ------------------------------------------------------------------ */
+  /* V45 (G4-F2 / H1-F3, the W146-V follow-up): duplicate-key REFUSAL at  */
+  /* import — the reference editor's law mirrored (camtrack.html           */
+  /* importCamdatText: jsonDuplicateKey refuses naming the key). The low-  */
+  /* level parser keeps JS LAST-wins (the test above — unchanged); the    */
+  /* IMPORT refuses the file instead of silently previewing the wrong     */
+  /* parse (the C engine reads the FIRST occurrence: the member loop
+  /* sh1_json.c:208-234, jpush :48-61, jget :353-359).                                                    */
+
+  @Test
+  public void duplicateKeyScannerBasics() {
+    // no duplicates
+    Assert.assertNull(CamtrackJson.duplicateKey(
+        "{\"a\": 1, \"b\": {\"a\": 2}}"));           // sibling scopes
+    Assert.assertNull(CamtrackJson.duplicateKey(
+        "{\"a\": 1, \"arr\": [{\"a\": 1}, {\"a\": 2}]}"));
+    // value strings that follow a comma/brace are NOT keys
+    Assert.assertNull(CamtrackJson.duplicateKey(
+        "{\"a\": \"x\", \"b\": \"a\"}"));
+    // the SAME key twice in ONE scope -> named
+    Assert.assertEquals("type", CamtrackJson.duplicateKey(
+        "{\"type\": \"fixed\", \"type\": \"line\"}"));
+    // inner scope duplicate
+    Assert.assertEquals("k", CamtrackJson.duplicateKey(
+        "{\"a\": 1, \"b\": {\"k\": 1, \"k\": 2}}"));
+    // ws between the string and ':' (any amount) — still a key
+    Assert.assertEquals("k", CamtrackJson.duplicateKey(
+        "{\"k\"  \t\r\n : 1, \"k\": 2}"));
+    // a string NOT followed by ':' is a value — no false duplicate
+    Assert.assertNull(CamtrackJson.duplicateKey(
+        "{\"a\": \"b:c\"}"));
+  }
+
+  @Test
+  public void duplicateKeyScannerDecodesEscapes() {
+    // the W2-E F2 hostile case: the backslash-u0065 escape decodes BEFORE
+    // comparing — a key spelled s-p-backslash-u-0-0-6-5-e-d-M-S IS the same
+    // key as "speedMS"
+    Assert.assertEquals("speedMS", CamtrackJson.duplicateKey(
+        "{\"speedMS\": 10, \"sp\\u0065edMS\": 20}"));
+    // classic escapes decode too: the ESCAPED "a\n" and the RAW-newline
+    // key "a⏎" are the SAME key after decoding
+    Assert.assertEquals("a\n", CamtrackJson.duplicateKey(
+        "{\"a\\n\": 1, \"a\n\": 2}"));
+    // distinct escapes stay distinct
+    Assert.assertNull(CamtrackJson.duplicateKey(
+        "{\"a\\tb\": 1, \"a b\": 2}"));
+  }
+
+  @Test
+  public void camdatImportRefusesDuplicateKeys() {
+    // a hand-edited camdat with a duplicated key: the import is REFUSED
+    // (ParseException naming the key), not silently last-wins-parsed
+    String hostile = "{\"generatedBy\": \"camtrack\", \"models\": ["
+        + "{\"file\": \"THRF9FD.glb\", \"tracks\": ["
+        + "{\"id\": \"t1\", \"type\": \"fixed\", \"type\": \"line\"}"
+        + "]}]}";
+    try {
+      CamtrackDoc.parse(hostile);
+      Assert.fail("expected the V45 dup-key refusal");
+    } catch (CamtrackJson.ParseException e) {
+      Assert.assertTrue("names the key: " + e.getMessage(),
+          e.getMessage().contains("\"type\""));
+      Assert.assertTrue("names the law: " + e.getMessage(),
+          e.getMessage().contains("FIRST"));
+    }
+    // the refusal fires BEFORE the syntax error (the reference order:
+    // the dup scan precedes JSON.parse in importCamdatText)
+    try {
+      CamtrackDoc.parse("{\"a\": 1, \"a\": 2, TRAILING-GARBAGE");
+      Assert.fail("expected the V45 dup-key refusal");
+    } catch (CamtrackJson.ParseException e) {
+      Assert.assertTrue(e.getMessage().contains("Duplicate JSON key"));
+    }
+    // the shipped camdat (the editor writer's own output) carries no
+    // duplicates: it parses unchanged through the scan
+    CamtrackDoc doc = CamtrackDoc.parse(SHIPPED);
+    Assert.assertFalse(doc.models.isEmpty());
+  }
+
+  /* ------------------------------------------------------------------ */
   /* the legacy flag derivation (writeEnvToModelLive port)               */
 
   @Test
