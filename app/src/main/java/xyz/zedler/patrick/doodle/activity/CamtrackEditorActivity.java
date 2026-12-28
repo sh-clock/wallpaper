@@ -78,6 +78,7 @@ import xyz.zedler.patrick.doodle.databinding.SheetEditorPropsBinding;
 import xyz.zedler.patrick.doodle.model.Sh1Option;
 import xyz.zedler.patrick.doodle.service.Sh1WallpaperService;
 import xyz.zedler.patrick.doodle.util.CamtrackDoc;
+import xyz.zedler.patrick.doodle.util.CamtrackJson;
 import xyz.zedler.patrick.doodle.util.CamtrackMath;
 import xyz.zedler.patrick.doodle.util.HapticUtil;
 import xyz.zedler.patrick.doodle.util.PrefsUtil;
@@ -260,7 +261,16 @@ public class CamtrackEditorActivity extends AppCompatActivity
     getOnBackPressedDispatcher().addCallback(this, backCallback);
 
     if (!loadDocument()) {
-      Toast.makeText(this, R.string.sh1_camtrack_editor_error, Toast.LENGTH_LONG).show();
+      /* V45: name the parse's own reason when it has one (the dup-key
+         refusal names the key; the strict parser names the position) —
+         the reference editor's toast does the same (camtrack.html
+         importCamdatText: 'Duplicate JSON key "k" — …' / 'Not valid
+         JSON: …'); the localized headline stays the first line */
+      String reason = lastParseError;
+      Toast.makeText(this,
+          reason == null ? getText(R.string.sh1_camtrack_editor_error)
+              : getText(R.string.sh1_camtrack_editor_error) + "\n" + reason,
+          Toast.LENGTH_LONG).show();
       finish();
       return;
     }
@@ -371,6 +381,11 @@ public class CamtrackEditorActivity extends AppCompatActivity
   /* ------------------------------------------------------------------ */
   /* the document                                                         */
 
+  /** V45: the parse failure's own message (null when the load failed for
+   *  a non-parse reason) — surfaced by the boot error toast so the user
+   *  knows WHICH key to de-duplicate / WHERE the JSON broke. */
+  private String lastParseError;
+
   private boolean loadDocument() {
     byte[] data = readActiveCamdat();
     if (data == null || data.length == 0) {
@@ -379,6 +394,9 @@ public class CamtrackEditorActivity extends AppCompatActivity
     snapshot = data;
     try {
       doc = CamtrackDoc.parse(new String(data, StandardCharsets.UTF_8));
+    } catch (CamtrackJson.ParseException e) {
+      lastParseError = e.getMessage();
+      return false;
     } catch (Exception e) {
       return false;
     }

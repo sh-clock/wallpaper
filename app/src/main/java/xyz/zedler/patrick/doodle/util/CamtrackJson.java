@@ -85,6 +85,113 @@ public final class CamtrackJson {
     return v;
   }
 
+  /* ---- V45 (G4-F2 / H1-F3): duplicate-key parity with the C engine ----
+   *
+   * The C mini parser keeps every member in document order (the object
+   * member loop sh1_json.c:208-234; jpush :48-61 appends without de-dup)
+   * and every accessor returns the FIRST match (jget, sh1_json.c:353-359) — FIRST-wins. This parser (and ECMAScript
+   * JSON.parse, which it mirrors) is LAST-wins: a hand-edited camdat with a
+   * duplicated key ({"type":"fixed",..., "type":"line"}) silently previews a
+   * DIFFERENT track in this editor than the engine boots — no error on either
+   * side, the silent class. Well-formed camdats (the editor's own writer)
+   * never carry duplicates. This is the exact textual scanner of the reference
+   * editor's jsonDuplicateKey (camtrack.html V45): escape-aware strings
+   * (the u005CuXXXX form DECODED before comparing — a hostile key spelled
+   * "sp" + backslash + "u0065edMS" IS the same key as "speedMS"; the W2-E F2
+   * law); per-object scopes; a string is a KEY
+   * iff the next non-ws char is ':'. Returns the first duplicate key at a
+   * scope, or null. The CALLER refuses the import naming the key (the file
+   * still loads in the C, first-wins — the editor refuses to silently preview
+   * the WRONG parse instead of showing something the engine does not boot). */
+  public static String duplicateKey(String text) {
+    if (text == null) {
+      return null;
+    }
+    java.util.ArrayDeque<java.util.HashSet<String>> scopes =
+        new java.util.ArrayDeque<>();
+    int n = text.length();
+    int i = 0;
+    while (i < n) {
+      char c = text.charAt(i);
+      if (c == '"') {
+        int j = i + 1;
+        StringBuilder s = new StringBuilder();
+        while (j < n && text.charAt(j) != '"') {
+          if (text.charAt(j) == '\\' && j + 1 < n) {
+            char esc = text.charAt(j + 1);
+            if (esc == 'u' && j + 5 < n) {
+              String hex = text.substring(j + 2, j + 6);
+              boolean hexOk = hex.length() == 4;
+              for (int k = 0; hexOk && k < 4; k++) {
+                char h = hex.charAt(k);
+                if (!((h >= '0' && h <= '9') || (h >= 'a' && h <= 'f')
+                    || (h >= 'A' && h <= 'F'))) {
+                  hexOk = false;
+                }
+              }
+              if (hexOk) {
+                s.append((char) Integer.parseInt(hex, 16));
+                j += 6;
+                continue;
+              }
+            }
+            switch (esc) {
+              case '"':  s.append('"');  break;
+              case '\\': s.append('\\'); break;
+              case '/':  s.append('/');  break;
+              case 'b':  s.append('\b'); break;
+              case 'f':  s.append('\f'); break;
+              case 'n':  s.append('\n'); break;
+              case 'r':  s.append('\r'); break;
+              case 't':  s.append('\t'); break;
+              default:   s.append(esc);  break;  /* invalid escape:
+                                  JSON.parse throws later anyway */
+            }
+            j += 2;
+          } else {
+            s.append(text.charAt(j));
+            j++;
+          }
+        }
+        i = j + 1;                       /* past the closing quote */
+        int k = i;
+        while (k < n) {
+          char w = text.charAt(k);
+          if (w == ' ' || w == '\t' || w == '\n' || w == '\r') {
+            k++;
+          } else {
+            break;
+          }
+        }
+        if (k < n && text.charAt(k) == ':') {   /* it's a KEY */
+          java.util.HashSet<String> top = scopes.peek();
+          if (top != null) {
+            String key = s.toString();
+            if (!top.add(key)) {
+              return key;                /* duplicate at this scope */
+            }
+          }
+          i = k;
+        }
+        continue;
+      }
+      if (c == '{') {
+        scopes.push(new java.util.HashSet<String>());
+        i++;
+        continue;
+      }
+      if (c == '}') {
+        if (!scopes.isEmpty()) {
+          scopes.pop();
+        }
+        i++;
+        continue;
+      }
+      i++;
+    }
+    return null;
+  }
+
   private static final class Parser {
     final String s;
     final int len;

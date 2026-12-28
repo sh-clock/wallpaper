@@ -477,6 +477,25 @@ public final class CamtrackDoc {
 
   @SuppressWarnings("unchecked")
   public static CamtrackDoc parse(String text) {
+    /* V45 (G4-F2 / H1-F3, the W146-V follow-up): duplicate-key REFUSAL at
+     * import — the reference editor's law (camtrack.html importCamdatText:
+     * the jsonDuplicateKey scan refuses the import naming the key). The C
+     * engine reads the FIRST occurrence (the object member loop sh1_json.c:208-234;
+     * jpush :48-61 appends without de-dup; jget :353-359 returns the first
+     * match) while this
+     * parser mirrors JS JSON.parse's LAST-wins: a hand-edited camdat with a
+     * duplicated key silently previewed a DIFFERENT track than the engine
+     * boots. The scan runs BEFORE the parse (the reference order — the dup
+     * refusal takes precedence over the syntax error, both name the
+     * reason); well-formed camdats (the editor's own writer) never carry
+     * duplicates, so only the hostile/hand-edited class is refused. */
+    String dupKey = CamtrackJson.duplicateKey(text);
+    if (dupKey != null) {
+      throw new CamtrackJson.ParseException("Duplicate JSON key \"" + dupKey
+          + "\" — the C engine reads the FIRST occurrence, JSON.parse the"
+          + " last: de-duplicate the file (silent engine/preview divergence"
+          + " refused)");
+    }
     CamtrackDoc doc = new CamtrackDoc();
     Object root = CamtrackJson.parse(text);
     Map<String, Object> rootMap = CamtrackJson.asObj(root);
