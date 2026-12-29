@@ -392,3 +392,52 @@ test gates (w201_hum/w201_playersfx/w206_*/w207_*) are not mirrored here
 (the tools/tests mirror is a curated PoC-tree-shaped set that runs
 PoC-side; the twins' runnable gate is android_host_compile + anim_suite
 in CI). (3) The corpus re-pin when the PoC-side re-rip lands.
+
+## SESSION W214 RECORD (2026-12-30) — THE W214 TWIN CARRY (PoC main b5a5e0d, v33.386 — the post-W207 engine wave)
+
+THE DELTA: the twin's last engine carry was W207 (PoC-main acbe8fef,
+v33.379). Since then the twin closed the W210/W211 audit families via
+its own audit PRs (#370-#374) and the W213 wave (#375-#377, the glue/
+java/weather work), while the PoC landed the W208 spawnmap + W212 LAST5
++ W214 boss-seed families, the glass/ufo/vcam/worldobj/hud/sh1x-ot
+docs re-points and the ENBAN TIM half-decode fix. Pre-carry md5 audit:
+14 shared TUs drifted; 13 pure historical PoC blobs (pure carry lag)
++ sh1_dms.c, which additionally carried the twin's own W211-D LAST5
+rows — subsumed: the PoC's own W211-D family at HEAD carries the
+identical 3 rows + comment, so the byte-copy loses nothing.
+
+CARRIED: 14 engine TUs byte-copied into app/src/main/cpp/ (md5 ==
+PoC main b5a5e0d, the table in the PR): sh1_anm.c, sh1_anm.h,
+sh1_dms.c, sh1_dms_dr_tab.h, sh1_glass.c, sh1_hud.c,
+sh1_npc_enemy_state_map.h, sh1_scene.c, sh1_sh1x_ot.c, sh1_ufo.c,
+sh1_vcam.c, sh1_vcam.h, sh1_worldobj.c, ufo_tim_data.h.
+
+THE TWIN'S OWN SEAMS VERIFIED INTACT (no re-graft needed this wave —
+the PoC-side drift on each seam file's base is ZERO, diff-verified
+hunk-exact): fog_poc.c's W173 EOF graft (+22/-0); sh1_main.c's Android
+dispatch seam (+12/-0 exact — the PoC's sh1_main.c is unchanged since
+W201, so the twin's base is current); sh1_env.c's 2 S32 struct/set_pair
+grafts (+28/-0); sh1_billboard.c's 3 S32 grafts; sh1_android_glue.c/
+sh1_jni.c/sh1_hw_* untouched (the delta changes no API they consume);
+the Java layer untouched.
+
+PROOFS: bench/android_host_compile.sh ALL 4 GATES PASS (18/18
+sh1_android_ bridges, the graft statics + HW seam on the object,
+10/10 + 8/8 + 10/10 audio/bgm surfaces, 13/13 + 11/11 + 44 JNI
+bridges; the gate-3 -Wformat-truncation notes at sh1_anm.c:843/
+sh1_audio.c:4916 are the pre-existing PoC-side sites, 0 in-window diff
+lines at both); bench/build_host_engine.sh BUILD OK; the desktop unity
+check cc -fsyntax-only -std=c99 rc=0 zero diagnostics; the plain gcc
+build (gcc -O2 -std=c99 -Wall -Wextra -Wno-unused-parameter) rc=0 0
+warnings, with the md5-law proof: the PoC HEAD build with ONLY the
+twin's grafted sh1_env.c/sh1_billboard.c substituted == the twin's own
+binary, byte-identical (94cc5de521383e4096630ecd9bba34e8 both sides —
+the twin's plain binary differs from the PoC's d9646906… by exactly
+the documented env/billboard S32 seam, live code in the desktop build
+too); the PoC clean build at b5a5e0d rc=0, 0 warnings; the audio JNI
+gate SKIP (no riptest corpus — the PoC-side re-rip in flight, the
+documented skip state).
+
+REMAINS: unchanged from the W207 list (the gen_map_anim_infos.py
+generator adaptation PR; the corpus re-pin when the PoC-side re-rip
+lands).
