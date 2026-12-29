@@ -74,7 +74,8 @@ import xyz.zedler.patrick.doodle.util.Sh1Storage;
  *   - The engine boots with --preset N (Gfx_MapEnvSet(N,N)) carrying the
  *     effective env mode from the app settings: Auto Mode computes
  *     day/night on the DEVICE clock with the USER'S schedule times
- *     (default 06:00-18:00) -> preset 1 / preset 6; manual mode uses the
+ *     (default 06:00-18:00) -> preset 1 / preset 3 (the v9 F27 night
+ * street + FLASHLIGHT — was 6); manual mode uses the
  *     persisted preset choice. A user weather override boots as
  *     --weather-target N (the engine's sharedFunc_800D0B18); -1 keeps the
  *     scene's own camdat recipe.
@@ -820,7 +821,7 @@ public class Sh1WallpaperService extends WallpaperService {
        * "scene default" (no --weather-target passed, sh1_jni.c's
        * useWeather gate), and the engine resolves the model by the
        * RUNNING GLB (camdat_load's basename match + the FIRST-MODEL
-       * fallback, sh1_camdat.c:591-605) and the track by the boot's
+       * fallback, sh1_camdat.c:602-624) and the track by the boot's
        * --track N (else its playTarget, :728-732). The prefs
        * resolution stays the pre-boot fallback (a wallpaper that
        * never booted shows the selection it WILL boot). */
@@ -841,12 +842,12 @@ public class Sh1WallpaperService extends WallpaperService {
    * W121: the engine's own camdat fold for a RUNNING boot — camdat_load's
    * model match (the basename law + the FIRST-MODEL fallback when the
    * booted GLB matches no model: the bundled default scene / the cutscene
-   * GLB / a GLB dropped from the camdat, sh1_camdat.c:591-605) and the
+   * GLB / a GLB dropped from the camdat, sh1_camdat.c:602-624) and the
    * track the boot selected (the --track N index — the engine hard-errors
-   * an out-of-range one at sh1_main.c:5286-5293, the app's stale-index
+   * an out-of-range one at sh1_main.c:6366-6370, the app's stale-index
    * fallback is the playTarget — else the engine's playTarget law: the
    * first ENABLED kept track, track 0 when none is enabled,
-   * sh1_camdat.c:728-732/:796-798).
+   * sh1_camdat.c:893-897/:898).
    */
   private static int runningSceneWeather(JSONObject root, String glbFile, int trackIdx) {
     try {
@@ -858,7 +859,7 @@ public class Sh1WallpaperService extends WallpaperService {
       java.util.ArrayList<JSONObject> kept = keptTracksOf(model);
       if (kept.isEmpty()) {
         /* the engine's fallback to a model with zero kept tracks makes
-         * camdat_load itself fail (:797-799 — trackCount 0 -> return 0,
+         * camdat_load itself fail (:884/:898 — trackCount 0 -> return 0,
          * no camdat at all) — the MAP0 boot recipe stands. */
         return MAP0_DEFAULT_WEATHER;
       }
@@ -887,7 +888,7 @@ public class Sh1WallpaperService extends WallpaperService {
   }
 
   /**
-   * W121: camdat_load's own model resolution (sh1_camdat.c:591-605) —
+   * W121: camdat_load's own model resolution (sh1_camdat.c:602-624) —
    * the raw-models walk, the jstr-strict file read, the BASENAME compare
    * against the booted GLB, and the FIRST-MODEL fallback when nothing
    * matches. A JSON-null element walks like the C's jat() slot (a model
@@ -909,7 +910,7 @@ public class Sh1WallpaperService extends WallpaperService {
     return model;
   }
 
-  /** the engine's own baseName (camdat_load, sh1_camdat.c:593-606): the
+  /** the engine's own baseName (camdat_load, sh1_camdat.c:602-607): the
    * text after the last '/', the whole string when none — the Android
    * build's law (the _WIN32 backslash companion does not apply). */
   private static String fileNameBase(String file) {
@@ -1002,12 +1003,12 @@ public class Sh1WallpaperService extends WallpaperService {
         for (int i = 0; i < models.length(); i++) {
           JSONObject m = models.optJSONObject(i);
           /* W121 (the engine's model-match law, camdat_load itself,
-           * sh1_camdat.c:591-605): the C reads the file with jstr
-           * (JV_STR-only, sh1_json.c:325-328 — a numeric 123 never
+           * sh1_camdat.c:602-624): the C reads the file with jstr
+           * (JV_STR-only, sh1_json.c:477-480 — a numeric 123 never
            * matches; org.json's optString COERCED it to "123") and
            * compares the booted GLB's BASENAME — strrchr('/') on the
            * raw file (the Android build carries NO backslash case: the
-           * _WIN32 companion at :596-598 is a PC-only law) — a
+           * _WIN32 companion at :604-606 is a PC-only law) — a
            * hand-edited path-y "assets/foo.glb" is what the app boots
            * as "foo.glb" (Sh1Camdat's sanitize keeps the basename; the
            * ENGINE matches it), so this walk must match it too or the
@@ -1032,7 +1033,7 @@ public class Sh1WallpaperService extends WallpaperService {
       JSONObject track = null;
       /* W121 (the W5-2 kept-space law): the KEPT track list — the
        * engine compacts camdat_load_track's survivors
-       * (sh1_camdat.c:790-796) and Sh1Camdat's parse enumerates the
+       * (sh1_camdat.c:887-891) and Sh1Camdat's parse enumerates the
        * same kept list (Sh1Camdat.java:302-324); SH1_TRACK indexes
        * THAT list, so the raw-array read was one track off on every
        * camdat carrying a dropped track (unknown type / a
@@ -1050,7 +1051,7 @@ public class Sh1WallpaperService extends WallpaperService {
              * optString COERCED a numeric id ("id": 5 -> "5") and
              * re-keyed the per-wallpaper override away from the editor's
              * strict twin (the editor re-keys non-string ids,
-             * camtrack.html:7889). */
+             * camtrack.html:8545). */
             if (trackId.equals(strictString(tracks.get(t), "id", ""))) {
               track = tracks.get(t);
               break;
@@ -1063,7 +1064,7 @@ public class Sh1WallpaperService extends WallpaperService {
           if (ti < 0 || ti >= tracks.size()) {
             ti = 0;
             for (int t = 0; t < tracks.size(); t++) {
-              /* W121 (the C's jbool law, sh1_json.c:329-331): JV_BOOL
+              /* W121 (the C's jbool law, sh1_json.c:481-484): JV_BOOL
                * only — the STRING "false" is ABSENT to the engine
                * (the default TRUE stands; org.json's optBoolean coerced
                * it to disabled and the fallback picked a different
@@ -1079,8 +1080,8 @@ public class Sh1WallpaperService extends WallpaperService {
       }
       if (track != null) {
         /* W121 (the track-level isfinite law, the #135 strictClampFinite
-         * carry — sh1_camdat.c:316-327's gate pattern + the editor's
-         * isFinite, camtrack.html:7901-7904): ONLY a finite JSON number
+         * carry — sh1_camdat.c:334-344's gate pattern + the editor's
+         * isFinite, camtrack.html:8558-8559): ONLY a finite JSON number
          * counts, CLAMPED 0..20 — org.json's optInt COERCED "9"->9 and
          * DROPPED 99 where the engine clamps to 20. */
         int v = strictClampFinite(track, day ? "envDay" : "envNight", -1, 0, 20);
@@ -1091,8 +1092,8 @@ public class Sh1WallpaperService extends WallpaperService {
       JSONObject env = model.optJSONObject("env");
       if (env != null) {
         /* W121 (the env-level typeof-number law — the editor's
-         * sanitizeEnv, camtrack.html:7787-7788, and the C's env-field
-         * pattern, sh1_camdat.c:629-636): strict number + clamp 0..20;
+         * sanitizeEnv, camtrack.html:8445-8446, and the C's env-field
+         * pattern, sh1_camdat.c:667-693): strict number + clamp 0..20;
          * NO isfinite here (the editor's |0 maps Infinity to 0 —
          * parity on BOTH sides), a wrong-typed value is absent. */
         int v = strictClamp(env, day ? "dayEnv" : "nightEnv", -1, 0, 20);
@@ -1129,7 +1130,7 @@ public class Sh1WallpaperService extends WallpaperService {
        * usable track, Sh1Camdat.java:352-354). The old raw-array read
        * indexed a DIFFERENT model on every camdat carrying a dropped
        * model; out-of-range now RESETS TO 0 like every other reader of
-       * the pref (resolveBootScene :1298-1300, OtherFragment). */
+       * the pref (resolveBootScene :1627/:1641-1643, OtherFragment). */
       JSONObject model = keptModelAt(models, modelIndex);
       if (model == null) {
         return modelEnvWeather(root, modelIndex);
@@ -1137,17 +1138,17 @@ public class Sh1WallpaperService extends WallpaperService {
       java.util.ArrayList<JSONObject> tracks = keptTracksOf(model);
       // v46 (W5-7): a negative/out-of-range SH1_TRACK (the -1 default after
       // every scene switch) resolves to the FIRST ENABLED track at boot —
-      // the engine's own rule (sh1_camdat.c:728-732, playTarget) applies
+      // the engine's own rule (sh1_camdat.c:893-897, playTarget) applies
       // the ACTIVE track's weatherTarget for exactly this state; resolve
       // the display tier the same way instead of skipping it. W121: the
       // walk is over the KEPT list — the engine compacts exactly the
-      // same way (camdat_load_track's `continue', sh1_camdat.c:790-796)
+      // same way (camdat_load_track's `continue', sh1_camdat.c:887-891)
       // and the pref indexes that compacted list.
       if (!tracks.isEmpty() && (trackIndex < 0 || trackIndex >= tracks.size())) {
         trackIndex = 0;
         for (int t = 0; t < tracks.size(); t++) {
           JSONObject tr = tracks.get(t);
-          /* W121 (the C's jbool law, sh1_json.c:329-331): JV_BOOL only —
+          /* W121 (the C's jbool law, sh1_json.c:481-484): JV_BOOL only —
            * the STRING "false" is ABSENT to the engine, the default TRUE
            * stands (org.json's optBoolean coerced it to disabled). */
           if (strictBool(tr, "enabled", true)) {
@@ -1158,10 +1159,10 @@ public class Sh1WallpaperService extends WallpaperService {
       }
       if (trackIndex >= 0 && trackIndex < tracks.size()) {
         JSONObject tr = tracks.get(trackIndex);
-        /* W121 (the C's per-track gate, sh1_camdat.c:316-327): present
+        /* W121 (the C's per-track gate, sh1_camdat.c:334-344): present
          * + number + isFinite -> CLAMP -1..8; anything else inherits
          * the model env (the editor's sanitizeTrack twin,
-         * camtrack.html:7889-7890). The old optInt COERCED "6"->6
+         * camtrack.html:8545). The old optInt COERCED "6"->6
          * (the engine inherits) and DROPPED 12 where the engine
          * clamps to 8 — the boot argv then carried 2 while the
          * engine's own camdat fold booted 8. */
@@ -1194,8 +1195,8 @@ public class Sh1WallpaperService extends WallpaperService {
   }
 
   /** W121: the env-level weatherTarget read of a RESOLVED model — the
-   * C's env gate (sh1_camdat.c:629-636) + the editor's sanitizeEnv
-   * (camtrack.html:7795): JV_NUM -> clamp -1..8, NO isfinite (a
+   * C's env gate (sh1_camdat.c:667-679) + the editor's sanitizeEnv
+   * (camtrack.html:8449): JV_NUM -> clamp -1..8, NO isfinite (a
    * non-finite maps to 0 via jsToInt32 exactly like the editor's
    * Infinity|0), absent/wrong-typed -> the -1 sentinel -> the MAP0
    * default (the V53 absent semantics). */
@@ -1232,7 +1233,7 @@ public class Sh1WallpaperService extends WallpaperService {
    * engine inherits, an out-of-range 12 was dropped where the engine
    * CLAMPS to 8). The reader bodies are the #135 ones verbatim. ---- */
 
-  /** ECMA-262 ToInt32 — the engine's js_toint32 (sh1_json.c:288-297) */
+  /** ECMA-262 ToInt32 — the engine's js_toint32 (sh1_json.c:443-452) */
   private static int jsToInt32(Number v) {
     double d = v.doubleValue();
     // Double.isFinite is API 24+ — inline the minSdk-23-safe check
@@ -1257,7 +1258,7 @@ public class Sh1WallpaperService extends WallpaperService {
     return v < lo ? lo : (v > hi ? hi : v);
   }
 
-  /** the C's jstr law (sh1_json.c:325-328): a String-typed read —
+  /** the C's jstr law (sh1_json.c:477-480): a String-typed read —
    * non-String values take the default (org.json's optString COERCES:
    * "id": 5 -> "5"). */
   private static String strictString(JSONObject o, String key, String def) {
@@ -1265,7 +1266,7 @@ public class Sh1WallpaperService extends WallpaperService {
     return v instanceof String ? (String) v : def;
   }
 
-  /** the C's jbool law (sh1_json.c:329-331): a Boolean-typed read —
+  /** the C's jbool law (sh1_json.c:481-484): a Boolean-typed read —
    * org.json's optBoolean coerces the STRING "false" to false where
    * the engine treats it as absent (the default stands). */
   private static boolean strictBool(JSONObject o, String key, boolean def) {
@@ -1274,8 +1275,8 @@ public class Sh1WallpaperService extends WallpaperService {
   }
 
   /** strict-number read clamped — the engine's env-field gate
-   * (sh1_camdat.c:629-636) and the editor's sanitizeEnv typeof-number
-   * (camtrack.html:7773-7798): a non-number is ABSENT; a number
+   * (sh1_camdat.c:667-693) and the editor's sanitizeEnv typeof-number
+   * (camtrack.html:8425-8449): a non-number is ABSENT; a number
    * (finite or not) flows to the clamp exactly like the editor's |0
    * (Infinity|0 = 0). */
   private static int strictClamp(JSONObject o, String key, int def, int lo, int hi) {
@@ -1284,8 +1285,8 @@ public class Sh1WallpaperService extends WallpaperService {
   }
 
   /** the TRACK-level isfinite-as-absent law (the C's gate,
-   * sh1_camdat.c:316-327; the editor's isFinite, camtrack.html:
-   * 7886-7904): a NON-FINITE number reads as ABSENT (the inherit
+   * sh1_camdat.c:334-344; the editor's isFinite, camtrack.html:
+   * 8558-8566): a NON-FINITE number reads as ABSENT (the inherit
    * default), never 0 — the #135 strictClampFinite body verbatim. */
   private static int strictClampFinite(JSONObject o, String key, int def,
       int lo, int hi) {
@@ -1302,11 +1303,11 @@ public class Sh1WallpaperService extends WallpaperService {
 
   /* ---- W121: the kept-space enumeration (the v46 W5-2 law,
    * Sh1Camdat.java:302-324 + the engine's own compaction,
-   * sh1_camdat.c:790-796) — the app writes SH1_TRACK/SH1_SCENE in
+   * sh1_camdat.c:887-891) — the app writes SH1_TRACK/SH1_SCENE in
    * Sh1Camdat's KEPT space; these walks enumerate the same space ---- */
 
-  /** camdat_parse_type's 8 known types (sh1_camdat.c:161-170) + the
-   * curve/polyline >= 2 points rule (:424-426) — camdat_load_track's
+  /** camdat_parse_type's 8 known types (sh1_camdat.c:165-175) + the
+   * curve/polyline >= 2 points rule (:441-444) — camdat_load_track's
    * own drop rules. */
   private static boolean engineKeepsTrack(JSONObject tr) {
     if (tr == null) {
@@ -1318,12 +1319,12 @@ public class Sh1WallpaperService extends WallpaperService {
         || type.equals("polyline") || type.equals("spiral")
         || type.equals("zigzag") || type.equals("figure8");
     if (!known) {
-      return false;   // camdat_load_track: type < 0 -> dropped (:271-272)
+      return false;   // camdat_load_track: type < 0 -> dropped (:289-290)
     }
     if (type.equals("curve") || type.equals("polyline")) {
       JSONArray pts = tr.optJSONArray("points");
       if (pts == null || pts.length() < 2) {
-        return false;   // both need at least 2 anchors (:424-426)
+        return false;   // both need at least 2 anchors (:441-444)
       }
     }
     return true;
@@ -1362,7 +1363,7 @@ public class Sh1WallpaperService extends WallpaperService {
   }
 
   /** the kept model for a SH1_SCENE index — out-of-range RESETS TO 0,
-   * the app's own rule everywhere else (resolveBootScene :1298-1300,
+   * the app's own rule everywhere else (resolveBootScene :1627/:1641-1643,
    * OtherFragment :1199-1201); the old readers CLAMPED to the last raw
    * model and resolved a model the boot never booted. */
   private static JSONObject keptModelAt(JSONArray models, int index) {
@@ -1750,7 +1751,7 @@ public class Sh1WallpaperService extends WallpaperService {
     // loops) start/stop with it. W182: the BED-ONLY re-assert — the
     // engine keeps the BGM clock and the cutscene timeline through a
     // runtime weather change (sh1_audio_bed_start re-keys ONLY the bed,
-    // sh1_audio.c:2858-2919); the old full scheduleBoot hard-restarted
+    // sh1_audio.c:3614-3675); the old full scheduleBoot hard-restarted
     // the room's song from t=0 and replayed every already-fired XA
     // voiceline against the RUNNING engine.
     if (audioRain(sAppliedWeather) != rainWas) {

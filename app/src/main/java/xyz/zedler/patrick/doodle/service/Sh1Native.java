@@ -106,7 +106,10 @@ public final class Sh1Native {
     /**
      * apply an environment preset at runtime (Gfx_MapEnvSet(idx,idx)) —
      * consumed by the engine's realtime loop through its own
-     * mode-application path; ignored while the engine is not running
+     * mode-application path (the first pass consumes any pending slot,
+     * sh1_android_glue.c:585-586); a request landing while no engine
+     * runs is HELD in the pending slot and applied by the NEXT
+     * engine's first pass — callers must not enqueue while stopped
      * (the boot arguments carry the persisted state instead).
      *
      * @param presetIdx MAP_EFFECTS_INFOS index, 0..20
@@ -117,8 +120,8 @@ public final class Sh1Native {
      * v9 F20: apply an environment preset through the engine's own
      * GRADUAL transition — the Gfx_MapEnvUpdate(idx, idx,
      * PrimitiveType_S32, &amp;progress, 0, Q12(100)) progress blend the
-     * game itself uses at its day/night boundaries (map2_s00.c:1352
-     * DoorOfEclipse, map3_s02_2.c:309). The verbatim func_8003F838
+     * game itself uses at its day/night boundaries (map2_s00.c:1429
+     * DoorOfEclipse, map3_s02_2.c:372). The verbatim func_8003F838
      * blend runs on the engine's 30 Hz tick grid; the raised-cosine
      * driver completes in ~3 s. This supersedes sudden env switches at
      * the Auto-Mode day/night boundary.
@@ -130,7 +133,8 @@ public final class Sh1Native {
     /**
      * v9 F23: device-tilt camera offset in DEGREES (yaw = device roll
      * deviation, pitch = device pitch deviation; both clamped to the
-     * user's max shift, 1-3 deg). Applied to the RENDER POSE ONLY —
+     * user's max shift, 1..20 deg — default 3; v9.1 Fix 3 raised
+     * the ceiling). Applied to the RENDER POSE ONLY —
      * the engine's authentic camtrack camera, turn filter, snow and
      * light state are untouched. (0, 0) = neutral.
      */
@@ -390,7 +394,7 @@ public final class Sh1Native {
      * of a ctrl-0x07 event (-1 = not a CC7 event — the scheduler's own
      * tracker consumes it at the event's fire moment, mirroring the
      * engine's control_change case 0x7, smf_io.c:1548-1552; the C twin's
-     * bgm_fire BGMEV_OTHER branch, sh1_bgm.c:731-736). Null when
+     * bgm_fire BGMEV_OTHER branch, sh1_bgm.c:764-769). Null when
      * index is out of range (the caller iterates
      * 0 .. {@link #nativeBgmEventCount()}).
      */
@@ -442,7 +446,7 @@ public final class Sh1Native {
     /**
      * W137: the stream-CC7 law's own row — the 16-entry layerChannels
      * row under the ROW gate (the row parsed without the flags still
-     * governs the unmanaged-channel stream CC7, sh1_bgm.c:455-459);
+     * governs the unmanaged-channel stream CC7, sh1_bgm.c:463-469);
      * EMPTY when the block carries no row at all (the legacy form:
      * every stream factor stays 1). The scheduler's own per-channel CC7
      * tracker (seeded 127 at the arm, written by the stream's
