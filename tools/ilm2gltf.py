@@ -157,7 +157,15 @@ CHARA_FILE_INFOS = {
 # ---------------------------------------------------------------------------
 DECOMP_ROOT = os.environ.get(
     "SH1_DECOMP",
-    "/home/z/my-project/repos/silent-hill-decomp")
+    next((p for p in (
+        "/home/z/my-project/repos/silent-hill-decomp",   # the fleet default
+        "/home/z/my-project/repos/shdecomp",             # W188 (GLB2): the
+        # sibling checkout name — without this probe a bare local run fell
+        # back to the 4-chara legacy roster and FATALed "unknown chara
+        # 'Lisa'" (locally reproduced); the roster fallback must be the
+        # LAST resort, never a silent mis-default
+    ) if os.path.isdir(p)),
+        "/home/z/my-project/repos/silent-hill-decomp"))
 
 
 def load_chara_roster(decomp_root=DECOMP_ROOT):
@@ -2205,7 +2213,7 @@ def _emit_standard_animations(b, anm, keyframe_channels, node_of_bone,
     for r in (entry.get("subAnims") or []):
         rt = _rate(r)
         if (r.get("kfStart") is not None and r.get("kfEnd") is not None
-                and rt and rt > 0
+                and rt and rt != 0
                 and isinstance(r.get("kfStart"), (int, float))
                 and isinstance(r.get("kfEnd"), (int, float))
                 and r["kfEnd"] >= r["kfStart"]):  # W115: a SINGLE-keyframe
@@ -2215,6 +2223,13 @@ def _emit_standard_animations(b, anm, keyframe_channels, node_of_bone,
             # carries its rows (DUMMY.ANM is the 1-kf stub: its whole-file
             # clip [0..0] is exactly this class).  kfEnd < kfStart never
             # occurs in the decoded tables.
+            # W188 (GLB2): rt != 0 — the NEGATIVE-duration reverse-play
+            # rows (Anim_PlayOnce with a negative timestep — the decomp's
+            # MSB.ANM MonsterCybilAnim_10/11 at Q12(-5)/Q12(-10) and
+            # CLD2.ANM row 45/true at Q12(-12)) are real engine anims and
+            # ride animations[] as REVERSED clips (the emission law below);
+            # the old `rt > 0` filter dropped them — the owner's
+            # ALL-animations law violated.
             r = dict(r); r["rate"] = rt
             rows.append(r)
     if not rows:
@@ -2231,8 +2246,24 @@ def _emit_standard_animations(b, anm, keyframe_channels, node_of_bone,
         name = re.sub(r"[^A-Za-z0-9_.-]+", "_",
                       name_prefix + (row.get("name")
                                       or f"anim_{row.get('idx', emitted)}"))
-        times = np.array([(kf - ks) / rate
-                          for kf in range(ks, ke + 1)], dtype=np.float32)
+        # W188 (GLB2): THE REVERSE-PLAY ORDER.  A negative-duration row
+        # (Anim_PlayOnce, timestep = duration*deltaTime < 0, anim.c:236-263)
+        # DECREMENTS anim.time: the play runs from the row's END keyframe
+        # down to its START (the `newTime <= startTime` clamp fires the
+        # linkStatus at the tail).  The glTF clip is the samples in REVERSE
+        # order with POSITIVE ascending times: kfs = [ke..ks], times =
+        # (ke-kf)/|rate| — the pose at time t equals the engine's pose at
+        # keyframe ke - t*|rate| exactly (the alpha blend of two adjacent
+        # kfs is symmetric under reversal).  Positive rows keep the forward
+        # order (kf - ks)/rate.
+        kfs = list(range(ks, ke + 1))
+        if rate < 0:
+            kfs.reverse()
+            times = np.array([(ke - kf) / (-rate) for kf in kfs],
+                             dtype=np.float32)
+        else:
+            times = np.array([(kf - ks) / rate
+                              for kf in kfs], dtype=np.float32)
         t_acc = b._accessor(times, 5126, "SCALAR", len(times),
                             name=f"{name}_t")
         # W118 anim-spec: the samplers[] array + INTEGER channel.sampler
@@ -2256,7 +2287,7 @@ def _emit_standard_animations(b, anm, keyframe_channels, node_of_bone,
             if ti is not None and ti >= 0 and ti < len(tra_ch):
                 frames = tra_ch[ti]["frames"]
                 outs = []
-                for kf in range(ks, ke + 1):
+                for kf in kfs:
                     tv = [frames[kf][i] << anm.scale_log2 for i in range(3)]
                     if ti == 0:
                         tv[1] -= anm.root_y_offset
@@ -2270,7 +2301,7 @@ def _emit_standard_animations(b, anm, keyframe_channels, node_of_bone,
             if ri is not None and ri >= 0 and ri < len(rot_ch):
                 frames = rot_ch[ri]["frames"]
                 outs = []
-                for kf in range(ks, ke + 1):
+                for kf in kfs:
                     m9 = [v << 5 for v in frames[kf]]
                     q = _quat_from_conjugated(m9)
                     outs.append([float(x) for x in q])
@@ -2528,9 +2559,19 @@ def _decode_map_row(base_anm, base_bytes, map_bytes, ks, ke, rate,
     *SCALE frame); rotation int8<<5 -> the S M S-conjugated quaternion).
     Bones 1..boneCount-1; traIdx/rotIdx from the BASE bind poses (the map
     AND weapon blocks ride the base file's bone tables — "one skeleton,
-    three buffers", sh1_anm.c's W135-A3 twin)."""
-    kfs = list(range(ks, ke + 1))
-    times = np.array([(kf - ks) / rate for kf in kfs], dtype=np.float32)
+    three buffers", sh1_anm.c's W135-A3 twin).
+    W188 (GLB2): a NEGATIVE rate (the reverse-play class — the weapon
+    region's 19 rows, weapon_anim_data.c:28/40/52/64...) emits REVERSED:
+    kfs [ke..ks], times (ke-kf)/|rate| — the engine's Anim_PlayOnce with
+    a negative timestep decrements anim.time from the END keyframe to
+    the START (anim.c:236-263)."""
+    if rate < 0:
+        kfs = list(range(ke, ks - 1, -1))
+        times = np.array([(ke - kf) / (-rate) for kf in kfs],
+                         dtype=np.float32)
+    else:
+        kfs = list(range(ks, ke + 1))
+        times = np.array([(kf - ks) / rate for kf in kfs], dtype=np.float32)
     tra, rot = {}, {}
     for b in range(1, base_anm.bone_count):
         ti = base_anm.bind_poses[b]["translationDataIdx"]
@@ -2605,8 +2646,13 @@ def _emit_map_anm_animations(b, base_anm, base_bytes, node_of_bone):
                             or r["kfEnd"] == "ANM_NO_VALUE"):
                         continue      # the blend rows carry no own samples
                     ks, ke = int(r["kfStart"]), int(r["kfEnd"])
-                    if r["rate"] <= 0 or ke < ks or ks < 0:
-                        continue      # the negative-rate reverse-play class
+                    if r["rate"] == 0 or ke < ks or ks < 0:
+                        continue      # the rate-0 static class; W188 (GLB2):
+                    # the NEGATIVE-rate rows (the weapon region's reverse
+                    # play — weapon_anim_data.c:28/40/52/64's Q12(-35)/
+                    # Q12(-40)) now EMIT as reversed clips (the owner's
+                    # ALL-animations law; the old `<= 0` filter dropped
+                    # 19 clips)
                     pb = pb_of.get(r["playback"])
                     if pb is None:
                         continue
@@ -2621,7 +2667,11 @@ def _emit_map_anm_animations(b, base_anm, base_bytes, node_of_bone):
                          "overlay": w["attack"],
                          "status": r["status"],
                          "playback": r["playback"], "rate": r["rate"],
-                         "kfStart": ks, "kfEnd": ke})
+                         "kfStart": ks, "kfEnd": ke,
+                         # W188 (GLB2): the reverse-play marker — the
+                         # negative-rate row's clip rides REVERSED sample
+                         # order (anim.c:236-263's negative timestep)
+                         **({"reverse": True} if r["rate"] < 0 else {})})
             per_file[fn] = emitted
             total += emitted
             continue
@@ -2639,8 +2689,12 @@ def _emit_map_anm_animations(b, base_anm, base_bytes, node_of_bone):
                     or r["kfEnd"] == "ANM_NO_VALUE"):
                 continue          # the blend rows carry no own samples
             ks, ke = int(r["kfStart"]), int(r["kfEnd"])
-            if r["rate"] <= 0 or ke < ks or ks < 0:
-                continue          # the rate-0 static / negative class
+            if r["rate"] == 0 or ke < ks or ks < 0:
+                continue          # the rate-0 static class; W188 (GLB2): the
+            # negative-rate reverse-play class (0 rows in the 43 overlay
+            # tables — the weapon region carries them) would emit reversed
+            # through _decode_map_row's W188 branch, same law as the
+            # weapon rows above
             pb = pb_of.get(r["playback"])
             if pb is None:
                 continue
@@ -2653,7 +2707,8 @@ def _emit_map_anm_animations(b, base_anm, base_bytes, node_of_bone):
                 {"file": fn, "overlay": ov.upper(),
                  "status": r["status"],
                  "playback": r["playback"], "rate": r["rate"],
-                 "kfStart": ks, "kfEnd": ke})
+                 "kfStart": ks, "kfEnd": ke,
+                 **({"reverse": True} if r["rate"] < 0 else {})})
         per_file[fn] = emitted
         total += emitted
     return per_file, rowless

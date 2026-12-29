@@ -1071,6 +1071,10 @@ def classify(op, state):
 # [0,16] (ENDAB's own ranges are [17,19]+[23,30]). One site, one file.
 PINNED_GATE_CLASSES = {
     "NURSE2":  {(14, "none")},
+    # W183 (the #882 UFO5 rows, the break-form at every site): case 7/18
+    # `!= XaPlaying` -> advance-when-playing; case 16 `!= None` ->
+    # advance-when-none (map6_s02_2.c:695/:761/:777, func_800D0500).
+    "UFO5":    {(7, "playing"), (16, "none"), (18, "playing")},
     "AMUSE2":  {(43, "none")},
     "ENDAA":   {(13, "none")},
     "LAST12":  {(17, "playing"), (18, "playing")},

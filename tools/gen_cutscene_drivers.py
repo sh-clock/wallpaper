@@ -76,8 +76,13 @@ SEM = os.path.join(ROOT, "tools", "driver_semantics.json")
 NPCSEM = SEM  # the npcSetState block rides the same JSON (W134-W2a/5)
 
 def q12(v):
-    # the source literals are q19_12: round(v * 4096) (fixed_point.h Q12())
-    return int(round(v * 4096.0))
+    # W183 (the truncation law): the source literals flow through
+    # TO_FIXED/Q12 = (s32)((x) * (1 << 12)) — fixed_point.h:30-31, the
+    # C cast TRUNCATES toward zero (Q12(0.3f) = 1228, Q12(0.2f) = 819,
+    # Q12(0.1f) = 409) — the old round() shifted every fractional
+    # literal up (1229/819.2/409.6→410-era rows: the LAST3 interval
+    # 1229 ≠ the engine's 1228, 7 of 8 pool coords +1).
+    return int(v * 4096.0)
 
 def main():
     _log_setup(sys.argv[1:])
@@ -247,6 +252,58 @@ def _sfx_form(r):
         raise SystemExit("gen_cutscene_drivers: unknown sfxCall form %r "
                          "(the W157 form set is closed)" % (f,))
     return SFX_FORMS[f]
+
+
+# W183-E1b (the E-SPLIT surface): the map-event field resolvers — the
+# SAME token laws src/sh1_mapdata.c's parse carries (the GLB mapData and
+# the compiled tables must agree on every field).
+#   _flag_idx: "EventFlag_305" -> 305, "EventFlag_None" -> 0, a NAMED
+#   member (EventFlag_M4S01_...) -> -1 (the never-set form: the plain
+#   numbers resolve, the named flags stay unresolved — engine-faithful
+#   for a fresh session whose savegame never set them).
+#   _trig_type: e_EventTriggerType (map.h:149-157) — EndOfArray -1 /
+#   Tick 0 / TouchAabb 1 / TouchFacing 2 / TouchObbFacing 3 / TouchObb 4.
+#   _act_type: e_EventActivationType (map.h:140-146) — None 0 /
+#   Exclusive 1 / Button 2 / Item 3.
+#   _tflags: e_AreaTransitionFlags (map.h:160-166) — the '|'-combined
+#   token form ORs the member bits (UnfreezeWorld 1 / SkipFadeIn 2 /
+#   SkipAmbienceUpdate 4), a plain int stays verbatim.
+def _flag_idx(tok):
+    tok = str(tok or "")
+    if tok == "EventFlag_None":
+        return 0
+    if tok.startswith("EventFlag_") and tok[10].isdigit():
+        return int(tok[10:])
+    return -1
+
+def _trig_type(tok):
+    return {"EventTriggerType_EndOfArray": -1,
+            "EventTriggerType_Tick": 0,
+            "EventTriggerType_TouchAabb": 1,
+            "EventTriggerType_TouchFacing": 2,
+            "EventTriggerType_TouchObbFacing": 3,
+            "EventTriggerType_TouchObb": 4}.get(str(tok or ""), 0)
+
+def _act_type(tok):
+    return {"EventActivationType_Exclusive": 1,
+            "EventActivationType_Button": 2,
+            "EventActivationType_Item": 3}.get(str(tok or ""), 0)
+
+def _tflags(tok):
+    tok = str(tok or "")
+    if not tok:
+        return 0
+    if not tok.startswith("AreaTransitionFlag_"):
+        try:
+            return int(tok)
+        except ValueError:
+            return 0
+    bits = 0
+    for part in tok.split("|"):
+        bits |= {"AreaTransitionFlag_UnfreezeWorld": 1,
+                 "AreaTransitionFlag_SkipFadeIn": 2,
+                 "AreaTransitionFlag_SkipAmbienceUpdate": 4}.get(part.strip(), 0)
+    return bits
 
 
 # W155-A (the T2-A repair): THE GUARD-CLASS BRANCH LAW — the class of a
@@ -530,7 +587,7 @@ def emit_w2a(out, tab, files, anim):
                         lambda t: _rowkey(t, ["fnGroup", "step", "fromQ12",
                                               "rateQ12", "capQ12",
                                               "clampToEnd", "autoAdvance",
-                                              "handMin"]))
+                                              "handMin", "floorQ12"]))
         tsets = _dedupe(e.get("timerSets") or [],
                         lambda t: _rowkey(t, ["fnGroup", "step", "valueQ12"]))
         rows = _dedupe(ns[name].get("rows") or [],
@@ -586,13 +643,24 @@ def emit_w2a(out, tab, files, anim):
     out.append("typedef struct { int16_t step, fnGroup; int32_t msgIdx;")
     out.append("  int16_t nAudio, cmdsFirst, nAdj, adjFirst, nPages,"
                " pagesFirst;")
-    out.append("  int8_t plain; } Sh1SemCMsg;")
-    out.append("typedef struct { int16_t step, fnGroup, state;"
-               " char target[12]; } Sh1SemCState;")
+    # W161-F3: the timer guard (msgs gated on g_Cutscene_Timer >= Q12(x)
+    # — map6_s04_2.c:2581); hasTimerGe = 0 for every unguarded row
+    out.append("  int8_t plain; int32_t timerGeQ12; int8_t hasTimerGe; } Sh1SemCMsg;")
+    out.append("typedef struct { int16_t step, fnGroup, state;")
+    out.append("  int8_t playbackGate;"   # W175: 1 = the
+               # Player_AnimPlaybackStateGet() Active->End
+               # transition gate (func_800E4714 case 3,
+               # map7_s03_3.c:5889-5896, the corpus' ONE site) -
+               # fires at the End tick, not the step's entry
+               )
+    out.append("  char target[12]; } Sh1SemCState;")
     out.append("typedef struct { int16_t step, fnGroup, kind;"
-               " int8_t rosterShared;"
+               " int8_t rosterShared, hasPos;"
+               " int32_t xQ12, zQ12, rotYQ312; int16_t stateStep;"
+               " int16_t spawnFlags;"
                " char chara[24]; } Sh1SemCSpawn;")
-    out.append("typedef struct { int16_t step, fnGroup; int8_t kind, slot;"
+    out.append("typedef struct { int16_t step, fnGroup; int8_t kind, slot,"
+               " guard;"
                " const char *swapStem; char chara[24]; } Sh1SemCSpawn2;")
     out.append("typedef struct { int16_t step, fnGroup; double seconds; }"
                " Sh1SemCWait;")
@@ -604,7 +672,24 @@ def emit_w2a(out, tab, files, anim):
                " int8_t form; int32_t timerGuardQ12; int8_t timerGuardOp; }"
                " Sh1SemCSfx;")
     out.append("typedef struct { int16_t step, fnGroup; int32_t fromQ12,"
-               " rateQ12, capQ12; int8_t clamp, autoAdv, handMin; } Sh1SemCTimer;")
+               " rateQ12, capQ12; int8_t clamp, autoAdv, handMin;"
+               " int32_t floorQ12; } Sh1SemCTimer;")
+    out.append("/* W187 (the HERO anim-clock audit): KITCHEN1's OWN timer "
+               "law -- g_Cutscene_Timer = PLAYER_CHARA().model.anim.time - "
+               "Q12(Player_AnimGetSomething()) (map7_s02_2.c:1489/:1512/"
+               ":1551/:1561): the hero's OWN animation drives the cutscene "
+               "clock (the anim kf past the CURRENT status row's "
+               "startKeyframeIdx, Player_AnimGetSomething player_control.c:"
+               "8561-8564). activeGate: the case-4 form's own "
+               "`if (PLAYER_CHARA().model.anim.status & 1)` guard (:1487 -- "
+               "the ACTIVE bit; the write is SKIPPED while the blend-in "
+               "half is current). capQ12 >= 0: the cap-if's own advance "
+               "(clampToEnd: the `g_Cutscene_Timer = Q12(cap)` re-write; "
+               "sfxId >= 0: the SD_Call inside the same cap-if, case 7's "
+               "Sfx_XaAudio635 :1554). */")
+    out.append("typedef struct { int16_t step, fnGroup; int8_t activeGate,"
+               " clampToEnd; int32_t capQ12; int32_t sfxId; }"
+               " Sh1SemCAnimTimer;")
     out.append("typedef struct { int16_t step, fnGroup; int8_t fadeOut;"
                " int8_t cmd; int8_t fadeType; double timestepF;"
                " int32_t timestepQ12; int32_t timerGuardQ12; } Sh1SemCFade;")
@@ -614,8 +699,15 @@ def emit_w2a(out, tab, files, anim):
                " Sh1SemCFall;")
     out.append("typedef struct { int16_t step, fnGroup, law;"
                " const char *track; } Sh1SemCCrossF;")
+    out.append("/* W181 (the S3/BGM family remainder): the sticky "
+               "map-header Bgm_SongChange write (bgm_update.c:361-367)."
+               " */")
+    out.append("typedef struct { int16_t step, fnGroup;"
+               " const char *track; } Sh1SemCSongChange;")
     out.append("typedef struct { int16_t fnGroup, lo, hi; }"
                " Sh1SemCRumble;")
+    out.append("typedef struct { int16_t step, fnGroup, scriptIdx;"
+               " int16_t strength; } Sh1SemCVibPlay;")
     out.append("typedef struct { int16_t step, target, fnGroup, guard; "
                "int32_t holdQ12; } Sh1SemCJump;")
     out.append("typedef struct { int16_t step, cls, fnGroup; }"
@@ -644,8 +736,8 @@ def emit_w2a(out, tab, files, anim):
     # 1 decay (-rate*dt), 2 set (valueQ12); capQ12/floorQ12 = -1 = no
     # clamp block (the follow-up `if (> Q12(1.0f))` / `< 0` test).
     out.append("typedef struct { int16_t step, fnGroup, npc; int8_t op; "
-               "int16_t rateQ12, capQ12, floorQ12; int32_t valueQ12; }"
-               " Sh1SemCTimerC6;")
+               "int16_t rateQ12, capQ12, floorQ12; int32_t valueQ12; "
+               "int8_t firesStepReset; } Sh1SemCTimerC6;")
     out.append("typedef struct { int16_t step, fnGroup; int32_t valueQ12;"
                " int8_t guard; } Sh1SemCTimerSet;")
     out.append("typedef struct { int16_t step, fnGroup; char file[24];"
@@ -712,7 +804,269 @@ def emit_w2a(out, tab, files, anim):
                "+= never accumulates). One pending row per driver. */")
     out.append("typedef struct { int16_t fnGroup;"
                " int32_t deltaQ12; } Sh1SemCHeroRotY;")
+    out.append("/* W170 (lightIntensity audit): the case body's WORLD-"
+               "LIGHT multiplier write -- g_SysWork.lightIntensity ="
+               " Q12(x). WorldEnv_Update applies it to the whole light"
+               " every frame (effects.c:476-478: lightIntensity ="
+               " Q12_MULT(func_8003F4DC(...spotLightIntensity...),"
+               " g_SysWork.lightIntensity)), so the case body's one-shot"
+               " write dims/brightens the room for its step. 90 rows"
+               " over 25 corpus drivers; the value is the q19_12 the"
+               " engine stores (Q12(x) truncates, fixed_point.h:30-31). */")
+    out.append("typedef struct { int16_t step, fnGroup;"
+               " int32_t valueQ12; } Sh1SemCLightInt;")
+    # W201 (lightSets audit): the three POSE families -- the fixed-pose
+    # rows (Math_Vector3Set + Math_SetSVectorFast[Sum] pairs + the SQSU
+    # struct-write form; the NULL-bone world-light carrier,
+    # Gfx_FlashlightPositionUpdate coord1==NULL
+    # bodyprog_80055028.c:254-259 + func_8003F4DC's Custom branch
+    # effects.c:528-569), the orbit's one-shot angle-state writes
+    # (var: 0 = D_800ED5B6 the angle, 1 = D_800EBA30 the base rate,
+    # 2 = D_800ED5B4 the extra rate -- the func_800E636C advance state,
+    # map6_s04_2.c:3550-3551), and the ONE orbit-pose row (the
+    # post-switch steps 22..27 block, map6_s04_2.c:2670-2698:
+    # pos = (sin(angle-phase)*radius >> 12) + cx, cy,
+    #        (cos(angle-phase)*radius >> 12) + cz;
+    #  rot = (rotX, angle + rotYOff, rotZ)).
+    out.append("typedef struct { int16_t step, fnGroup;"
+               " int32_t posQ12[3], rotQ12[3]; int8_t hasRot; }"
+               " Sh1SemCLightSet;")
+    out.append("typedef struct { int16_t step, fnGroup, var;"
+               " int32_t value; } Sh1SemCLightOrbitParam;")
+    out.append("typedef struct { int16_t fnGroup, stepLo, stepHi;"
+               " int32_t phaseQ12, radiusQ12, cxQ12, cyQ12, czQ12,"
+               " rotXQ12, rotYOffQ12, rotZQ12; } Sh1SemCLightOrbit;")
+    out.append("/* W171 (lens-flare audit): the case body's LENS-FLARE"
+               " INHIBIT write -- LensFlare_LensFlareDisable() /"
+               " LensFlare_LensFlareEnable() (lens_flare.c:36-44:"
+               " g_LensFlareWork.flare_inhibit_f = true / false). The flag"
+               " is the flare exec's first gate (lens_flare.c:50-52) AND"
+               " the water shimmer's, so a case-0 Disable holds BOTH off"
+               " for the whole cutscene. 36 sites over 18 corpus drivers,"
+               " 0 guarded: 12 drivers Disable at their first case and"
+               " Enable in the default clause, GARAGE1 + NURSE2 toggle"
+               " mid-cutscene, AMUSE1 disables at case 21, and AQRM +"
+               " HSPTL4 disable WITHOUT any Enable (no code runs to clear"
+               " the flag). set = 1 Disable, 0 Enable. */")
+    out.append("typedef struct { int16_t step, fnGroup;"
+               " int32_t set; } Sh1SemCLensFlare;")
+    out.append("/* W172 (world-env audit): the case body's INSTANT env-preset"
+               " switch -- WorldEnv_PresetsSet(idx0, idx1)"
+               " (world/effects.c:301-305 = WorldEnv_TransitionStart("
+               "PrimitiveType_None) + WorldEnv_Update, so the swap is"
+               " immediate). It replaces the WHOLE world-env state: fog"
+               " mode/distance/colour, world light intensity, tints,"
+               " brightness and the lens-flare/brightness enables"
+               " (WorldEnv_StateFromPreset, effects.c:355-400). 9 sites"
+               " over 7 corpus drivers, 0 guarded, literal indices; the"
+               " ramped WorldEnv_TransitionStart(PrimitiveType_S32, &var)"
+               " sibling is a separate family. */")
+    out.append("typedef struct { int16_t step, fnGroup, idx0, idx1; }"
+               " Sh1SemCEnvPair;")
+    out.append("/* W179 (chara-transparency audit): the case bodies'")
+    out.append(" * WorldGfx_CharaModelTransparentSet(charaId, bool) rows --")
+    out.append(" * the WHOLE-MODEL semi-transparency toggle (draw.c:1034-")
+    out.append(" * 1070: Lm_TransparentPrimSet flips EVERY prim's")
+    out.append(" * isTransparent bit, materials.c:18-37, + the all-256-")
+    out.append(" * entry CLUT STP rewrite `data[i] |= 1 << 15` at :1054-")
+    out.append(" * 1065). set = 1 true / 0 false. 8 rows over 4 drivers")
+    out.append(" * (LAST3 26/48, LAST4 5/9/11/19, ENDAB 17, ENDBA 1) + the")
+    out.append(" * single MaterialSet row below; the ABR itself rides the")
+    out.append(" * CHARA_FILE_INFOS materialBlendMode % 4 baked at model")
+    out.append(" * load (draw.c:1238) -- the chara GLB's sh1xBlendMode")
+    out.append(" * extra. The 2 MAP7_S02 chara-Init sites (dahlia.c:459 /")
+    out.append(" * kaufmann.c:439) are spawn-time class, never rows. */")
+    out.append("typedef struct { int16_t step, fnGroup; const char *chara;")
+    out.append("  int32_t set; } Sh1SemCTransparent;")
+    out.append("/* W179: the game's ONE WorldGfx_CharaModelMaterialSet call --")
+    out.append(" * LAST4 case 19 (map7_s03_3.c:6762, BloodyIncubator,")
+    out.append(" * blendMode 0 = BlendMode_Average B/2+F/2), right after")
+    out.append(" * the case's own TransparentSet(true) at :6761. The tpage")
+    out.append(" * ABR bits repack for every prim of the material")
+    out.append(" * (materials.c:153-157 + :229-311). */")
+    out.append("typedef struct { int16_t step, fnGroup; const char *chara;")
+    out.append("  int32_t blendMode; } Sh1SemCMaterialSet;")
+    out.append("/* W179 (AQRM fire audit): THE CUTSCENE FIRE LIT/KILL rows --"
+               " the case body's OWN fire-family config write + the"
+               " sharedFunc_800CAAD0_1_s05() emitter start"
+               " (map4_s01_2.c:828-847: the whole s_MapOverlayHdr_5C"
+               " block, field_1 = 3 the burn-down mode, field_C = 250"
+               " spawns -- the values live in the fire module's own"
+               " verbatim kFireCfgMap4S01 table) and the BACKWARD"
+               " all-slot clear (map4_s01_2.c:936-939 case 9 + :1062-1065"
+               " the default clause; the FILTERED forward clears of the"
+               " smoke/water families are NOT this loop). mode = the"
+               " engine's OWN field_1 write (0 sustain / 1 ramp-up /"
+               " 2 kill / 3 burn-down, env_effects.c:428-473); cfg = the"
+               " port's fire overlay index (0 MAP1_S05 / 1 MAP3_S05 /"
+               " 2 MAP4_S01 -- the runtime's family-binding assertion;"
+               " the driver writes its OWN room's table). The 1540 sfx"
+               " pair and the WorldEnv_PresetsSet(7,4) ride their own"
+               " sfxCalls/worldEnvPair rows. */")
+    out.append("typedef struct { int16_t step, fnGroup, mode, cfg; }"
+               " Sh1SemCFireStart;")
+    out.append("typedef struct { int16_t step, fnGroup; } Sh1SemCFireKill;")
 
+    out.append("/* W197 (vfxwire audit): THE CUTSCENE SMOKE STAGE rows --")
+    out.append(" * func_800E7944(N) (map6_s04_2.c:3981-4066), the AMUSE1")
+    out.append(" * parasite-smoke family: stage 0 = the START (the")
+    out.append(" * verbatim s_MapOverlayHdr_7C block :4034-4042 + the")
+    out.append(" * 28-slot seeded start sharedFunc_800CB7F4_1_s01()")
+    out.append(" * :4044, smoke.c:19-44), 1 = the SHRINK + the follow")
+    out.append(" * switch to the parasite bone (:4047-4053), 2 = the")
+    out.append(" * PER-TICK RE-ANCHOR (the case-7/9 timer-advance bodies")
+    out.append(" * re-run every tick the step holds, :2519-2522/:2531-2535)"),
+    out.append(" * 3 = the KILL (D_800C4414 &= ~(1<<1) + every 13/14")
+    out.append(" * slot freed, :4054-4064). The corpus sites: AMUSE1")
+    out.append(" * cases 6/7/8/9/10 + the default (:2515/:2521/:2528/:2534/")
+    out.append(" * :2543/:2657). dmsChara = the emitter's DMS track")
+    out.append(" * (MSB = Cybil, ICU = the parasite, map6_s04_2.c:2703-2704)")
+    out.append(" * + the bone offset in world space at Q12 (the engine's")
+    out.append(" * Q8 bone-local SVECTOR * 16 -- the no-bone-pipeline")
+    out.append(" * stand-in, the blood family's own documented deviation);")
+    out.append(" * repeat 1 = per-tick (the stage-2 re-anchor), 0 = the")
+    out.append(" * step-entry one-shot. The MAP1_S01 chemical-pour smoke")
+    out.append(" * (map1_s01.c:237-272) is the map-EVENT fn func_800D7308 --")
+    out.append(" * never a row. */")
+    out.append("typedef struct { int16_t step, fnGroup, stage, repeat;")
+    out.append("                 const char *dmsChara;")
+    out.append("                 int32_t offXQ12, offYQ12, offZQ12; }")
+    out.append("    Sh1SemCSmokeStage;")
+
+    out.append("/* W207 (ENDSNOW): THE CUTSCENE WEATHER ROWS -- the END")
+    out.append(" * family's pre-switch Particle_EnvironmentSet(2,127) + the")
+    out.append(" * per-tick WeatherParticle_SystemUpdate(0, mapIdx, steps !=")
+    out.append(" * N) window (map7_s03_3.c:7258-7266 ENDAA step 31 / :7665-")
+    out.append(" * 7673 ENDBA step 8 -- the endings map's ONLY weather path:")
+    out.append(" * GameState_InGame_Update skips the per-tick update for")
+    out.append(" * MapIdx_MAP7_S03, game_sys_states.c:166-169) + RSU's own")
+    out.append(" * recipe switches (map6_s00.c:184-186 case 0 the FULL")
+    out.append(" * switch + the D0B18(6) snow->rain cross-fade, :236-237")
+    out.append(" * case 10 + :303-304 default the INSTANT rain pair). form:")
+    out.append(" * 0 = envSet(arg0,arg1), 1 = sysUpdate, 2 = target(arg0)")
+    out.append(" * the D0B18 cross-fade; repeat 0 = the step-entry one-shot,")
+    out.append(" * 1 = the per-tick >= stepGe window (arg3 = step != stepGe);")
+    out.append(" * overlay = the driver fn's compile overlay (the family")
+    out.append(" * binding -- the engine's driver runs only on its map). */")
+    out.append("typedef struct { int16_t step, fnGroup, form, arg0, arg1,")
+    out.append("                 stepGe, repeat; const char *overlay; }")
+    out.append("    Sh1SemCWeather;")
+
+    out.append("/* W199 (the UFO spawn audit): THE PER-FRAME SAUCER ROWS --")
+    out.append(" * the five Channeling-Stone drivers' Particle_UfoSpawn")
+    out.append(" * sites (ufo.c:13-29; the draw is ONE-SHOT, ufo.c:65, so")
+    out.append(" * the case body re-spawns every game frame the step holds).")
+    out.append(" * sizeQ12 = arg1 (the sprite size), jitterQ12 = arg2 (the")
+    out.append(" * 3D scatter half-range), flags = the arg3 form (0 none /")
+    out.append(" * 1 the full-screen beam / 2 the i == 0 first-saucer beam")
+    out.append(" * -- map6_s01_2.c:795), emitters = the loop's saucer count")
+    out.append(" * (UFO4's ARRAY_SIZE(D_800D4174) = 5, UFO5's literal 15). The")
+    out.append(" * tail=1 rows are UFO5's POST-SWITCH block (map6_s02_2.c")
+    out.append(" * :578-592, held under steps 10/12/13) -- the walk's own")
+    out.append(" * accumulator law (D_800D3C8C) + the per-saucer skip gate")
+    out.append(" * (D_800D3C2C[i]) ride them. */")
+    out.append("typedef struct { int16_t step, fnGroup, sizeQ12, jitterQ12,"
+               " flags, emitters, tail; } Sh1SemCUfoSpawn;")
+
+    out.append("/* W201 (hum): THE SAUCER-HUM ENVELOPE ROWS -- the five")
+    out.append(" * Channeling-Stone drivers' looping Sfx_Unk1467 drone,")
+    out.append(" * driven per-tick by Sd_SfxAttributesUpdate (sd_call.c:")
+    out.append(" * 502-583; the loop is the VAG sample's own -- key-on is")
+    out.append(" * the driver's case-0 SD_Call (already a sfxCalls[]")
+    out.append(" * row), key-off the default clause's Sd_SfxStop). The")
+    out.append(" * envelope: steps>0 ramp vol += dt*Q12(0.25f) capped")
+    out.append(" * Q12(0.9961f)=4080; the fade branch (fadeForm 0: steps")
+    out.append(" * >= 10 (UFO1-4, map1_s03.c:1452/map4_s05.c:332/map5_s01")
+    out.append(" * .c:805/map6_s01_2.c:699) / fadeForm 1: steps == 11 ||")
+    out.append(" * == 13 (UFO5, map6_s02_2.c:391)) vol -= dt*Q12(0.5f)")
+    out.append(" * floored 0; the update passes ~(vol >> 4) -- the u8")
+    out.append(" * one's complement (att 0 = FULL, 255 = SILENT;")
+    out.append(" * convertedVol = (127+volumeMin) - ((127+volumeMin)*att)/")
+    out.append(" * 255, sd_call.c:557-559). initAtt = the case-0 initial")
+    out.append(" * attenuation (255 = silent, the fade-in start). wobble:")
+    out.append(" * 0 = UFO1 (map1_s03.c:1444-1452, >> 9, cos(sin((t>>2)*2)),")
+    out.append(" * timer += at the FN END :1577 = timerPhase 1) / 1 = UFO2")
+    out.append(" * (map4_s05.c:318-330, cos(cos(t>>1))) / 2 = UFO3")
+    out.append(" * (map5_s01.c:796-804, sin(cos(t>>4)), >> 8) / 3 = UFO4")
+    out.append(" * (map6_s01_2.c:686-695: the pitch math is DEAD CODE --")
+    out.append(" * results discarded, pitch 0 always) / 4 = UFO5")
+    out.append(" * (map6_s02_2.c:375-385, sin(cos(t>>4)) >> 9, the DOUBLE")
+    out.append(" * timer advance :386-387 = doubleDt). keyOff: 1 = the")
+    out.append(" * default clause keys the hum off (UFO1 :1573, UFO3")
+    out.append(" * map5_s01.c:1036, UFO4 map6_s01_2.c:849, UFO5's non-469")
+    out.append(" * default map6_s02_2.c:567); 0 = NO stop (UFO2")
+    out.append(" * map4_s05.c:475-489 -- the hum fades to register 0 and")
+    out.append(" * the voice leaks SILENTLY, the engine's own law). The")
+    out.append(" * _pad keeps the struct 16-bit field aligned. */")
+    out.append("typedef struct { int16_t step, fnGroup, sfxId, initAtt,")
+    out.append("                 rampUpRateQ12, rampUpCapQ12,")
+    out.append("                 rampDownRateQ12, fadeForm, wobble,")
+    out.append("                 timerPhase, doubleDt, keyOff, _pad; }")
+    out.append("    Sh1SemCHumLoop;")
+
+    out.append("/* W181 (blood audit): THE CUTSCENE BLOOD FAMILY -- the")
+    out.append(" * case bodies' func_8005F6B0 splash / func_800625F4 pool")
+    out.append(" * / func_8005E70C clear rows (env_effects.c:782-1089 /")
+    out.append(" * :1861-1882 / :311-344). The corpus sites: AMUSE1")
+    out.append(" * case 2 (the red-liquid throw, func_800E73B4 re-fired")
+    out.append(" * EVERY tick while the timer is inside (Q12(6), Q12(8))")
+    out.append(" * -- map6_s04_2.c:2493/:3878-3905 -- the pos = Harry's")
+    out.append(" * right-hand bone + SVECTOR(10,-17,30) Q8; the PoC's")
+    out.append(" * documented stand-in adds the offset in WORLD space to")
+    out.append(" * the DMS track sample -- no bone pipeline at the walk")
+    out.append(" * layer, the smoke family's precedent sh1_smoke.c:156) and")
+    out.append(" * LAST3 case 49 (the birth spurts -- the engine's own")
+    out.append(" * accumulator re-fire: sysStateStepData[0] += dt, fire at")
+    out.append(" * > Q12(0.3), then -= Q12(0.2) and -= Rng(0, Q12(0.1)-1),")
+    out.append(" * map7_s03_3.c:6459-6471, cleared by the case-50")
+    out.append(" * func_8005E70C :6487); the pools HP1F03 case 0 x3")
+    out.append(" * (map3_s00_2.c:163-165) + POOL1 case 21")
+    out.append(" * (map5_s02_2.c:650) + its case-46 FILTERED type-1 clear")
+    out.append(" * (:789-793; the corpus's ONLY filtered clear -- the fire")
+    out.append(" * family's BACKWARD all-slot loop is a different law). The")
+    out.append(" * POOL1 case-45 pool (D_800D94F4 == 1-guarded, :781) is")
+    out.append(" * the SKIP-TAIL twin of case 21: the only route to case")
+    out.append(" * 43+ is the fn's own pre-switch skip gate (the step 3..40")
+    out.append(" * Pad_ButtonClickedBind(skip) -> SysWork_StateStepSet(0, 43),")
+    out.append(" * :504-507 -- jumped before case 21's = 2 write, so case")
+    out.append(" * 44's !D_800D94F4 sets 1 and the guard PASSES on every")
+    out.append(" * route that reaches it) -- carried as a plain row; the")
+    out.append(" * linear no-skip walk ends at case 42's StateStepReset ->")
+    out.append(" * the default END (the #869 part-2 precedent), so the")
+    out.append(" * skip-tail rows (45/46) never fire in the linear walk.")
+    out.append(" * posMode: 0 = npc0Offset (LAST3, NPC0 + offQ12), 1 =")
+    out.append(" * playerBone (AMUSE1, the HERO sample + offQ12). repeat:")
+    out.append(" * 0 = once, 1 = window (the timer in (winLoQ12, winHiQ12))")
+    out.append(" * 2 = interval (the accumulator law). The family buffer is")
+    out.append(" * GLOBAL in the engine (every map carries it) -- no")
+    out.append(" * per-map binding. */")
+    out.append("typedef struct { int16_t step, fnGroup, size, type, posMode,")
+    out.append("                 repeat; const char *dmsChara;")
+    out.append("                 int32_t offXQ12, offYQ12, offZQ12;")
+    out.append("                 int32_t winLoQ12, winHiQ12, intervalQ12; }")
+    out.append("    Sh1SemCBloodSplash;")
+    out.append("typedef struct { int16_t step, fnGroup, radius, colorArg,")
+    out.append("                 growthArg;")
+    out.append("                 int32_t xQ12, yQ12, zQ12; }")
+    out.append("    Sh1SemCBloodPool;")
+    out.append("typedef struct { int16_t step, fnGroup, filtered; }")
+    out.append("    Sh1SemCBloodClear;")
+    # W183-E1b (the E-SPLIT surface): the two map-event row families —
+    # the driver fns' own flag writes (the case bodies' step>=0 rows +
+    # the default clause's step==-1 END rows) and the fnGroups' event
+    # arms (the s_EventData rows that arm each fn through Event_Update's
+    # fire: events_main.c:14-213's required/complete flag gates + the
+    # trigger/activation shape + the eventParam that indexes
+    # g_MapEventFuncs + the transition flags the EventCallback arm law
+    # reads, game_sys_states.c:805-813). flagIdx -1 = a NAMED flag token
+    # (never set in the fresh session); 0 = EventFlag_None.
+    out.append("typedef struct { int16_t fnGroup, step;"
+               " int8_t op; int32_t flagIdx; int8_t guard; }"
+               " Sh1SemCFlagWrite;")
+    out.append("typedef struct { int16_t fnGroup, eventParam;")
+    out.append("  int32_t requiredFlagIdx, completeFlagIdx;")
+    out.append("  int8_t triggerType, activationType, mapPointIdx;"
+               " int8_t transitionFlags; } Sh1SemCEventArm;")
     sem_rows = {}
     for name in sorted(drivers.keys()):
         if name == "OPEN":
@@ -723,7 +1077,8 @@ def emit_w2a(out, tab, files, anim):
         msgs = _dedupe(e.get("msgs") or [],
                        lambda m: _rowkey(m, ["fnGroup", "step", "msgIdx",
                                              "audioCmds", "audioAdjacent",
-                                             "pages", "plain"]))
+                                             "pages", "plain",
+                                             "timerGuardQ12"]))
         mrows = []
         for m in msgs:
             cmds = list(m.get("audioCmds") or [])
@@ -744,7 +1099,9 @@ def emit_w2a(out, tab, files, anim):
                 "nAudio": len(cmds), "cmdsFirst": c0,
                 "nAdj": len(adjc), "adjFirst": a0,
                 "nPages": len(pages), "pagesFirst": p0,
-                "plain": 1 if m.get("plain") else 0})
+                "plain": 1 if m.get("plain") else 0,
+                "timerGeQ12": m.get("timerGuardQ12", 0),
+                "hasTimerGe": 1 if m.get("timerGe") else 0})
         rows["msgs"] = mrows
         rows["states"] = _dedupe(e.get("charaStates") or [],
                                  lambda r: _rowkey(r, ["fnGroup", "step",
@@ -775,6 +1132,10 @@ def emit_w2a(out, tab, files, anim):
                         "kind": s.get("kind", ""),
                         "slot": s.get("slot", ""),
                         "chara": s.get("charaId", ""),
+                        # W189: the raw guard rides the projection (the
+                        # emission's guardcls resolves the class — LAST4's
+                        # 449 branches, the audio-gate holds)
+                        "guard": s.get("guard"),
                         "swapStem": stem})
         rows["spawns2"] = sp2
         rows["waits"] = _dedupe(e.get("waits") or [],
@@ -791,7 +1152,13 @@ def emit_w2a(out, tab, files, anim):
                                                         "capQ12",
                                                         "clampToEnd",
                                                         "autoAdvance",
-                                                        "handMin"]))
+                                                        "handMin",
+                                                        "floorQ12"]))
+        rows["animTimers"] = _dedupe(e.get("animTimers") or [],
+                                     lambda r: _rowkey(
+                                         r, ["fnGroup", "step",
+                                              "activeGate", "capQ12",
+                                              "clampToEnd", "sfxId"]))
         rows["fades"] = _dedupe(e.get("fades") or [],
                                 lambda r: _rowkey(r, ["fnGroup", "step",
                                                       "cmd", "fadeType",
@@ -818,9 +1185,26 @@ def emit_w2a(out, tab, files, anim):
              for r in _dedupe(e.get("newSongs") or [],
                               lambda r: _rowkey(r, ["fnGroup", "step",
                                                     "bgm"]))])
+        # W181 (the S3/BGM family remainder): the STICKY MAP-HEADER
+        # Bgm_SongChange rows (bgm_update.c:361-367 — the write makes the
+        # post-cutscene map KEEP the target; the runtime consumer applies
+        # the engine's own UpdateLayers no-write guard). Per-STEP rows
+        # keyed (fnGroup, step) like the cross family; the twin overlays'
+        # content-equal rows dedupe (NURSE1's two case-0 writes -> one
+        # compiled row per the twin law).
+        rows["songChange"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0),
+             "track": r.get("bgm", "")}
+            for r in _dedupe(e.get("songChanges") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "step",
+                                                   "bgm"]))]
         rows["rumble"] = _dedupe(e.get("rumbles") or [],
                                  lambda r: _rowkey(r, ["fnGroup", "lo",
                                                        "hi"]))
+        rows["vibPlays"] = _dedupe(e.get("vibPlays") or [],
+                                   lambda r: _rowkey(r, ["fnGroup", "step",
+                                                         "scriptIdx",
+                                                         "strength"]))
         # W155: the guarded (savegame-flag) StateStepSet rows are jumps
         # too — the headless flags-FALSE default takes the ELSE branch
         # (map7_s03_3.c:6854 func_800E62CC case 33's `else
@@ -894,7 +1278,7 @@ def emit_w2a(out, tab, files, anim):
                                    lambda r: _rowkey(
                                        r, ["fnGroup", "step", "npc", "op",
                                            "rateF", "valueQ12", "capQ12",
-                                           "floorQ12"]))
+                                           "floorQ12", "firesStepReset"]))
         # the A7 driver-level rows — the guard class rides the W155-A
         # BRANCH LAW (guard_class above): 0 none; 1 = some component of
         # the guard chain requires a savegame flag TRUE (the loud reject);
@@ -971,6 +1355,55 @@ def emit_w2a(out, tab, files, anim):
                                                             "step",
                                                             "value"]))]
         rows["fnGroups"] = [g for g in (e.get("fnGroups") or [])]
+        # W183-E1b (the E-SPLIT surface): THE TWO MAP-EVENT ROW FAMILIES.
+        # flagWrites[] — the driver fns' own Savegame_EventFlagSet sites
+        # (the case body's step>=0 rows + the default clause's step==-1
+        # END rows); a NAMED flag token stays -1 (never set, engine-
+        # faithful for the fresh session). eventArms[] — the fnGroups'
+        # events[] (the s_EventData rows that ARM each fn: the trigger/
+        # activation shape, the flag pair, the eventParam that indexes
+        # g_MapEventFuncs, the mapPoint, the transition flags — the
+        # scanner-side match key + the arm-time completeFlag law's data).
+        # The fnGroup key of an eventArm row is the fnGroup's OWN index
+        # in the list (the flagWrites rows carry theirs already).
+        rows["flagWrites"] = [
+            {"fnGroup": r.get("fnGroup", 0), "step": r.get("step", 0),
+             "op": 1 if r.get("op") == "clear" else 0,
+             "flagIdx": _flag_idx(r.get("flag")),
+             # W199b: the row's guard class — the W183-E1b compile DROPPED
+             # the guard text, so a guarded write fired unconditionally
+             # (UFO5 case 0's EventFlag_469 under the four-stone
+             # conjunction, map6_s02_2.c:416-420 — set at step 0 in the
+             # headless walk where every stone flag is FALSE, an engine
+             # -impossible state: 469-true forces case 10 -> 12, the walk
+             # took the flags-false 10 -> 11). The same guard_class law
+             # the other families compile (the branch law :436).
+             "guard": guard_class(r.get("guard")),
+             # W201: the `steps != N` STEP-EXIT TAIL rows (UFO5's 412 at
+             # map6_s02_2.c:505, PARK fn2's 463 at map6_s04_2.c:2376) —
+             # the write rides the tick the step is LEFT (the at_exit
+             # law, gen_driver_semantics.py's extractor); the k_semCExits
+             # compile below turns them into kind-3 rows and the walk's
+             # entry fire skips them (sem_exit_call). `cite` rides along
+             # for that compile's own row comment (the C table keeps its
+             # 5-field shape).
+             "atExit": 1 if r.get("atExit") else 0,
+             "cite": r.get("cite", "")}
+            for r in _dedupe(e.get("flagWrites") or [],
+                            lambda r: _rowkey(r, ["fnGroup", "step",
+                                                  "flag", "op"]))]
+        rows["eventArms"] = []
+        for gi, g in enumerate(e.get("fnGroups") or []):
+            for ev in (g.get("events") or []):
+                rows["eventArms"].append({
+                    "fnGroup": gi,
+                    "eventParam": ev.get("eventParam", 0),
+                    "requiredFlagIdx": _flag_idx(ev.get("requiredFlag")),
+                    "completeFlagIdx": _flag_idx(ev.get("completeFlag")),
+                    "triggerType": _trig_type(ev.get("triggerType")),
+                    "activationType": _act_type(ev.get("activationType")),
+                    "mapPointIdx": ev.get("mapPointIdx", 0) or 0,
+                    "transitionFlags": _tflags(ev.get("transitionFlags"))})
         # W135-A2 (A5 D5/D6/D4): THE SCRIPTED-CAMERA ROWS — the camSets
         # (posSet/lookSet constants + the targetSet/watchSet DMS-feed
         # markers), the boneCams (the 5 Vc_SetLookAtMatFromBoneCoord
@@ -1028,6 +1461,242 @@ def emit_w2a(out, tab, files, anim):
         rows["heroRotYs"] = [{"fnGroup": hrots[0].get("fnGroup", 0),
                               "deltaQ12": hrots[0].get("deltaQ12")}
                              ] if hrots else []
+        # W170 (lightIntensity audit): the world-light multiplier rows --
+        # g_SysWork.lightIntensity = Q12(x) inside a case body (one-shot
+        # per entry, game.h:506-514). Per-STEP rows (unlike the camShift/
+        # heroRotY pending-pair form): the same driver writes different
+        # values from several cases (AMUSE2 0.5/0.3594/1.0, LAST3's 12
+        # rows), so the step is part of the row key.
+        rows["lightIntensities"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0),
+             "valueQ12": r.get("valueQ12", 0)}
+            for r in _dedupe(e.get("lightIntensities") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "step",
+                                                   "valueQ12"]))]
+        # W201 (lightSets audit): THE FIXED light-POSE rows -- the case
+        # bodies' Math_Vector3Set(&g_SysWork.lightPosition, ...) +
+        # Math_SetSVectorFast[Sum](&g_SysWork.lightRotation, ...) pairs
+        # and the SQSU struct-write form. 8 rows over 5 drivers. The
+        # pose reaches the render through the NULL-bone world light
+        # (Gfx_FlashlightPositionUpdate coord1==NULL,
+        # bodyprog_80055028.c:254-259) with the rot feeding
+        # func_8003F4DC's Custom branch (effects.c:528-569).
+        rows["lightSets"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0),
+             "posQ12": list(r.get("posQ12") or [0, 0, 0]),
+             "rotQ12": list(r.get("rotQ12") or [0, 0, 0]),
+             "hasRot": 1 if r.get("hasRot") else 0}
+            for r in _dedupe(e.get("lightSets") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "step",
+                                                   "posQ12", "rotQ12",
+                                                   "hasRot"]))]
+        # W201: the AMUSE1 finale ORBIT's angle-state writes -- the
+        # one-shot D_800ED5B6/D_800EBA30/D_800ED5B4 assignments (the
+        # AMUSE1 + PARK case-0 resets + the case-21 extra rate -0x7A).
+        # var: 0 = D_800ED5B6 (the orbit angle), 1 = D_800EBA30 (the
+        # carousel base rate), 2 = D_800ED5B4 (the extra rate) -- the
+        # func_800E636C advance state (map6_s04_2.c:3550-3551).
+        _orbit_var = {"D_800ED5B6": 0, "D_800EBA30": 1, "D_800ED5B4": 2}
+        rows["lightOrbitParams"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0),
+             "var": _orbit_var.get(r.get("var"), -1),
+             "value": r.get("value", 0)}
+            for r in _dedupe(e.get("lightOrbitParams") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "step", "var",
+                                                   "value"]))]
+        # W201: the AMUSE1 finale ORBIT pose row -- ONE per driver at
+        # most (the extractor's own second-match loud reject enforces
+        # the single-site law; the post-switch steps 22..27 block whose
+        # light pose rides D_800ED5B6, map6_s04_2.c:2670-2698).
+        _lor = e.get("lightOrbits") or []
+        if len(_lor) > 1:
+            raise SystemExit(
+                "gen_cutscene_drivers: %s carries %d lightOrbit rows -- "
+                "the one-row form needs the extractor's own single-site "
+                "law" % (name, len(_lor)))
+        rows["lightOrbits"] = [{
+            "fnGroup": r.get("fnGroup", 0),
+            "stepLo": r.get("stepLo", 0), "stepHi": r.get("stepHi", 0),
+            "phaseQ12": r.get("phaseQ12", 0),
+            "radiusQ12": r.get("radiusQ12", 0),
+            "cxQ12": r.get("cxQ12", 0), "cyQ12": r.get("cyQ12", 0),
+            "czQ12": r.get("czQ12", 0),
+            "rotXQ12": r.get("rotXQ12", 0),
+            "rotYOffQ12": r.get("rotYOffQ12", 0),
+            "rotZQ12": r.get("rotZQ12", 0)}
+            for r in _lor]
+        # W171 (lens-flare audit): the case bodies' LensFlare_LensFlare
+        # Disable/Enable rows -- per-STEP rows (a driver may Disable at
+        # case 0 and Enable again mid-cutscene: GARAGE1 11/29, NURSE2
+        # 4/6) with the driver's own default clause as step -1.
+        rows["lensFlares"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0),
+             "set": 1 if r.get("set") else 0}
+            for r in _dedupe(e.get("lensFlares") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "step",
+                                                   "set"]))]
+        # W172 (world-env audit): the case body's instant env-preset
+        # switch -- WorldEnv_PresetsSet(idx0, idx1). Per-STEP rows (a
+        # driver may switch twice: DWSTWY case 0 -> (16,16) then its
+        # default -> (2,2)).
+        rows["worldEnvPairs"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0),
+             "idx0": r.get("idx0", 0), "idx1": r.get("idx1", 0)}
+            for r in _dedupe(e.get("worldEnvPairs") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "step",
+                                                   "idx0", "idx1"]))]
+        # W179 (chara-transparency audit): the case bodies'
+        # WorldGfx_CharaModelTransparentSet/CharaModelMaterialSet rows
+        # (the whole-model semi-transparency toggle + the one ABR
+        # switch). Per-STEP rows keyed (fnGroup, step, chara, value).
+        rows["charaTransparents"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0),
+             "chara": r.get("chara", ""), "set": 1 if r.get("set") else 0}
+            for r in _dedupe(e.get("charaTransparents") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "step",
+                                                   "chara", "set"]))]
+        rows["charaMaterialSets"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0),
+             "chara": r.get("chara", ""),
+             "blendMode": r.get("blendMode", 0)}
+            for r in _dedupe(e.get("charaMaterialSets") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "step",
+                                                   "chara", "blendMode"]))]
+        # W179 (AQRM fire audit): the cutscene fire lit/kill rows — the
+        # case body's OWN s_MapOverlayHdr_5C config write + the
+        # sharedFunc_800CAAD0_1_s05() emitter start (map4_s01_2.c:828-847)
+        # and the BACKWARD all-slot clear (map4_s01_2.c:936-939 case 9 +
+        # :1062-1065 the default clause). Per-STEP rows: the AQRM driver
+        # lights at case 0 (mode 3) and clears at case 9 + its default;
+        # cfg = the port's fire overlay index (the runtime's family
+        # binding), mode = the engine's OWN field_1 write.
+        rows["fireStarts"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0),
+             "cfg": r.get("cfg", ""), "mode": r.get("mode", 0)}
+            for r in _dedupe(e.get("fireStarts") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "step",
+                                                   "cfg", "mode"]))]
+        rows["fireKills"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0)}
+            for r in _dedupe(e.get("fireKills") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "step"]))]
+
+        # W197 (vfxwire audit): the cutscene smoke stage rows -- the
+        # func_800E7944 family (AMUSE1's parasite smoke). Per-STEP rows
+        # keyed (fnGroup, step, stage); repeat 1 = the per-tick stage-2
+        # re-anchor, 0 = the step-entry one-shot; dmsChara/offQ12 = the
+        # emitter's DMS track + the bone offset (the engine's Q8 SVECTOR
+        # * 16, map6_s04_2.c:3998-4007/:4015-4027).
+        rows["smokeStages"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0),
+             "stage": r.get("stage", 0),
+             "repeat": 1 if r.get("repeat") == "tick" else 0,
+             "dmsChara": r.get("dmsChara", ""),
+             "offXQ12": (r.get("offQ12") or [0, 0, 0])[0],
+             "offYQ12": (r.get("offQ12") or [0, 0, 0])[1],
+             "offZQ12": (r.get("offQ12") or [0, 0, 0])[2]}
+            for r in _dedupe(e.get("smokeStages") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "step",
+                                                   "stage"]))]
+
+        # W207 (ENDSNOW): the cutscene weather rows -- the END family's
+        # EnvironmentSet/SystemUpdate pair + RSU's recipe switches (the
+        # cites in the Sh1SemCWeather block). Per-STEP rows keyed
+        # (fnGroup, step, form, args); form 0 envSet / 1 sysUpdate / 2
+        # target, repeat 1 = the per-tick >= stepGe window, overlay = the
+        # driver fn's compile overlay (the family binding).
+        rows["weathers"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0),
+             "form": {"envSet": 0, "sysUpdate": 1,
+                      "target": 2}.get(r.get("form", ""), 0),
+             "arg0": r.get("arg0", 0), "arg1": r.get("arg1", 0),
+             "stepGe": r.get("stepGe", -1),
+             "repeat": 1 if r.get("repeat") == "tick" else 0,
+             "overlay": r.get("overlay", "")}
+            for r in _dedupe(e.get("weathers") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "step",
+                                                   "form", "arg0", "arg1",
+                                                   "stepGe"]))]
+
+        # W199 (the UFO spawn audit): the per-frame saucer rows -- the
+        # spawn args + the emitter count + the tail flag (the full row
+        # identity; the dedupe key mirrors the runtime loader's)
+        rows["ufoSpawns"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0),
+             "sizeQ12": r.get("sizeQ12", 0),
+             "jitterQ12": r.get("jitterQ12", 0),
+             "flags": r.get("flags", 0), "emitters": r.get("emitters", 1),
+             "tail": r.get("tail", 0)}
+            for r in _dedupe(e.get("ufoSpawns") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "step",
+                                                   "sizeQ12", "jitterQ12",
+                                                   "flags", "emitters",
+                                                   "tail"]))]
+
+        # W201 (hum): the saucer-hum envelope rows -- ONE per driver fn
+        # (the key-on pair + both branches + the wobble form + the
+        # key-off verdict; the extractor's own strict-composite law).
+        # fadeForm: 0 = "ge10" (UFO1-4) / 1 = "eq11eq13" (UFO5); wobble:
+        # 0 ufo1 / 1 ufo2 / 2 ufo3 / 3 ufo4 (the dead-code form, pitch 0)
+        # / 4 ufo5; timerPhase: 1 = the wobble timer's += at the FN END
+        # (map1_s03.c:1577), 0 = before the if-chain.
+        rows["humLoops"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0),
+             "sfxId": r.get("sfxId", 1467),
+             "initAtt": r.get("initAtt", 255),
+             "rampUpRateQ12": r.get("rampUpRateQ12", 1024),
+             "rampUpCapQ12": r.get("rampUpCapQ12", 4080),
+             "rampDownRateQ12": r.get("rampDownRateQ12", 2048),
+             "fadeForm": {"ge10": 0, "eq11eq13": 1}.get(
+                 r.get("fadeForm", "ge10"), 0),
+             "wobble": {"ufo1": 0, "ufo2": 1, "ufo3": 2, "ufo4": 3,
+                        "ufo5": 4}.get(r.get("wobble", "ufo1"), 0),
+             "timerPhase": r.get("timerPhase", 0),
+             "doubleDt": r.get("doubleDt", 0),
+             "keyOff": r.get("keyOff", 0)}
+            for r in _dedupe(e.get("humLoops") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "sfxId"]))]
+
+        # W181 (blood audit): the cutscene blood family -- the splash /
+        # pool / clear rows (func_8005F6B0 / func_800625F4 /
+        # func_8005E70C; the cites in the Sh1SemCBloodSplash block)
+        rows["bloodSplashes"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0),
+             "size": r.get("size", 0), "type": r.get("type", 0),
+             "posMode": {"npc0Offset": 0, "playerBone": 1}.get(
+                 r.get("posMode", ""), 0),
+             "repeat": {"once": 0, "window": 1, "interval": 2}.get(
+                 r.get("repeat", ""), 0),
+             "dmsChara": r.get("dmsChara", ""),
+             "offXQ12": (r.get("offQ12") or [0, 0, 0])[0],
+             "offYQ12": (r.get("offQ12") or [0, 0, 0])[1],
+             "offZQ12": (r.get("offQ12") or [0, 0, 0])[2],
+             "winLoQ12": r.get("winLoQ12", 0),
+             "winHiQ12": r.get("winHiQ12", 0),
+             "intervalQ12": r.get("intervalQ12", 0)}
+            for r in _dedupe(e.get("bloodSplashes") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "step",
+                                                   "size", "type",
+                                                   "posMode", "repeat"]))]
+        rows["bloodPools"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0),
+             "xQ12": int(round(r.get("x", 0.0) * 4096.0)),
+             "yQ12": int(round(r.get("y", 0.0) * 4096.0)),
+             "zQ12": int(round(r.get("z", 0.0) * 4096.0)),
+             "radius": r.get("radius", 0),
+             "colorArg": r.get("colorArg", 0),
+             "growthArg": r.get("growthArg", 0)}
+            for r in _dedupe(e.get("bloodPools") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "step",
+                                                   "x", "z", "radius",
+                                                   "colorArg",
+                                                   "growthArg"]))]
+        rows["bloodClears"] = [
+            {"step": r.get("step", 0), "fnGroup": r.get("fnGroup", 0),
+             "filtered": 1 if r.get("filtered") else 0}
+            for r in _dedupe(e.get("bloodClears") or [],
+                             lambda r: _rowkey(r, ["fnGroup", "step",
+                                                   "filtered"]))]
         sem_rows[name] = rows
 
     # the flat row pools (the kinds the walk copies into the player's
@@ -1065,22 +1734,51 @@ def emit_w2a(out, tab, files, anim):
         out.append("")
 
     emit_rows("Sh1SemCMsg", "k_semCMsgs", [r for n in sem_rows for r in sem_rows[n]["msgs"]],
-              "{ %d, %d, %d, %d, %d, %d, %d, %d, %d, %d }",
+              "{ %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d }",
               lambda r: (r["step"], r["fnGroup"], r["msgIdx"], r["nAudio"],
                          r["cmdsFirst"], r["nAdj"], r["adjFirst"],
-                         r["nPages"], r["pagesFirst"], r["plain"]))
+                         r["nPages"], r["pagesFirst"], r["plain"],
+                         r["timerGeQ12"], r["hasTimerGe"]))
     emit_rows("Sh1SemCState", "k_semCStates",
               [r for n in sem_rows for r in sem_rows[n]["states"]],
-              '{ %d, %d, %d, "%s" }',
+              '{ %d, %d, %d, %d, "%s" }',
               lambda r: (r.get("step", 0), r.get("fnGroup", 0),
-                         r.get("state", 0), r.get("target", "PLAYER")))
+                         r.get("state", 0), r.get("playbackGate", 0),
+                         r.get("target", "PLAYER")))
+    # W188+W187 (the union): the engine's Chara_Spawn writes
+    # (spawn.c:35-127) — the position trio (spawn.c:111-115:
+    # posX/posZ/rotY; the load/fsimage kinds carry no position -- the
+    # engine writes none there) PLUS the payload's stateStep/spawnFlags
+    # (:96, the controller's first-tick seed).
+    def _spawn_lit(r, key):
+        """W187: the Chara_Spawn payload arg — the generator's parse_lit
+        int (Q12/Q3-12) for a LITERAL driver argument; None for the
+        non-literal forms (NURSE2's PLAYER_CHARA().position.vx class —
+        hasPos 0 keeps the instance's standing TRS)."""
+        v = r.get(key)
+        return v if isinstance(v, (int, float)) else None
+    def _spawn_haspos(r):
+        return 1 if (_spawn_lit(r, "x") is not None and
+                     _spawn_lit(r, "z") is not None and
+                     r.get("kind", "spawn") == "spawn") else 0
+    def _spawn_q12(r, key):
+        v = _spawn_lit(r, key)
+        return int(v) if v is not None else 0
+    def _spawn_int(r, key):
+        v = _spawn_lit(r, key)
+        return int(v) if v is not None else 0
     emit_rows("Sh1SemCSpawn", "k_semCSpawns",
               [r for n in sem_rows for r in sem_rows[n]["spawns"]],
-              '{ %d, %d, %d, %d, "%s" }',
+              '{ %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, "%s" }',
               lambda r: (r.get("step", 0), r.get("fnGroup", 0),
                          {"spawn": 0, "load": 1, "fsimage": 2}.get(
                              r.get("kind", "spawn"), 0),
                          1 if r.get("rosterSharedFrom") else 0,
+                         _spawn_haspos(r),
+                         _spawn_q12(r, "x"), _spawn_q12(r, "z"),
+                         _spawn_q12(r, "angle"),
+                         _spawn_int(r, "stateStep"),
+                         _spawn_int(r, "spawnFlags"),
                          r.get("chara", "")))
     def sp2kind(k):
         return {"modelLoad": 0, "slotSpawn": 1, "slotDespawn": 2,
@@ -1090,11 +1788,20 @@ def emit_w2a(out, tab, files, anim):
         if s == "ALL":
             return -1
         return int(s[3:]) if s.startswith("NPC") else -2
+    # W189: the guard class rides every spawns2 row — LAST4 case 27's
+    # EndingCybil load (the 449-TRUE branch, class 1 — the headless
+    # flags-FALSE default rejects it; the else's EndingKaufmann fires)
+    # and case 33's phantom EndingCybil slotSpawn (the same TRUE branch
+    # — the flags-FALSE route jumps 33 -> 38 and never spawns her,
+    # map7_s03_3.c:6833-6856); the master func_800E4714's !449 pair
+    # (LAST12/LAST5/ENDC case 0) is the NEGATED form — class 2, still
+    # fires. The unguarded sites keep guard 0.
     emit_rows("Sh1SemCSpawn2", "k_semCSpawns2",
               [r for n in sem_rows for r in sem_rows[n]["spawns2"]],
-              '{ %d, %d, %d, %d, %s, "%s" }',
+              '{ %d, %d, %d, %d, %d, %s, "%s" }',
               lambda r: (r["step"], r["fnGroup"], sp2kind(r["kind"]),
                          sp2slot(r["slot"]),
+                         guardcls(r.get("guard")),
                          ('"%s"' % r["swapStem"]) if r["swapStem"] else "NULL",
                          r["chara"]))
     emit_rows("Sh1SemCWait", "k_semCWaits",
@@ -1113,13 +1820,23 @@ def emit_w2a(out, tab, files, anim):
                          (r.get("timerGuardOp") or 0)))
     emit_rows("Sh1SemCTimer", "k_semCTimers",
               [r for n in sem_rows for r in sem_rows[n]["timers"]],
-              "{ %d, %d, %d, %d, %d, %d, %d, %d }",
+              "{ %d, %d, %d, %d, %d, %d, %d, %d, %d }",
               lambda r: (r.get("step", 0), r.get("fnGroup", 0),
                          r.get("fromQ12", 0), r.get("rateQ12", 0),
                          r.get("capQ12", -1),
                          1 if r.get("clampToEnd") else 0,
                          1 if r.get("autoAdvance") else 0,
-                         1 if r.get("handMin") else 0))
+                         1 if r.get("handMin") else 0,
+                         r.get("floorQ12", -1) if r.get("floorQ12")
+                         is not None else -1))
+    emit_rows("Sh1SemCAnimTimer", "k_semCAnimTimers",
+              [r for n in sem_rows for r in sem_rows[n]["animTimers"]],
+              "{ %d, %d, %d, %d, %d, %d }",
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         1 if r.get("activeGate") else 0,
+                         1 if r.get("clampToEnd") else 0,
+                         r.get("capQ12", -1),
+                         r.get("sfxId", -1)))
     # W148: cmd (e_ScreenFadeCmd: 0 Start / 1 Wait / 2 Auto — the walk
     # fires the Start dispatch and completes Wait/Auto on the LIVE state)
     # + fadeType (e_ScreenFadeType) + the verbatim fadeTimestep Q12 ride
@@ -1144,10 +1861,18 @@ def emit_w2a(out, tab, files, anim):
               "{ %d, %d, %d }",
               lambda r: (r.get("step", 0), r.get("fnGroup", 0),
                          1 if r.get("gated") else 0))
+    # W189: the gated field — HALLWAY case 10's stepReset sits INSIDE the
+    # timer_C6 cap test (map7_s02_2.c:2197-2203): the walk HOLDS the step
+    # (the ~120-tick 0.25/s fade ramp) and the W169 cap-crossing path in
+    # sh1_dms.c fires the reset, instead of the terminal check ending the
+    # cutscene at step 10's FIRST tick. Every other site is the plain
+    # `case N: SysWork_StateStepReset(); break;` form — gated=0, the
+    # immediate END is the engine's own law there.
     emit_rows("Sh1SemCStepRow", "k_semCStepReset",
               [r for n in sem_rows for r in sem_rows[n]["stepReset"]],
               "{ %d, %d, %d }",
-              lambda r: (r.get("step", 0), r.get("fnGroup", 0), 0))
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         1 if r.get("gate") == "timerC6" else 0))
     emit_rows("Sh1SemCFall", "k_semCFalls",
               [r for n in sem_rows for r in sem_rows[n]["falls"]],
               "{ %d, %d, %d }",
@@ -1158,11 +1883,21 @@ def emit_w2a(out, tab, files, anim):
               '{ %d, %d, %d, "%s" }',
               lambda r: (r.get("step", 0), r.get("fnGroup", 0),
                          r.get("law", 0), r.get("track", "")))
+    emit_rows("Sh1SemCSongChange", "k_semCSongChange",
+              [r for n in sem_rows for r in sem_rows[n]["songChange"]],
+              '{ %d, %d, "%s" }',
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r.get("track", "")))
     emit_rows("Sh1SemCRumble", "k_semCRumbles",
               [r for n in sem_rows for r in sem_rows[n]["rumble"]],
               "{ %d, %d, %d }",
               lambda r: (r.get("fnGroup", 0), r.get("lo", -2),
                          r.get("hi", -2)))
+    emit_rows("Sh1SemCVibPlay", "k_semCVibPlays",
+              [r for n in sem_rows for r in sem_rows[n]["vibPlays"]],
+              "{ %d, %d, %d, %d }",
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r.get("scriptIdx", -1), r.get("strength", 0)))
     emit_rows("Sh1SemCJump", "k_semCJumps",
               [r for n in sem_rows for r in sem_rows[n]["jumps"]],
               "{ %d, %d, %d, %d, %d }",
@@ -1191,7 +1926,8 @@ def emit_w2a(out, tab, files, anim):
               "{ %d, %d, %d, %d }",
               lambda r: (r.get("step", 0), r.get("fnGroup", 0),
                          r.get("npc", 0),
-                         1 if r.get("op") == "statusInc" else 0))
+                         1 if r.get("op") == "statusInc"
+                         else 2 if r.get("op") == "statusDec" else 0))
     def sfxflag_mask(f):
         # sfx.h:9-12: None 0, Mono 1<<0, NoDistAtten 1<<1,
         # UpdateAttribs 1<<2
@@ -1234,14 +1970,15 @@ def emit_w2a(out, tab, files, anim):
         return {"grow": 0, "decay": 1, "set": 2}.get(o, 0)
     emit_rows("Sh1SemCTimerC6", "k_semCTimerC6s",
               [r for n in sem_rows for r in sem_rows[n]["timerC6s"]],
-              "{ %d, %d, %d, %d, %d, %d, %d, %d }",
+              "{ %d, %d, %d, %d, %d, %d, %d, %d, %d }",
               lambda r: (r.get("step", 0), r.get("fnGroup", 0),
                          r.get("npc", 0), c6_op(r.get("op", "grow")),
                          q12(r.get("rateF"))
                          if r.get("rateF") is not None else 0,
                          r.get("capQ12", -1),
                          r.get("floorQ12", -1),
-                         r.get("valueQ12", 0)))
+                         r.get("valueQ12", 0),
+                         1 if r.get("firesStepReset") else 0))
     emit_rows("Sh1SemCTimerSet", "k_semCTimerSets",
               [r for n in sem_rows for r in sem_rows[n]["timerSets"]],
               "{ %d, %d, %d, %d }",
@@ -1312,6 +2049,172 @@ def emit_w2a(out, tab, files, anim):
               "{ %d, %d }",
               lambda r: (r.get("fnGroup", 0),
                          r.get("deltaQ12", 0)))
+    # W170: THE WORLD-LIGHT MULTIPLIER ROWS (effects.c:476-478)
+    emit_rows("Sh1SemCLightInt", "k_semCLightInts",
+              [r for n in sem_rows for r in sem_rows[n]["lightIntensities"]],
+              "{ %d, %d, %d }",
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r.get("valueQ12", 0)))
+
+    # W201: THE FIXED light-POSE ROWS (map7_s00_2.c:149-150/:251-253,
+    # map4_s04_2.c:322-324, map3_s04_2.c:296-298, map4_s01_2.c:850-852/
+    # :949-950/:1009-1010/:1176-1182 -- the one-shot per step entry,
+    # game.h:506-514)
+    emit_rows("Sh1SemCLightSet", "k_semCLightSets",
+              [r for n in sem_rows for r in sem_rows[n]["lightSets"]],
+              "{ %d, %d, { %d, %d, %d }, { %d, %d, %d }, %d }",
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r["posQ12"][0], r["posQ12"][1], r["posQ12"][2],
+                         r["rotQ12"][0], r["rotQ12"][1], r["rotQ12"][2],
+                         r.get("hasRot", 0)))
+    # W201: the ORBIT's one-shot angle-state writes (map6_s04_2.c:2453-
+    # 2454/:2612 + PARK's :2309-2310)
+    emit_rows("Sh1SemCLightOrbitParam", "k_semCLightOrbitParams",
+              [r for n in sem_rows
+               for r in sem_rows[n]["lightOrbitParams"]],
+              "{ %d, %d, %d, %d }",
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r.get("var", 0), r.get("value", 0)))
+    # W201: the ONE orbit-pose row (the AMUSE1 finale, map6_s04_2.c:
+    # 2670-2698)
+    emit_rows("Sh1SemCLightOrbit", "k_semCLightOrbits",
+              [r for n in sem_rows for r in sem_rows[n]["lightOrbits"]],
+              "{ %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d }",
+              lambda r: (r.get("fnGroup", 0), r.get("stepLo", 0),
+                         r.get("stepHi", 0), r.get("phaseQ12", 0),
+                         r.get("radiusQ12", 0), r.get("cxQ12", 0),
+                         r.get("cyQ12", 0), r.get("czQ12", 0),
+                         r.get("rotXQ12", 0), r.get("rotYOffQ12", 0),
+                         r.get("rotZQ12", 0)))
+
+    # W171: THE LENS-FLARE INHIBIT ROWS (lens_flare.c:36-44)
+    emit_rows("Sh1SemCLensFlare", "k_semCLensFlares",
+              [r for n in sem_rows for r in sem_rows[n]["lensFlares"]],
+              "{ %d, %d, %d }",
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r.get("set", 0)))
+
+    # W172: THE INSTANT ENV-PRESET ROWS (world/effects.c:301)
+    emit_rows("Sh1SemCEnvPair", "k_semCEnvPairs",
+              [r for n in sem_rows for r in sem_rows[n]["worldEnvPairs"]],
+              "{ %d, %d, %d, %d }",
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r.get("idx0", 0), r.get("idx1", 0)))
+
+    # W179: THE CHARA-MODEL TRANSPARENCY ROWS (draw.c:1034-1070)
+    emit_rows("Sh1SemCTransparent", "k_semCTransparents",
+              [r for n in sem_rows
+               for r in sem_rows[n]["charaTransparents"]],
+              '{ %d, %d, "%s", %d }',
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r.get("chara", ""), r.get("set", 0)))
+
+    # W179: THE ONE MATERIAL ABR SWITCH (draw.c:1072-1079)
+    emit_rows("Sh1SemCMaterialSet", "k_semCMaterialSets",
+              [r for n in sem_rows
+               for r in sem_rows[n]["charaMaterialSets"]],
+              '{ %d, %d, "%s", %d }',
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r.get("chara", ""), r.get("blendMode", 0)))
+    # W179 (AQRM fire audit): THE CUTSCENE FIRE LIT/KILL ROWS
+    # (map4_s01_2.c:828-847 / :936-939 / :1062-1065)
+    def fire_cfg_idx(cfg):
+        return {"Map1S05": 0, "Map3S05": 1, "Map4S01": 2}.get(cfg, -1)
+    emit_rows("Sh1SemCFireStart", "k_semCFireStarts",
+              [r for n in sem_rows for r in sem_rows[n]["fireStarts"]],
+              "{ %d, %d, %d, %d }",
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r.get("mode", 0), fire_cfg_idx(r.get("cfg"))))
+    emit_rows("Sh1SemCFireKill", "k_semCFireKills",
+              [r for n in sem_rows for r in sem_rows[n]["fireKills"]],
+              "{ %d, %d }",
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0)))
+
+    # W197 (vfxwire): THE CUTSCENE SMOKE STAGE ROWS (map6_s04_2.c:2515/
+    # :2521/:2528/:2534/:2543/:2657 -- the AMUSE1 parasite smoke)
+    emit_rows("Sh1SemCSmokeStage", "k_semCSmokeStages",
+              [r for n in sem_rows for r in sem_rows[n]["smokeStages"]],
+              '{ %d, %d, %d, %d, "%s", %d, %d, %d }',
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r.get("stage", 0), r.get("repeat", 0),
+                         r.get("dmsChara", ""),
+                         r.get("offXQ12", 0), r.get("offYQ12", 0),
+                         r.get("offZQ12", 0)))
+
+    # W207 (ENDSNOW): THE CUTSCENE WEATHER ROWS (map7_s03_3.c:7258-7266/
+    # :7665-7673 + map6_s00.c:184-186/:236-237/:303-304)
+    emit_rows("Sh1SemCWeather", "k_semCWeathers",
+              [r for n in sem_rows for r in sem_rows[n]["weathers"]],
+              '{ %d, %d, %d, %d, %d, %d, %d, "%s" }',
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r.get("form", 0), r.get("arg0", 0),
+                         r.get("arg1", 0), r.get("stepGe", -1),
+                         r.get("repeat", 0), r.get("overlay", "")))
+
+    # W199: THE PER-FRAME SAUCER ROWS (ufo.c:13-29 -- the five
+    # Channeling-Stone drivers' 20 sites + the UFO5 tail fan-out)
+    emit_rows("Sh1SemCUfoSpawn", "k_semCUfoSpawns",
+              [r for n in sem_rows for r in sem_rows[n]["ufoSpawns"]],
+              "{ %d, %d, %d, %d, %d, %d, %d }",
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r.get("sizeQ12", 0), r.get("jitterQ12", 0),
+                         r.get("flags", 0), r.get("emitters", 1),
+                         r.get("tail", 0)))
+
+    # W201: THE SAUCER-HUM ENVELOPE ROWS (sd_call.c:502-583 -- the five
+    # Channeling-Stone drivers' looping Sfx_Unk1467 per-tick
+    # Sd_SfxAttributesUpdate law; ONE row per driver fn)
+    emit_rows("Sh1SemCHumLoop", "k_semCHumLoops",
+              [r for n in sem_rows for r in sem_rows[n]["humLoops"]],
+              "{ %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d }",
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r.get("sfxId", 1467), r.get("initAtt", 255),
+                         r.get("rampUpRateQ12", 1024),
+                         r.get("rampUpCapQ12", 4080),
+                         r.get("rampDownRateQ12", 2048),
+                         r.get("fadeForm", 0), r.get("wobble", 0),
+                         r.get("timerPhase", 0), r.get("doubleDt", 0),
+                         r.get("keyOff", 0), 0))
+
+    # W181: THE CUTSCENE BLOOD ROWS (env_effects.c:782-1089/:1861-1882/
+    # :311-344 -- the splash/pool/clear of the corpus's 4 driver sites)
+    emit_rows("Sh1SemCBloodSplash", "k_semCBloodSplashes",
+              [r for n in sem_rows for r in sem_rows[n]["bloodSplashes"]],
+              '{ %d, %d, %d, %d, %d, %d, "%s", %d, %d, %d, %d, %d, %d }',
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r.get("size", 0), r.get("type", 0),
+                         r.get("posMode", 0), r.get("repeat", 0),
+                         r.get("dmsChara", ""),
+                         r.get("offXQ12", 0), r.get("offYQ12", 0),
+                         r.get("offZQ12", 0),
+                         r.get("winLoQ12", 0), r.get("winHiQ12", 0),
+                         r.get("intervalQ12", 0)))
+    emit_rows("Sh1SemCBloodPool", "k_semCBloodPools",
+              [r for n in sem_rows for r in sem_rows[n]["bloodPools"]],
+              "{ %d, %d, %d, %d, %d, %d, %d, %d }",
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r.get("radius", 0), r.get("colorArg", 0),
+                         r.get("growthArg", 0),
+                         r.get("xQ12", 0), r.get("yQ12", 0),
+                         r.get("zQ12", 0)))
+    emit_rows("Sh1SemCBloodClear", "k_semCBloodClears",
+              [r for n in sem_rows for r in sem_rows[n]["bloodClears"]],
+              "{ %d, %d, %d }",
+              lambda r: (r.get("step", 0), r.get("fnGroup", 0),
+                         r.get("filtered", 0)))
+    # W183-E1b (the E-SPLIT surface): the two map-event row pools
+    emit_rows("Sh1SemCFlagWrite", "k_semCFlagWrites",
+              [r for n in sem_rows for r in sem_rows[n]["flagWrites"]],
+              "{ %d, %d, %d, %d, %d }",
+              lambda r: (r["fnGroup"], r["step"], r["op"],
+                         r["flagIdx"], r["guard"]))
+    emit_rows("Sh1SemCEventArm", "k_semCEventArms",
+              [r for n in sem_rows for r in sem_rows[n]["eventArms"]],
+              "{ %d, %d, %d, %d, %d, %d, %d, %d }",
+              lambda r: (r["fnGroup"], r["eventParam"],
+                         r["requiredFlagIdx"], r["completeFlagIdx"],
+                         r["triggerType"], r["activationType"],
+                         r["mapPointIdx"], r["transitionFlags"]))
 
     # ---------- 4. THE CHAIN TABLES -----------------------------------
     # the segment order: the master's own call states (the no-flags
@@ -1384,6 +2287,23 @@ def emit_w2a(out, tab, files, anim):
         # :7179 func_800E8D20 ENDC — the queue row's own machine), i.e.
         # the segments are filtered to the entry's own fnGroups.
         ownfns = set(fnshort(g.get("fn")) for g in (e.get("fnGroups") or []))
+        # W188-LST5: THE PRELUDE — the engine's master walk (func_800E3390,
+        # map7_s03_3.c:5256) is ONE map event: its no-flags (no-449, no-vial,
+        # the Bad-ending default the headless replay walks) state machine runs
+        # the sub-driver SEQUENCE — case 1/2 func_800E4714 (:5332/:5337, the
+        # LAST12.DMS walk-in ritual) THEN case 3's else func_800E70F0
+        # (:5347, LAST5.DMS). A DMS booted mid-walk (LAST5: the master's own
+        # case-29 read, func_800E4714 :6089 -> case 3) therefore PLAYED the
+        # earlier callee first — the prelude segment rides the chain so the
+        # boot walks the engine's own sequence (LAST12 fg1 -> LAST5 fn0 ->
+        # LAST5 fn1). The W153 own-fns filter stays for the SUFFIX (the
+        # post-own callees of another DMS never follow this boot) and for the
+        # branch entries whose own fns sit on a TRUE/savegame branch
+        # (LAST3/LAST4/ENDAA/ENDBA/ENDBB/ENDAB/ENDC — their own call is the
+        # master's TRUE branch or a non-master event fn, so ownFirst is None
+        # and segs stay empty: armed 0, the standalone walk).
+        own_first = None
+        kept_calls = []
         for c in sorted(calls, key=lambda c: c.get("state", 0)):
             guard = c.get("guard") or ""
             if "Savegame_EventFlagGet" in guard and "else (of" not in guard:
@@ -1391,8 +2311,13 @@ def emit_w2a(out, tab, files, anim):
             seg = fn2seg.get(fnshort(c.get("callee")))
             if not seg:
                 continue
-            if fnshort(seg[2]) not in ownfns:
-                continue   # W153: another DMS's sub-driver — not this boot
+            kept_calls.append(seg)
+            if own_first is None and fnshort(seg[2]) in ownfns:
+                own_first = len(kept_calls) - 1
+        for idx, seg in enumerate(kept_calls):
+            if own_first is None or idx > own_first:
+                if fnshort(seg[2]) not in ownfns:
+                    continue   # W153: another DMS's sub-driver — not this boot
             if segs and (segs[-1][0], segs[-1][1]) == (seg[0], seg[1]):
                 continue   # the same fn re-called from the next state
             segs.append(seg)
@@ -1500,10 +2425,12 @@ def emit_w2a(out, tab, files, anim):
     out.append("  const Sh1SemCWait *waits; int nWaits;")
     out.append("  const Sh1SemCSfx *sfx; int nSfx;")
     out.append("  const Sh1SemCTimer *timers; int nTimers;")
+    out.append("  const Sh1SemCAnimTimer *animTimers; int nAnimTimers;")
     out.append("  const Sh1SemCFade *fades; int nFades;")
     out.append("  const Sh1SemCStepRow *stepInc; int nStepInc;")
     out.append("  const Sh1SemCStepRow *stepReset; int nStepReset;")
     out.append("  const Sh1SemCCrossF *cross; int nCross;")
+    out.append("  const Sh1SemCSongChange *songChange; int nSongChange;")
     out.append("  const Sh1SemCRumble *rumble; int nRumble;")
     out.append("  const Sh1SemCJump *jumps; int nJumps;")
     out.append("  const Sh1SemCAGate *agates; int nAGates;")
@@ -1522,7 +2449,39 @@ def emit_w2a(out, tab, files, anim):
     out.append("  const Sh1SemCBoneCam *boneCams; int nBoneCams;")
     out.append("  const Sh1SemCCamShift *camShifts; int nCamShifts;")
     out.append("  const Sh1SemCHeroRotY *heroRotYs; int nHeroRotYs;")
-    out.append("  const Sh1SemCFall *falls; int nFalls; }"
+    out.append("  const Sh1SemCLightInt *lightInts; int nLightInts;")
+    out.append("  const Sh1SemCLensFlare *lensFlares; int nLensFlares;")
+    out.append("  const Sh1SemCEnvPair *envPairs; int nEnvPairs;")
+    out.append("  const Sh1SemCTransparent *charaTransparents;")
+    out.append("  int nCharaTransparents;")
+    out.append("  const Sh1SemCMaterialSet *charaMaterialSets;")
+    out.append("  int nCharaMaterialSets;")
+    out.append("  const Sh1SemCFireStart *fireStarts; int nFireStarts;")
+    out.append("  const Sh1SemCFireKill *fireKills; int nFireKills;")
+    out.append("  const Sh1SemCSmokeStage *smokeStages; int nSmokeStages;")
+    out.append("  const Sh1SemCWeather *weathers; int nWeathers;")
+    out.append("  const Sh1SemCBloodSplash *bloodSplashes;"
+               " int nBloodSplashes;")
+    out.append("  const Sh1SemCBloodPool *bloodPools; int nBloodPools;")
+    out.append("  const Sh1SemCBloodClear *bloodClears; int nBloodClears;")
+    out.append("  const Sh1SemCFall *falls; int nFalls;")
+    out.append("  const Sh1SemCVibPlay *vibPlays; int nVibPlays;")
+    # W183-E1b (the E-SPLIT surface): the two map-event families — the
+    # flag writes (the fn's own Savegame_EventFlagSet/Clear sites) + the
+    # event arms (the fnGroups' events[] rows that arm each fn). The
+    # family order matches the row emission's own tail (k_semCVibPlays
+    # then the two new pools) — the struct and the initializer stay in
+    # lockstep (the sentinel's arity derives from the row's own text).
+    out.append("  const Sh1SemCFlagWrite *flagWrites; int nFlagWrites;")
+    out.append("  const Sh1SemCEventArm *eventArms; int nEventArms;")
+    out.append("  const Sh1SemCUfoSpawn *ufoSpawns; int nUfoSpawns;")
+    out.append("  const Sh1SemCHumLoop *humLoops; int nHumLoops;")
+    # W201: the lightSets family's three row sets (the fixed poses +
+    # the orbit state writes + the one orbit-pose row)
+    out.append("  const Sh1SemCLightSet *lightSets; int nLightSets;")
+    out.append("  const Sh1SemCLightOrbitParam *lightOrbitParams;"
+               " int nLightOrbitParams;")
+    out.append("  const Sh1SemCLightOrbit *lightOrbits; int nLightOrbits; }"
                " Sh1SemCDriver;")
     # the dispatch pools + the row offsets — one flat pass
     disp_pool = []
@@ -1549,14 +2508,22 @@ def emit_w2a(out, tab, files, anim):
     # were emitted in (sorted driver names)
     off = {}
     for k in ("msgs", "states", "spawns", "spawns2", "waits", "sfx",
-              "timers", "fades", "stepInc", "stepReset", "cross",
-              "rumble", "jumps",
+              "timers", "animTimers", "fades", "stepInc", "stepReset", "cross",
+              "songChange", "rumble", "jumps",
               "agates", "dmsReads", "clears", "animFlags", "sfxPoses",
               "awaits",
               "timerC6s",
               "timerSets",
               "dmsLoads", "machineSets", "dmsIndexWrites", "skipGates",
-              "cams", "boneCams", "camShifts", "heroRotYs", "falls"):
+              "cams", "boneCams", "camShifts", "heroRotYs",
+             "lightIntensities", "lensFlares", "worldEnvPairs",
+             "charaTransparents", "charaMaterialSets",
+             "fireStarts", "fireKills", "smokeStages", "weathers",
+             "bloodSplashes", "bloodPools", "bloodClears",
+             "flagWrites", "eventArms",
+             "ufoSpawns", "humLoops",
+             "falls", "vibPlays",
+             "lightSets", "lightOrbitParams", "lightOrbits"):
         off[k] = 0
         for name in sorted(sem_rows.keys()):
             n = spans[name].get(k, 0)
@@ -1574,9 +2541,10 @@ def emit_w2a(out, tab, files, anim):
                    ' k_semCMsgs + %d, %d, k_semCStates + %d, %d,'
                    ' k_semCSpawns + %d, %d, k_semCSpawns2 + %d, %d,'
                    ' k_semCWaits + %d, %d, k_semCSfx + %d, %d,'
-                   ' k_semCTimers + %d, %d, k_semCFades + %d, %d,'
+                   ' k_semCTimers + %d, %d, k_semCAnimTimers + %d, %d,'
+                   ' k_semCFades + %d, %d,'
                    ' k_semCStepInc + %d, %d, k_semCStepReset + %d, %d,'
-                   ' k_semCCross + %d, %d, k_semCRumbles + %d, %d,'
+                   ' k_semCCross + %d, %d, k_semCSongChange + %d, %d, k_semCRumbles + %d, %d,'
                    ' k_semCJumps + %d, %d,'
                    ' k_semCAGates + %d, %d, k_semCDmsReads + %d, %d,'
                    ' k_semCClears + %d, %d, k_semCAnimFlags + %d, %d,'
@@ -1589,7 +2557,25 @@ def emit_w2a(out, tab, files, anim):
                    ' k_semCCams + %d, %d, k_semCBoneCams + %d, %d,'
                    ' k_semCCamShifts + %d, %d,'
                    ' k_semCHeroRotYs + %d, %d,'
-                   ' k_semCFalls + %d, %d },'
+                   ' k_semCLightInts + %d, %d,'
+                   ' k_semCLensFlares + %d, %d,'
+                   ' k_semCEnvPairs + %d, %d,'
+                   ' k_semCTransparents + %d, %d,'
+                   ' k_semCMaterialSets + %d, %d,'
+                   ' k_semCFireStarts + %d, %d,'
+                   ' k_semCFireKills + %d, %d,'
+                   ' k_semCSmokeStages + %d, %d,'
+                   ' k_semCWeathers + %d, %d,'
+                   ' k_semCBloodSplashes + %d, %d,'
+                   ' k_semCBloodPools + %d, %d,'
+                   ' k_semCBloodClears + %d, %d,'
+                   ' k_semCFalls + %d, %d, k_semCVibPlays + %d, %d,'
+                   ' k_semCFlagWrites + %d, %d, k_semCEventArms + %d, %d,'
+                   ' k_semCUfoSpawns + %d, %d,'
+                   ' k_semCHumLoops + %d, %d,'
+                   ' k_semCLightSets + %d, %d,'
+                   ' k_semCLightOrbitParams + %d, %d,'
+                   ' k_semCLightOrbits + %d, %d },'
                    % (name, dispoffs[name], len(sem_rows[name]["fnGroups"]),
                       off[(name, "msgs")], s.get("msgs", 0),
                       off[(name, "states")], s.get("states", 0),
@@ -1598,10 +2584,12 @@ def emit_w2a(out, tab, files, anim):
                       off[(name, "waits")], s.get("waits", 0),
                       off[(name, "sfx")], s.get("sfx", 0),
                       off[(name, "timers")], s.get("timers", 0),
+                      off[(name, "animTimers")], s.get("animTimers", 0),
                       off[(name, "fades")], s.get("fades", 0),
                       off[(name, "stepInc")], s.get("stepInc", 0),
                       off[(name, "stepReset")], s.get("stepReset", 0),
                       off[(name, "cross")], s.get("cross", 0),
+                      off[(name, "songChange")], s.get("songChange", 0),
                       off[(name, "rumble")], s.get("rumble", 0),
                       off[(name, "jumps")], s.get("jumps", 0),
                       off[(name, "agates")], s.get("agates", 0),
@@ -1621,8 +2609,45 @@ def emit_w2a(out, tab, files, anim):
                       off[(name, "boneCams")], s.get("boneCams", 0),
                       off[(name, "camShifts")], s.get("camShifts", 0),
                       off[(name, "heroRotYs")], s.get("heroRotYs", 0),
-                      off[(name, "falls")], s.get("falls", 0)))
-    out.append("    { NULL, NULL, 0," + " NULL, 0," * 30 + " }")
+                      off[(name, "lightIntensities")],
+                      s.get("lightIntensities", 0),
+                      off[(name, "lensFlares")], s.get("lensFlares", 0),
+                      off[(name, "worldEnvPairs")],
+                      s.get("worldEnvPairs", 0),
+                      off[(name, "charaTransparents")],
+                      s.get("charaTransparents", 0),
+                      off[(name, "charaMaterialSets")],
+                      s.get("charaMaterialSets", 0),
+                      off[(name, "fireStarts")], s.get("fireStarts", 0),
+                      off[(name, "fireKills")], s.get("fireKills", 0),
+                      off[(name, "smokeStages")], s.get("smokeStages", 0),
+                      off[(name, "weathers")], s.get("weathers", 0),
+                      off[(name, "bloodSplashes")],
+                      s.get("bloodSplashes", 0),
+                      off[(name, "bloodPools")], s.get("bloodPools", 0),
+                      off[(name, "bloodClears")],
+                      s.get("bloodClears", 0),
+                      off[(name, "falls")], s.get("falls", 0),
+                      off[(name, "vibPlays")], s.get("vibPlays", 0),
+                      off[(name, "flagWrites")], s.get("flagWrites", 0),
+                      off[(name, "eventArms")], s.get("eventArms", 0),
+                      off[(name, "ufoSpawns")], s.get("ufoSpawns", 0),
+                      off[(name, "humLoops")], s.get("humLoops", 0),
+                      off[(name, "lightSets")], s.get("lightSets", 0),
+                      off[(name, "lightOrbitParams")],
+                      s.get("lightOrbitParams", 0),
+                      off[(name, "lightOrbits")], s.get("lightOrbits", 0)))
+    # W183 (the regeneration-proof law): the sentinel arity is DERIVED
+    # from the LAST EMITTED ROW's own text — one " + " per family pair
+    # (k_semCDisp + off, n, ...), so the count can never drift from the
+    # rows again. The literal head "NULL, NULL, 0," already carries the
+    # name + the FIRST pair (disp), so the repetitions are N-1. A
+    # hand-maintained literal here drifted twice (main's 38 vs its 40
+    # families; the pre-rebase branch's 41 vs 43 after the W182 merges)
+    # — the W181 lesson: the table, the struct and the sentinel must
+    # stay in lockstep WITHOUT a human count.
+    _n_pairs = out[-1].count(' + ')
+    out.append("    { NULL, NULL, 0," + " NULL, 0," * (_n_pairs - 1) + " }")
     out.append("};")
     out.append("")
     # W137: the calls a case makes on the tick it LEAVES the step — its
@@ -1634,7 +2659,12 @@ def emit_w2a(out, tab, files, anim):
     out.append(" * tick the step is left. kind 0 = SD_Call(id), 1 ="
                " SetState(target, id),")
     out.append(" * 2 = SysWork_StateStepReset() (the default clause runs"
-               " next). The")
+               " next),")
+    out.append(" * 3 = Savegame_EventFlag Set/Clear of flag id (W201: the"
+               " `steps != N`")
+    out.append(" * flagwrite tail — UFO5's EventFlag_412, PARK's 463;"
+               " target carries the")
+    out.append(" * op: \"set\"/\"clear\"). The")
     out.append(" * same calls are among the step rows above;"
                " sem_enter_step skips them. */")
     out.append("typedef struct { const char *name; int16_t fnGroup, step,"
@@ -1642,13 +2672,20 @@ def emit_w2a(out, tab, files, anim):
     out.append("static const Sh1SemCExit k_semCExits[] = {")
     for name in sorted(sem_rows.keys()):
         for kind, key, idk in ((0, "sfx", "sfxId"), (1, "states", "state"),
-                               (2, "stepReset", None)):
+                               (2, "stepReset", None),
+                               (3, "flagWrites", "flagIdx")):
             for r in sem_rows[name][key]:
                 if r.get("atExit"):
+                    # W201: kind 3's target carries the flagwrite op
+                    # ("set"/"clear") — the Sh1SemCExit target slot, the
+                    # same field kind 1's chara name rides.
+                    tgt = r.get("target", "")
+                    if kind == 3:
+                        tgt = "clear" if r.get("op") == 1 else "set"
                     out.append('    { "%s", %d, %d, %d, %d, "%s" },'
                                '   /* %s */'
                                % (name, r["fnGroup"], r["step"], kind,
-                                  r[idk] if idk else 0, r.get("target", ""),
+                                  r[idk] if idk else 0, tgt,
                                   r["cite"].split(" ")[0]))
     out.append("    { NULL, 0, 0, 0, 0, NULL }")
     out.append("};")

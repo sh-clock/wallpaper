@@ -327,3 +327,68 @@ legs remain SKIP in this sandbox (compile leg green). The W196 record's
 clock repo's gltf_wallpaper engine is a separate codebase, not a PoC twin).
 
 **THE COMMANDMENTS (embedded): PRIORITIZE ACCURACY ABOVE ALL ELSE; TEST ALL WORK PRIOR TO SHIPPING; NO FALSE POSITIVES; ONE PR PER ISSUE; CITE THE DECOMP LINES; NEVER FORCE PUSH; ACCURACY OVER MODERNITY; VERBATIM-GROUNDED FIXES; COORDINATE VIA WORKLOG.MD; RE-FETCH origin/main BEFORE OPENING ANY PR; ENGLISH ONLY.**
+
+## SESSION W207 RECORD (2026-12-29) — THE W207 TWIN CARRY (PoC main acbe8fef, v33.379 — the W206/W207 wave)
+
+THE DELTA: the twins' last carry was W205 (PoC-main 1e0cdf21 + the
+#1066/#1067 follow-up = PoC state 6a6ec705 for every engine TU — verified:
+all 11 drifted TUs were byte-identical to 6a6ec705 before this carry). The
+PoC landed W206/W207 since (PRs #1073-#1075, #1076-#1081, #1085).
+
+CARRIED: 13 engine TUs into app/src/main/cpp/ — 11 byte-copies
+(sh1_dms.c: the lightcon + weather + seedadv families; sh1_dms_dr_tab.h
+regenerated; sh1_anm.c: the incubus dispatch + the fc48 seed split + the
+NPC AnimLock family + the overlay-binding liveness gate; sh1_audio.c: the
+XA key-on EnableAudio anchor; sh1_rain.c/sh1_snow.c/sh1_water.c: the
+END-family + RSU weather wiring; sh1_camera.c: the tangent-length falsy-||
+1 guard; sh1_render.c: the nofog-cluster MASK-billboard law;
+sh1_playback_selfview.c: the SPU-rate floor fallback; sh1_npc_state_map.h
+regenerated) + the NEW sh1_incubus_anim_sfx.h/sh1_player_anim_sfx.h
+(TU-internal includes of sh1_anm.c — no CMakeLists change; the unity build
+compiles only fog_poc.c).
+
+PLUS the tools mirror closed from its W164 freeze (PoC@7dad0192) to PoC
+HEAD — the coherent generator chain: tools/gen_cutscene_drivers.py,
+tools/gen_driver_semantics.py, tools/driver_semantics.json,
+tools/room_cutscene_table.json, tools/ilm2gltf.py + the 2 gate mirrors
+tools/tests/driver_semantics_test.py, tools/tests/cutscene_clock_gate.py.
+All pure W164 vintages (0 twin-side edits, byte-matches to the historical
+PoC states verified pre-carry), byte-copied. A W207 generator over a W164
+input table would have been a mixed-vintage state the PoC never had — the
+chain rides together.
+
+THE TWIN'S OWN SEAMS PRESERVED VERBATIM: fog_poc.c's W173 graft re-home
+(+23 EOF lines), sh1_main.c's Android dispatch arm (12 lines),
+sh1_billboard.c/sh1_env.c's v10_7 S32 grafts (the W173-documented android
+seam), tools/gen_map_anim_infos.py's W114 twin adaptation (output paths
+are Android-layout by design), sh1_android_glue.c/sh1_jni.c/sh1_hw_*.c
+untouched (the delta changes no API they consume), the Java layer
+untouched.
+
+PROOFS: bench/android_host_compile.sh ALL 4 GATES PASS (18/18
+sh1_android_ bridges, the graft statics + HW seam on the object, 10/10 +
+8/8 + 10/10 audio/bgm surfaces, 13/13 + 11/11 + 44 JNI bridges);
+bench/build_host_engine.sh BUILD OK; the desktop unity check
+cc -fsyntax-only -std=c99 -I app/src/main/cpp fog_poc.c rc=0 zero
+diagnostics; the PoC clean build at acbe8fef rc=0, 0 warnings (THE
+COMPILE PROOF — the twins' C is byte-identical to the PoC's TUs, the
+PoC's own unity build is the compile check the Android SDK cannot give
+here). The gate-3 object pass's -Wformat-truncation notes
+(sh1_anm.c:843 sh1_anm_weapon_find, sh1_audio.c:4916 cs_xa_corpus_scan)
+are pre-existing PoC-side sites — 0 in-window diff lines at both — and the
+APK CMake target carries -Wno-format-truncation/-Wno-format (the gate
+never gated on them; gates 1-2 are warning-clean).
+
+CORPUS: NOT rebuilt (version.properties glbcFingerprint=c48d72aec828 —
+the PoC-side corpus re-rip is in flight; the re-pin is the asset wave's
+own, not the engine carry's).
+
+REMAINS: (1) tools/gen_map_anim_infos.py is the twin's W114-era adapted
+generator (2 PoC generations behind: the W135-A3 WEAPON region + the
+W155-2 logging law) — its OUTPUT header sh1_anm_map_infos.h is carried
+byte-wise current, so the twin regenerates nothing stale; bringing the
+generator adaptation current is its own small PR. (2) The W201-W207 PoC
+test gates (w201_hum/w201_playersfx/w206_*/w207_*) are not mirrored here
+(the tools/tests mirror is a curated PoC-tree-shaped set that runs
+PoC-side; the twins' runnable gate is android_host_compile + anim_suite
+in CI). (3) The corpus re-pin when the PoC-side re-rip lands.

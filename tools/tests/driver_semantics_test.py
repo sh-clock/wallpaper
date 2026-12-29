@@ -143,14 +143,30 @@ CENSUS = [
     ('ENDC', 1, 0, 2, 3, 5, 0, 1, 0),
     ('GARAGE1', 4, 6, 16, 1, 7, 2, 0, 0),
     ('HALLWAY', 6, 0, 14, 1, 7, 5, 0, 0),
-    ('HIDDEN1', 1, 0, 16, 0, 5, 8, 1, 0),
-    ('HP1F03', 11, 0, 32, 0, 11, 1, 6, 0),
+    ('HIDDEN1', 1, 0, 16, 1, 5, 8, 2, 0),  # W181: waits=2 -- the
+    # decay-gate hold (map7_s02_2.c:1815 Q12(1.0f) init / :2015 the
+    # 0.5/s decay / :2016-2021 the <0-gated increment) is
+    # generator-owned as a 2.0s wait (accum(dt) > init/rate; the W167
+    # exactness proof, the DECAY_GATE_* detection survives every
+    # regeneration) + the case-7 Q12(1.5f) Event_WaitTimer.
+    # W182: sfxCalls=1 -- the pre-switch skip-gate SD_Call(0x13)
+    # (map7_s02_2.c:1804, the hex form the old id pattern missed;
+    # data-only in the walk -- step -2 never fires, the skipGates
+    # xaStop side owns the pad path)
+    ('HP1F03', 11, 0, 32, 1, 11, 1, 6, 0),  # W182: sfxCalls=1 -- the
+    # default-clause SD_Call(0x13) XA stop (map3_s00_2.c:444, the hex
+    # form the old id pattern missed)
     ('HSPTL2', 9, 0, 20, 2, 9, 2, 3, 0),
     ('HSPTL3', 12, 0, 32, 2, 6, 2, 5, 0),
     ('HSPTL4', 6, 0, 34, 1, 3, 2, 1, 0),
     ('HSPTL5', 8, 0, 32, 1, 11, 2, 1, 0),
     ('HSPTL6', 8, 2, 24, 2, 10, 1, 4, 0),   # W134-A7: +4 Lisa rows
-    ('KITCHEN1', 0, 0, 0, 2, 1, 2, 1, 0),
+    # W187: sfxCalls=1 -- the case-7 SD_Call(Sfx_XaAudio635) row
+    # (map7_s02_2.c:1554) FOLDED into the animTimers row's sfxId (the
+    # anim-clock fold: the cap-if owns the advance, the clamp re-write
+    # and the SD_Call inside it fold in; KITCHEN1 is the family's only
+    # corpus member -- w187_kitchen1_animtimer_test A4 gates the fold)
+    ('KITCHEN1', 0, 0, 0, 1, 1, 2, 1, 0),
     # W134-A7: the LAST12 row gained the Cybil prelude fn func_800E3F30
     # (the master's case-1 EventFlag_449 branch — msgs 15/21/22/23, +4
     # msgs/+10 audioCmds/+6 charaStates/+1 wait) alongside func_800E4714
@@ -172,7 +188,11 @@ CENSUS = [
     ('UFO2', 1, 1, 2, 1, 0, 0, 3, 0),   # W137: +1 hand-counted wait (case 9)
     ('UFO3', 1, 1, 2, 2, 0, 0, 3, 0),   # W137: +1 hand-counted wait (case 9)
     ('UFO4', 1, 1, 2, 2, 0, 0, 3, 0),   # W137: +1 hand-counted wait (case 9)
-    ('UFO5', 1, 1, 2, 4, 0, 0, 3, 0),
+    ('UFO5', 1, 1, 2, 10, 0, 0, 11, 0),  # W181: the event-chain driver
+                                       # row (func_800CFC34 + func_800D0500
+                                       # + func_800D32D0) — the two
+                                       # ending fns' own sfxCalls +6 and
+                                       # waits +8 ride the sweep
 ]
 
 fails = []
@@ -507,7 +527,8 @@ def main():
         for g in e.get("fnGroups", []):
             ng += 1
             if g.get("dispatch") not in ("event", "sequential",
-                                          "unattributed") \
+                                          "unattributed",
+                                          "event-chain") \
                     or not g.get("dispatchCite"):
                 bad.append("%s:%s" % (base, g.get("fn")))
     ok("all %d fnGroups carry dispatch + dispatchCite" % ng, not bad,
@@ -596,10 +617,17 @@ def main():
                     if errs:
                         mism.append("%s:%d %s" % (relf, i + 1,
                                                   ",".join(errs)))
+    # W180 (C1-F2): +20 cite-distinct rows — the split-statement
+    # advance family (CHRC map2_s01_2.c x7 case sites + the post-switch
+    # :490 block collapsing its 5 step rows onto ONE cite line; HP1F03
+    # map3_s00_2.c x12). The decomp-side Event_CutsceneTimerAdvance site
+    # census is UNCHANGED (the split form is not the helper call — the
+    # 324 sites predate and exclude it; the family's own gate is
+    # w180_split_timer_test.py).
     ok("the full per-site law: %d decomp sites == %d timerSteps rows, "
        "bools + literals VERBATIM (0 mismatches)"
        % (sites, len(jr)),
-       sites == 324 and len(jr) == 343 and not mism,
+       sites == 324 and len(jr) == 363 and not mism,
        "; ".join(mism[:5]))
     l5t = [r for r in drivers.get("LAST5", {}).get("timerSteps", [])
            if r.get("fn") == "func_800E70F0"]
@@ -612,9 +640,11 @@ def main():
            (6, 42.0, 68.0, True, True)])
     nbool = sum(1 for r in jr.values()
                 if r["clampToEnd"] is False or r["autoAdvance"] is False)
+    # W180: +15 — the split rows' auto=false cases (CHRC 7 of 8,
+    # HP1F03 8 of 12, the cite-distinct census above)
     ok("%d of %d rows carry a non-default bool (clamp=false or "
        "auto=false — the port's blanket default is the D2 divergence)"
-       % (nbool, len(jr)), nbool == 190, "got %d" % nbool)
+       % (nbool, len(jr)), nbool == 205, "got %d" % nbool)
 
     print("8. W134-A7 — the spawns2 model-load family (A6 root cause "
           "2, the Incubator model)")
@@ -803,7 +833,7 @@ def main():
                             ss_tot += cnt
                             break
     st_tot = sum(len(e["charaStates"]) for e in drivers.values())
-    ok("the SetState conservation: the raw walk of the 53 table fns "
+    ok("the SetState conservation: the raw walk of the table fns ("
        "== the charaStates rows (%d)" % st_tot,
        ss_tot == st_tot == 323, "raw %d vs json %d" % (ss_tot, st_tot))
 
@@ -819,9 +849,17 @@ def main():
                 [sys.executable, gen, "--decomp", DEC,
                  "--rip-root", RIP, "--out", out],
                 capture_output=True, text=True)
+            # W181 audit fix: the JSON's "decomp" key is the generator's
+            # PROVENANCE path -- machine-specific metadata, not data.
+            # The byte-compare normalizes that one line on both sides
+            # (the gate stays byte-exact on every other byte; the stored
+            # path no longer couples the committed JSON to one machine).
+            def _norm(p):
+                b = open(p, "rb").read()
+                return re.sub(b'"(decomp|ripRoot)": "[^"]*"',
+                              b'"\\1": <path>', b)
             same = (r.returncode == 0 and os.path.isfile(out)
-                    and open(out, "rb").read()
-                    == open(SEM, "rb").read())
+                    and _norm(out) == _norm(SEM))
             ok("gen_driver_semantics.py regenerates driver_semantics.json "
                "byte-identically (idempotent, no decomp drift)", same,
                r.stderr[-200:] if r.returncode else "")

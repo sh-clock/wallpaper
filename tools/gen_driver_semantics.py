@@ -96,7 +96,294 @@ OUT = os.path.join(ROOT, "tools", "driver_semantics.json")
 OVERLAY_BASE = 0x800C9578     # the W120-proven overlay load base
 XA_LO, XA_HI = 4096, 4822      # gSDXATable[727] raw id range (sd_dat.c:83)
 
+# W179 (AQRM fire audit): the fire config family per overlay -- the port's
+# sh1_fire.c carries the three verbatim s_MapOverlayHdr_5C tables
+# (kFireCfgMap1S05 / kFireCfgMap3S05 / kFireCfgMap4S01); the row's cfg
+# names the table the runtime must apply (the engine's driver writes ITS
+# OWN room's sharedData_800D8568_1_s05 block, map4_s01_2.c:828-843).
+FIRE_CFG_BY_OVERLAY = {
+    "MAP1_S05": "Map1S05",
+    "MAP3_S05": "Map3S05",
+    "MAP4_S01": "Map4S01",
+}
+
+# W199 (the UFO spawn audit): the decomp headers' extern array sizes --
+# the loop-form spawn sites carry ARRAY_SIZE(SYM) (UFO4's 5-ring,
+# map6_s01_2.c:775) and the size lives only in the header declaration
+# (extern VECTOR3 D_800D4174[5]; -- map6_s01.h:42). One lazy scan of
+# include/maps/*/*.h builds the map; D_800D3B78[] is declared UNSIZED
+# (map6_s02.h:60) so UFO5's loops carry the literal 15 in code instead.
+_ARRAY_SIZES = {}
+_ARRAY_SIZES_ROOT = None
+def array_sizes(decomp_root=None):
+    """the extern array sizes of the decomp headers, cached per root."""
+    global _ARRAY_SIZES_ROOT
+    if decomp_root is None:
+        return _ARRAY_SIZES
+    if _ARRAY_SIZES_ROOT == decomp_root and _ARRAY_SIZES:
+        return _ARRAY_SIZES
+    _ARRAY_SIZES.clear()
+    _ARRAY_SIZES_ROOT = decomp_root
+    inc = os.path.join(decomp_root, "include", "maps")
+    if os.path.isdir(inc):
+        for dirpath, _dirs, files in os.walk(inc):
+            for hf in files:
+                if not hf.endswith(".h"):
+                    continue
+                try:
+                    txt = open(os.path.join(dirpath, hf),
+                               encoding="utf-8", errors="replace").read()
+                except OSError:
+                    continue
+                for m in re.finditer(
+                        r"extern\s+\w+\s+(\w+)\s*\[\s*(\d+)\s*\]\s*;",
+                        txt):
+                    _ARRAY_SIZES.setdefault(m.group(1), int(m.group(2)))
+    return _ARRAY_SIZES
+
 CALL_PATTERNS = {
+    # W171 (lens-flare audit): the case bodies' LENS-FLARE INHIBIT pair --
+    # LensFlare_LensFlareDisable() / LensFlare_LensFlareEnable()
+    # (lens_flare.c:36-44: g_LensFlareWork.flare_inhibit_f = true/false).
+    # The flag is the flare exec's first gate after the call gate
+    # (lens_flare.c:50-52: `if (!g_LensFlareWork.flare_inhibit_f)`) and it
+    # also gates the water shimmer's zone walk, so a case-0 Disable holds
+    # BOTH off until a later row clears it. 36 sites over 18 corpus driver
+    # fns, 0 guarded; both calls take no argument.
+    "lensFlare": re.compile(
+        r"\bLensFlare_LensFlare(Disable|Enable)\s*\(\s*\)\s*;"),
+    # W172 (world-env audit): the case bodies' INSTANT env-preset switch --
+    # WorldEnv_PresetsSet(idx0, idx1) (world/effects.c:301-305: the body is
+    # WorldEnv_TransitionStart(idx0, idx1, PrimitiveType_None, NULL, 0, 0)
+    # + WorldEnv_Update(), i.e. an IMMEDIATE swap of the whole world-env
+    # state -- fog on/off + distance, fog colour, world light intensity,
+    # tints, brightness and the lens-flare/brightness enable flags, all from
+    # MAP_EFFECTS_INFOS[idx]). 9 sites over 7 corpus driver fns, 0 guarded,
+    # every argument a literal index. The SIBLING form
+    # WorldEnv_TransitionStart(a, b, PrimitiveType_S32, &var, 0, Q12(100.0f))
+    # is a RAMPED transition driven by a script variable the same driver
+    # advances every tick -- a separate family (its rows are recorded, not
+    # fired: no progress carrier exists yet).
+    "worldEnvPair": re.compile(
+        r"\bWorldEnv_PresetsSet\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\)\s*;"),
+    # W179 (the chara-transparency audit): the case bodies'
+    # WorldGfx_CharaModelTransparentSet(charaId, isTransparent) — the
+    # WHOLE-MODEL semi-transparency toggle (draw.c:1034-1070:
+    # Lm_TransparentPrimSet flips EVERY prim's isTransparent bit,
+    # materials.c:18-37, + the all-256-entry CLUT STP rewrite
+    # `data[i] |= 1 << 15` at draw.c:1054-1065 — every non-0x0000 texel
+    # becomes the blend class). The ABR is NOT in the call: it rides the
+    # CHARA_FILE_INFOS materialBlendMode % 4 applied at model load
+    # (draw.c:1238) — the converter's per-material sh1xBlendMode extra.
+    # Census: 8 unguarded sites in the map7_s03_3 ending driver fns
+    # (LAST3 cases 26/48, LAST4 cases 5/9/11/19, ENDAB case 17, ENDBA
+    # case 1) + 1 in the NON-DMS pier event func_800CF0B8 (map6_s02_2.c:
+    # 267 case 10, Alessa — recorded in the decomp only, outside the
+    # 44-driver corpus) + the 2 MAP7_S02 chara-Init sites (dahlia.c:459 /
+    # kaufmann.c:439, #ifdef MAP7_S02 — chara-init class, spawn-time in
+    # the port, never a driver row).
+    "charaTransparent": re.compile(
+        r"\bWorldGfx_CharaModelTransparentSet\s*\(\s*(Chara_\w+)\s*,\s*"
+        r"(true|false)\s*\)\s*;"),
+    # W179: WorldGfx_CharaModelMaterialSet(charaId, blendMode) — the
+    # game's ONLY call site is LAST4 case 19 (map7_s03_3.c:6762,
+    # BloodyIncubator, blendMode 0 = BlendMode_Average B/2+F/2), fired
+    # immediately after the case's own TransparentSet(true) at :6761.
+    # The call repacks the tpage ABR bits (draw.c:1072-1079 ->
+    # Lm_MaterialFileIdxApply -> Material_FsImageApply's
+    # `(blendMode & 0x3) << 5`, materials.c:153-157) for every prim of
+    # the material (Lm_MaterialFlagsApply, materials.c:229-311).
+    "charaMaterialSet": re.compile(
+        r"\bWorldGfx_CharaModelMaterialSet\s*\(\s*(Chara_\w+)\s*,\s*"
+        r"(\d+)\s*\)\s*;"),
+    # W179 (AQRM fire audit): THE CUTSCENE FIRE LIT/KILL -- the fire
+    # family's own s_MapOverlayHdr_5C config (sharedData_800D8568_1_s05)
+    # written field-by-field inside the case body, then the emitter start
+    # sharedFunc_800CAAD0_1_s05() (fire.c:26-76: the field_1A/18 fold, the
+    # field_16 rise-in span, field_10 = Q12(1.0) when field_1 != 0 -- all
+    # free slots -> dormant 12; mode 0 spawns field_C of them -- and
+    # D_800C4414 |= 1 << 0 at :75, the family's ACTIVE flag; the MAP4_S01
+    # room NEVER sets that bit itself, so the room has NO fire outside the
+    # cutscene lit). The kill is the BACKWARD all-slot clear loop
+    #     for (i = ARRAY_SIZE(g_Particle_Buffer) - 1; i >= 0; i--)
+    #         g_Particle_Buffer[i].field_A = 0;
+    # (map4_s01_2.c:936-939 case 9 + :1062-1065 the default clause) -- the
+    # FILTERED FORWARD clears of the other particle families (== 8||11
+    # map3_s05.c:591-597, == 13||14 map6_s04_2.c:4058-4064,
+    # == 1 map5_s02_2.c:789-795, == 27||28 common/particles/water.c:98-104)
+    # are NOT this loop. The engine's AQRM law: case 0 writes the WHOLE
+    # config (field_1 = 3, the burn-down + respawn machine,
+    # env_effects.c:460-473) and starts the emitter; case 9 AND the
+    # default clause clear every particle slot (the Sfx 1540 stop and the
+    # WorldEnv_PresetsSet(7,4) ride their own sfxCalls/worldEnvPair
+    # rows). field_C (the spawn count, 250) stays in the module's own
+    # verbatim config table -- the row carries the config IDENTITY + the
+    # mode so the runtime can assert the family binding.
+    "fireCfgMode": re.compile(
+        r"sharedData_800D8568_1_s05\.field_1\s*=\s*(\d+)\s*;"),
+    "fireStart": re.compile(
+        r"\bsharedFunc_800CAAD0_1_s05\s*\(\s*\)\s*;"),
+    "fireKillHead": re.compile(
+        r"for\s*\(\s*i\s*=\s*ARRAY_SIZE\(g_Particle_Buffer\)\s*-\s*1\s*;"
+        r"\s*i\s*>=\s*0\s*;\s*i--\s*\)"),
+    # W197 (vfxwire audit): THE CUTSCENE SMOKE STAGES -- func_800E7944
+    # (map6_s04_2.c:3981-4066, the parasite-smoke stage fn; the name is
+    # unique to map6_s04_2.c, the pattern is its own guard). arg0:
+    #   0 = the START -- the verbatim s_MapOverlayHdr_7C block
+    #       (:4034-4042: field_0 = 1 SQUARE spawn, field_2 = 0, field_4
+    #       = 0x1C (28 puffs), field_A = 0x266, field_1 = 0x1C, field_C
+    #       = -0x199, field_E = 0x51, field_1C = 0x8000 pre-delay,
+    #       field_12 = -0x80 OT bias) then sharedFunc_800CB7F4_1_s01()
+    #       (:4044 -- the 28-slot seeded start, smoke.c:19-44) and
+    #       D_800EBB7C = 0 (the emitter follows npcBoneCoordBuffer[1] +
+    #       SVECTOR(0, 0xFFD7, -21) Q8 = the MSB/Cybil back,
+    #       :3998-4007);
+    #   1 = the SHRINK + the follow switch (field_A = 0x11E, field_1 =
+    #       0x10, field_12 = 0, D_800EBB7C = 1 -> npcBoneCoordBuffer
+    #       [0x1F] + SVECTOR(0, 0xFFF2, 20) Q8 = the ICU/parasite,
+    #       :4047-4053);
+    #   2 = the PER-TICK RE-ANCHOR (the case-7/9 timer-advance bodies
+    #       re-run EVERY tick the step holds: the bone probe + the
+    #       live-puff vy_8 -= (old field_8 - new y) >> 1 half-follow +
+    #       the field_8/6 bookkeeping, :3996-4028);
+    #   3 = the KILL (D_800C4414 &= ~(1 << 1) + every 13/14 slot freed,
+    #       :4054-4064).
+    # The corpus sites: AMUSE1 cases 6/7/8/9/10 + the default clause
+    # (map6_s04_2.c:2515/:2521/:2528/:2534/:2543/:2657). The MAP1_S01
+    # chemical-pour smoke (map1_s01.c:237-272) is the map-EVENT fn
+    # func_800D7308 (no DMS container -- the LOCKER.DMS driver
+    # func_800D87C0 has no smoke call), never a row.
+    "smokeStage": re.compile(r"\bfunc_800E7944\s*\(\s*(\d+)\s*\)\s*;"),
+    # W207 (ENDSNOW): THE CUTSCENE WEATHER WIRES -- the END-family
+    # drivers' Particle_EnvironmentSet / WeatherParticle_SystemUpdate
+    # pair. THE CALL-SITE LAW (why the pair exists at all): the in-game
+    # per-tick weather update GameState_InGame_Update runs
+    # g_MapOverlayHdr.weatherParticleSystemUpdate(0, mapIdx, 1) every
+    # tick for EVERY map EXCEPT MapIdx_MAP7_S03 (game_sys_states.c:
+    # 166-169) -- on the endings map the weather system is DORMANT (the
+    # boot's case-0/NO_VALUE arm seeds the bank but never updates or
+    # draws it; WeatherParticle_Update IS the draw, particle.c:625/
+    # :1406) until the END drivers' OWN calls take over. THE SITES (the
+    # whole corpus census, re-derived @ae9ba34f3):
+    #   ENDAA/ENDAB fn func_800E787C -- the PRE-SWITCH pair, BEFORE the
+    #     switch (map7_s03_3.c:7258-7266):
+    #       if (steps[0] == 31) Particle_EnvironmentSet(2, 127);
+    #       if (steps[0] >= 31) WeatherParticle_SystemUpdate(0, mapIdx,
+    #                                    steps[0] != 31);
+    #     step 31 holds ONE tick (the case-31 body increments the same
+    #     tick, :7560), so the == arm is a step-entry one-shot and the
+    #     >= arm is the per-tick window from 31 with arg3 = (step != 31)
+    #     -- arg3 0 at the entry tick (the case-0 re-init arm, particle.c
+    #     :186-423: E0CB8/E0CB6/E0CB4 = E0CB0, DD598 = 0, PrevPosition =
+    #     0, the lock re-armed, WeatherParticle_SnowInit re-runs -- NO
+    #     Update/draw that tick), arg3 1 every later tick (the default
+    #     case :425-635: the transition driver + WeatherParticle_Update
+    #     + the beyond-banks zero -- the DRAW). The ENDAA driverSteps
+    #     [[0,16],[20,22],[31,99]] own step 31; ENDAB's [[17,19],[23,30]]
+    #     never reach it (the per-DMS dsteps filter drops the rows).
+    #   ENDBA/ENDBB fn func_800E86BC -- the same pair at step 8
+    #     (map7_s03_3.c:7665-7673); ENDBA's [[0,3],[8,99]] own it.
+    #   RSU fn func_800EB11C (map6_s00, the resort stairs -- the per-tick
+    #     is NOT disabled there, the rows are the recipe switches):
+    #     case 0 (:184-186) the FULL runtime switch EnvironmentSet(2,127)
+    #     + SystemUpdate(0, mapIdx, 0) + sharedFunc_800D0B18_0_s00(6) (the
+    #     snow->rain sine cross-fade -- the ONLY corpus D0B18 site);
+    #     case 10 (:236-237) EnvironmentSet(6,127) + SystemUpdate(0) (the
+    #     INSTANT rain -- the re-init syncs E0CB6=E0CB4=E0CB0, aborting
+    #     any in-flight cross-fade); default (:303-304) the same instant
+    #     rain pair at the END.
+    #   OPEN's follow-on MapEvent_CutsceneCherylSpotted (map0_s00_2.c:501,
+    #     case 1 of ITS OWN switch, :478-505) calls SystemUpdate(0, mapIdx,
+    #     0) alone -- but that fn is g_MapEventFuncs[6] (map_events.c:71),
+    #     plays NO DMS (no Dms_* call in :409-571), and is NOT the OPEN
+    #     corpus driver (MapEvent_CutsceneOpening :72-234 is) -- CLASS (b),
+    #     never a row (the W207 re-derivation: the brief's pointer named it
+    #     under OPEN; the fn-boundary check reassigns it).
+    # The NON-CORPUS sites (never rows): map1_s02.c:288-289/:1436-1437
+    # (the g_MapEventFuncs[5]/[21] map-event fns) and map0_s00_2.c:1541
+    # (func_800DCC54's flag-gated D0B18 -- the cafe-street snow->rain
+    # event); the boot/load sites game_boot.c:268-269/:291 and
+    # load_screen.c:36 (the port's snow_init/boot recipes already model
+    # them); every header.c's .weatherParticleSystemUpdate/
+    # .particleEnviromentSet fn-pointer row (the wiring itself).
+    "weatherEnvSet": re.compile(
+        r"\bParticle_EnvironmentSet\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)\s*;"),
+    "weatherSysUpdate": re.compile(
+        r"\bWeatherParticle_SystemUpdate\s*\(\s*0\s*,\s*"
+        r"g_SavegamePtr->mapIdx\s*,\s*([^;)]+?)\s*\)"),
+    "weatherTarget": re.compile(
+        r"\bsharedFunc_800D0B18_0_s00\s*\(\s*(\d+)\s*\)\s*;"),
+    # W181 (S6, the blood audit): THE CUTSCENE BLOOD FAMILY -- the CS-P
+    # audit's B.1 sites 4/6/7/8. The splash (func_8005F6B0,
+    # env_effects.c:782-1089) appears in the corpus in TWO forms: the
+    # DIRECT case-body call (LAST3 case 49 -- the birth spurts,
+    # map7_s03_3.c:6470: func_8005F6B0(g_SysWork.npcs, &pos, 8, 1) under
+    # the sysStateStepData[0] > Q12(0.3f) re-fire gate, the pos built from
+    # NPC_CHARA(0).position + Q12(0.2f/-0.9f/0.2f), :6463-6465) and the
+    # HELPER call (AMUSE1 case 2 -- the red-liquid throw: the case body
+    # calls func_800E73B4(g_Cutscene_Timer) every tick, map6_s04_2.c:2493;
+    # the helper re-fires func_8005F6B0(&NPC_CHARA(0), &sp48, 9, 15) while
+    # the timer is inside (Q12(6.0f), Q12(8.0f)), the pos = Harry's
+    # right-hand bone + SVECTOR(10, -17, 30) Q8, map6_s04_2.c:3878-3905).
+    # The pool (func_800625F4, env_effects.c:1861-1882) is always a
+    # direct case-body call with an inline Q12_VECTOR3 (HP1F03 case 0 x3,
+    # map3_s00_2.c:163-165; POOL1 case 21 + the D_800D94F4==1-guarded
+    # case-45 SKIP-TAIL twin -- see the handler's own law note). The clear
+    # family: func_8005E70C (the FULL clear, env_effects.c:311-344 --
+    # LAST3 case 50, map7_s03_3.c:6487) and the POOL1 case-46 FILTERED
+    # forward clear (the type-1-only loop, map5_s02_2.c:789-793 -- NOT
+    # the fire family's BACKWARD all-slot form, a different law carried
+    # by its own row kind).
+    "bloodSplashDirect": re.compile(
+        r"\bfunc_8005F6B0\s*\(\s*([^,]+?)\s*,\s*&?(\w+)\s*,"
+        r"\s*(\d+)\s*,\s*(\d+)\s*\)"),
+    "bloodSplashHelper": re.compile(
+        r"\bfunc_800E73B4\s*\(\s*g_Cutscene_Timer\s*\)\s*;"),
+    "bloodPool": re.compile(
+        r"\bfunc_800625F4\s*\(\s*&Q12_VECTOR3\(\s*(-?[\d.]+)f\s*,"
+        r"\s*(-?[\d.]+)f\s*,\s*(-?[\d.]+)f\s*\)\s*,\s*(\w+)\s*,"
+        r"\s*(\d+)\s*,\s*(\d+)\s*\)"),
+    "bloodClear": re.compile(r"\bfunc_8005E70C\s*\(\s*\)\s*;"),
+    "bloodClearFilteredHead": re.compile(
+        r"for\s*\(\s*i\s*=\s*0\s*;\s*i\s*<\s*ARRAY_SIZE\("
+        r"g_Particle_Buffer\)\s*;\s*i\+\+\s*\)"),
+    # W181: the LAST3 case-49 re-fire gate (the engine's own accumulator
+    # law, map7_s03_3.c:6459-6468: += dt, fire at > Q12(0.3f), then
+    # -= Q12(0.2f) and -= Rng(0, Q12(0.1f)-1))
+    "bloodRepeatGate": re.compile(
+        r"g_SysWork\.sysStateStepData\[0\]\s*>\s*Q12\((0?\.\d+)f\)"),
+    # W181: the LAST3 pos build (map7_s03_3.c:6463-6465)
+    "bloodPosBuild": re.compile(
+        r"pos\.(vx|vy|vz)\s*=\s*NPC_CHARA\(0\)\.position\."
+        r"(?:vx|vy|vz)\s*\+\s*Q12\((-?[\d.]+)f\)"),
+    # W199 (the UFO cutscene spawn audit): the five Channeling-Stone
+    # drivers' per-frame saucer spawn -- Particle_UfoSpawn(pos, arg1,
+    # arg2, arg3) (ufo.c:13-29; the draw is ONE-SHOT, ufo.c:65, so the
+    # drivers re-spawn EVERY game frame the step holds). The call
+    # forms in the corpus: the single-saucer site (&D_800E200C /
+    # &D_800D7D88 / &D_800F0180 -- steps 6/7/8/9 of UFO1/2/3,
+    # map1_s03.c:1523/1528/1534/1539, map4_s05.c:411/416/421/426,
+    # map5_s01.c:880/885/890/1015) and the LOOP forms -- UFO4's 5-ring
+    # (for (i = 0; i < ARRAY_SIZE(D_800D4174); i++), the steps 6/7/8/9
+    # sites map6_s01_2.c:775-779/784-788/793-797/821-825, arg3 the
+    # i == 0 close-up beam at step 8 :795) and UFO5's 15-saucer loops
+    # (steps 6/8/9 :471-474/:487-490/:495-499 + the POST-SWITCH tail
+    # block :578-592, held under `steps[0] == 10 || == 12 || == 13`
+    # :572-574 with the per-saucer skip gate `EventFlag_469 ||
+    # D_800D3C8C < D_800D3C2C[i]` :580 -- 20 sites over 5 driver fns,
+    # all unguarded-in-case except the tail). arg1 = the sprite size
+    # (Q12), arg2 = the 3D scatter half-range (Q12), arg3 bit 0 = the
+    # full-screen beam overlay.
+    "ufoSpawn": re.compile(
+        r"\bParticle_UfoSpawn\s*\(\s*&?(\w+)(?:\[\s*\w+\s*\])?"
+        r"\s*,\s*Q12\((\d+\.\d+)f\)\s*,\s*Q12\((\d+\.\d+)f\)"
+        r"\s*,\s*([^;)]+?)\s*\)"),
+    # W199: the loop heads enclosing the spawn calls (UFO4's
+    # ARRAY_SIZE(D_800D4174) ring + UFO5's literal-15 formations) --
+    # the emitter count rides the row.
+    "ufoLoopHead": re.compile(
+        r"for\s*\(\s*\w+\s*=\s*0\s*;\s*\w+\s*<\s*"
+        r"(?:ARRAY_SIZE\(\s*(\w+)\s*\)|(\d+))\s*;\s*\w+\++\s*\)"),
     "msg": re.compile(
         r"Event_DisplayMapMsgWithAudio\(\s*([^,]+?),\s*&(\w+)\s*,\s*"
         r"&?(\w+)\s*\)"),
@@ -118,7 +405,20 @@ CALL_PATTERNS = {
     "fsimg": re.compile(r"Chara_FsImageCalc\(([^;]*?)\)\s*;"),
     "wait": re.compile(
         r"Event_WaitTimer\(\s*([^,]+?),\s*(\w+)\s*\)"),
-    "sd": re.compile(r"\bSD_Call\(\s*([A-Za-z_]\w*|\d+)\s*\)"),
+    # W181: THE HEX-LITERAL FORM — the CS-S audit's B2 finding: the id
+    # alternation `[A-Za-z_]\w*|\d+` matched `0` of `0x13` then failed
+    # on `x13` before `\s*\)`, so every hex-spelled SD_Call site was
+    # DROPPED: HP1F03's default-clause XA stop `SD_Call(0x13)` (= 19,
+    # map3_s00_2.c:444, the sfxId-19 family's 31st row) and HIDDEN1's
+    # pre-switch skip-gate `SD_Call(0x13)` (map7_s02_2.c:1804 — beside
+    # its skipGates row's xaStop side). The fix adds the C hex literal
+    # `0[xX][0-9A-Fa-f]+` (the same form SKIP_SD_RE below already
+    # accepts for the skip gates) + the optional C-int suffix `[uU]?`
+    # OUTSIDE the group (the corpus's one suffixed form, out-of-corpus
+    # func_800E1398's `SD_Call(0x679U)` = Sfx_Unk1657,
+    # map7_s02_2.c:2973) so int(tok, 0) still resolves the id.
+    "sd": re.compile(
+        r"\bSD_Call\(\s*([A-Za-z_]\w*|0[xX][0-9A-Fa-f]+|\d+)\s*[uU]?\s*\)"),
     # W157: THE DRIVER SFX PLAY/STOP ROWS the SD_Call pattern never
     # matched — Sd_SfxStop(id) (sound/sd_call.c:658-660 -> Sd_SfxStopStep
     # :663-678) and the NULL-position Mono|NoDistAtten form of
@@ -166,7 +466,58 @@ CALL_PATTERNS = {
         r"|Q12_MULT_PRECISE\(\s*g_DeltaTime\s*,\s*Q12\(([\d.]+)f?\)\s*\)"
         r"\s*\+\s*g_Cutscene_Timer)"
         r"\s*\)?\s*,\s*Q12\(([\d.]+)f?\)\s*\)"),
-    "inc": re.compile(r"\bSysWork_StateStepIncrement\(\s*0\s*\)"),
+    # W180 (C1-F2): THE SPLIT-STATEMENT TIMER ADVANCE — CHRC +
+    # HP1F03's inline form (the ONLY two fns of the corpus, 20 sites:
+    # map2_s01_2.c x8 + map3_s00_2.c x12; neither the timer nor the
+    # timerHandMin pattern matches it, so their timerSteps were empty
+    # and the walk's DMS timeline FROZE at the timerSets' values —
+    # "the voices run ahead of the picture" for both cutscenes):
+    #   g_Cutscene_Timer += Q12_MULT_PRECISE(g_DeltaTime, Q12(rate));
+    #   if (g_Cutscene_Timer > Q12(cap))
+    #   {
+    #       g_Cutscene_Timer = Q12(cap);
+    #       [SysWork_StateStepIncrement(0);]
+    #   }
+    # with the floor (Event_CutsceneTimerAdvance's startTime clamp-up)
+    # written three ways, all one law (V1's amendment: the >= gate's
+    # else branch WRITES the floor — semantically identical to the
+    # clamp-up): (a) `if (timer < from) { = from; [break;] }` before
+    # the advance (the break form and the else form); (b) the gate form
+    # `if (timer >= from) { advance...; [break;] }` with the advance
+    # INSIDE the gate and the `= from` write after it (CHRC 19/22) or
+    # in its else (HP1F03 25). Emitted as a standard timer row — the
+    # walk's (b) block IS Event_CutsceneTimerAdvance verbatim, no new
+    # law needed.
+    "timerSplitAdv": re.compile(
+        r"\bg_Cutscene_Timer\s*\+=\s*Q12_MULT_PRECISE\(\s*g_DeltaTime\s*,"
+        r"\s*Q12\(([\d.]+)f?\)\s*\)"),
+    # W170: the hand-written MIN advance's paired MAX floor —
+    #   g_Cutscene_Timer = MAX(g_Cutscene_Timer, Q12(floor));
+    # written AFTER the MIN/if pair in the same case (LOCKER cases
+    # 9/11/12/13: map1_s01.c:912/:928/:935/:945 — the ONLY four of the
+    # 19 handMin sites corpus-wide carrying one). The floor lifts the
+    # timer the tick the case is entered (case 9 enters at the case-7
+    # cap 8.0 and is floored to 16.0 that same tick), so dropping it
+    # stretches the case (case 9: (33-8)/18 = 1.389 s in the port vs
+    # (33-16)/18 = 0.944 s in the engine) and delays every
+    # timer-gated sample downstream (the CAT transform gate is
+    # timer >= 16, map1_s01.c:1011).
+    "timerHandMax": re.compile(
+        r"g_Cutscene_Timer\s*=\s*MAX\(\s*g_Cutscene_Timer\s*,\s*"
+        r"Q12\(([\d.]+)f?\)\s*\)"),
+    # W181 (the UFO ending's aftermath): the RAW increment twin —
+    # `g_SysWork.sysStateSteps[0]++;` — the engine's own form without
+    # the helper (func_800D32D0 case 0, map6_s02_2.c:1793 — the only
+    # driver-fn site corpus-wide; the other raw sites live in the
+    # staff-roll machine + the sysState drivers, never in a table
+    # driver). The walk's advance is the same ONE-step move (the
+    # break-vs-fall-through difference is one tick, below the dump
+    # cadence — the F13 honest note's own class). Without the row the
+    # walk STALLS at the case (no advancing row at all — the UFO5
+    # event-chain's group-2 aftermath never reached its Track5 row).
+    "inc": re.compile(
+        r"\b(?:SysWork_StateStepIncrement\(\s*0\s*\)"
+        r"|g_SysWork\.sysStateSteps\[0\]\+\+)"),
     "fade": re.compile(
         r"Event_ScreenFadeCmd\(\s*([\w]+)\s*,\s*(\w+)\s*,\s*([^,]*),\s*([^,]*),\s*"
         r"(\w+)\s*\)"),
@@ -176,12 +527,40 @@ CALL_PATTERNS = {
     # the active song — no fade, no mute-request dance; LAST3 case 21's
     # Track40, map7_s03_3.c:6262) — the crossfade regex never matched it.
     "newSong": re.compile(r"\bBgm_NewSongPlay\(\s*([\w]+)\s*\)"),
+    # W181 (the S3/BGM family remainder): THE STICKY MAP-HEADER BGM WRITE —
+    # Bgm_SongChange(bgmIdx) (bgm_update.c:361-367: `if (bgmIdx !=
+    # BgmCmd_UpdateLayers) g_MapOverlayHdr.bgmCmd = bgmIdx;` — NO
+    # playback change by itself). The sticky cmd is consumed by
+    # Sd_BgmControl at the load/boot transition (game_boot.c:168 →
+    # song_control.c:46-89): Sd_BgmUpdate first (:52-58) — only a sticky
+    # BgmCmd_UpdateTrack re-runs the map bgmEvent decision, so the write
+    # OVERRIDES the map's per-room default — then Sd_ActiveBgmCheck:
+    # already playing → the seamless no-op; else stop → wait idle →
+    # Sd_BgmSet. The corpus's two driver sites (both NURSE1 case 0 —
+    # map7_s01_2.c:257 + map7_s02_2.c:393, both BgmCmd_Track4, both
+    # immediately before the case-1 Bgm_CrossfadeToTrack(BgmCmd_Track4)):
+    # the crossfade makes Track4 current NOW and the sticky makes the
+    # post-cutscene map KEEP it. The generic map-event caller
+    # (game_sys_states.c:636, Bgm_SongChange(g_MapEventData->mapIdx)) is
+    # not a driver fn; the per-map bgm_*.c Map_BgmSongChange callers are
+    # not driver files (outside the sweep corpus) — 0 false positives.
+    "songChange": re.compile(r"\bBgm_SongChange\(\s*([\w]+)\s*\)"),
     # W135-A6: the PAD VIBRATION — Vibration_Rumble() = Vibration_
     # PlayStrength(VibScriptIdx_Rumble, 0xA0) (vibration.c:252-256). The
     # four ending sites sit PRE-SWITCH under a step-window guard
     # (map7_s03_3.c:6608/:7087/:7268/:7675) — the range parses from the
     # guard; the port has no pad, so the row fires as the traced event.
     "rumble": re.compile(r"\bVibration_Rumble\(\s*\)"),
+    # W171: the DIRECT script play — Vibration_PlayStrength(script,
+    # strength) inside a case body (vibration.c: Vibration_Play starts
+    # the e_VibScriptIdx script at that strength). The rumble pattern
+    # above matches only the Vibration_Rumble() WINDOW form (the
+    # endings' pre-switch gates); the two direct sites in src/maps are
+    # LOCKER case 8 (map1_s01.c:900, Unk18/96 — a DRIVER row) and the
+    # non-driver locker-door update (map1_s03.c:2056, outside the
+    # driver sweep). One-shot at its step, like an sfxPos row.
+    "vibPlay": re.compile(
+        r"\bVibration_PlayStrength\(\s*(\w+)\s*,\s*([\w]+)\s*\)"),
     # W122-A4: the END marker — SysWork_StateStepReset() sets
     # sysStateSteps[0] = NO_VALUE (game.h:506-514) so the next tick
     # runs the switch's DEFAULT clause (the cutscene exit).
@@ -241,6 +620,11 @@ CALL_PATTERNS = {
     # engine's inline anim->status++ (model.h:157-160)
     "statusInc": re.compile(
         r"ModelAnim_StatusIncrement\(\s*&NPC_CHARA\(\s*(\d+)\s*\)\.model\.anim\s*\)"),
+    # W174: ModelAnim_StatusDecrement(&NPC_CHARA(n).model.anim) — the
+    # engine's inline anim->status-- (model.h:166-169); POOL1 case 12
+    # (map5_s02_2.c:606) is the corpus's only site
+    "statusDec": re.compile(
+        r"ModelAnim_StatusDecrement\(\s*&NPC_CHARA\(\s*(\d+)\s*\)\.model\.anim\s*\)"),
     "charaClear": re.compile(
         r"Chara_ModelCharaIdClear\(\s*([^,]+?)\s*,"),
     # W156-E: the widened form — the fn-local aliases (CAFE's &cybilChara,
@@ -280,6 +664,63 @@ CALL_PATTERNS = {
     # unmodelled: 28 sites across 11 cutscenes. The position is the
     # source; the volume is the q23_8 arg; the flags select the balance
     # (SfxFlag_Mono) and the attenuation (SfxFlag_NoDistAtten).
+    # W170 (lightIntensity audit): the case bodies' own WORLD-LIGHT
+    # multiplier write — g_SysWork.lightIntensity = Q12(x). The engine
+    # applies it to the WHOLE light every frame (effects.c:476-478:
+    # `lightIntensity = Q12_MULT(func_8003F4DC(... spotLightIntensity
+    # ...), g_SysWork.lightIntensity)`), so a case body that writes it
+    # dims/brightens the room for its step. 89 rows over 26 corpus
+    # drivers were never extracted (the port's carrier stayed at the
+    # boot identity). The growth/decay forms (map1_s05.c:144/153/237/
+    # 258 — the boiler-room flicker, NOT a cutscene driver) are a
+    # DIFFERENT family and stay in the decomp only.
+    "lightIntensity": re.compile(
+        r"\bg_SysWork\.lightIntensity\s*=\s*Q12\(\s*(-?[\d.]+)f?\s*\)\s*;"),
+    # W197-LIGHT (the lightSets audit): THE FIXED-POSE light writes — the
+    # case body's Math_Vector3Set(&g_SysWork.lightPosition, ...) + the
+    # paired Math_SetSVectorFast[Sum](&g_SysWork.lightRotation, ...) (or
+    # the SQSU direct struct writes). The pose HALF of the scripted
+    # light: the intensity half is the lightIntensity family above; the
+    # pose half reaches the render through the same NULL-bone world
+    # light (Gfx_FlashlightPositionUpdate coord1==NULL,
+    # bodyprog_80055028.c:254-259) with the rot feeding func_8003F4DC's
+    # Custom branch (effects.c:528-569: vy=-sin(vx), vz=cos(vx)cos(vy),
+    # vx=cos(vx)sin(vy)). 8 rows over 5 drivers: HSPTL6 case 0 + 18
+    # (map7_s00_2.c:149-150/:251-253), HSPTL4 case 0 (map4_s04_2.c:322-
+    # 324), HSPTL3 case 0 (map3_s04_2.c:296-298), AQRM fn2 case 0/9/21
+    # (map4_s01_2.c:850-852/:949-950/:1009-1010 — the case-21 write is
+    # the engine's own DEAD row: the post-switch DMS LIGHT block
+    # (:1097-1103, gated steps >= 21, timer3=Q12(217) set at :1013 the
+    # same tick) overwrites it within the one driver call; carried
+    # verbatim), SQSU case 0 (map4_s01_2.c:1176-1182, the struct-write
+    # form).
+    "lightSetPos": re.compile(
+        r"Math_Vector3Set\(\s*&\s*g_SysWork\.lightPosition\s*,"
+        r"\s*([^;]+)\)\s*;"),
+    "lightSetRot": re.compile(
+        r"Math_SetSVectorFast(?:Sum)?\(\s*&\s*g_SysWork\.lightRotation\s*,"
+        r"\s*([^;]+)\)\s*;"),
+    "lightSetPosW": re.compile(
+        r"g_SysWork\.lightPosition\.v([xyz])\s*=\s*([^;]+)\s*;"),
+    "lightSetRotW": re.compile(
+        r"g_SysWork\.lightRotation\.v([xyz])\s*=\s*([^;]+)\s*;"),
+    # W197-LIGHT: the AMUSE1 finale ORBIT's angle-state writes —
+    # D_800ED5B6 (the orbit angle, q3_12 turns), D_800EBA30 (the
+    # carousel base rate) and D_800ED5B4 (the extra rate). The update
+    # law lives in func_800E636C (map6_s04_2.c:3550-3551, called from
+    # Map_WorldObjectsUpdate every game frame, game_sys_states.c:137-139
+    # — AFTER the driver's own read):
+    #   D_800ED5B6 += Q12_MULT_PRECISE(g_DeltaTime, D_800EBA30);
+    #   D_800ED5B6  = Q12_ANGLE_NORM_U(Q12_MULT_PRECISE(g_DeltaTime,
+    #                                        D_800ED5B4) + D_800ED5B6);
+    # During the AMUSE1 cutscene base stays 0 (case 0 writes 0 and
+    # func_800E636C's controlState==1 ramp CLAMPs it back to 0 — Cybil's
+    # health is NO_VALUE=-1, so the `health > 0` test takes the += 50
+    # branch, clamped at 0), so the finale's rate is the extra term
+    # alone: -0x7A q3_12/s, set at case 21 (map6_s04_2.c:2612).
+    "lightOrbitParam": re.compile(
+        r"\b(D_800ED5B6|D_800EBA30|D_800ED5B4)\s*=\s*"
+        r"(-?0x[0-9A-Fa-f]+|-?\d+)\s*;"),
     "sfxPos": re.compile(
         r"Sfx_WithFlagsPlay\(\s*(\w+)\s*,\s*&Q12_VECTOR3\(\s*"
         r"(-?[\d.]+)f\s*,\s*(-?[\d.]+)f\s*,\s*(-?[\d.]+)f\s*\)\s*,\s*"
@@ -344,6 +785,42 @@ CALL_PATTERNS = {
     # class; the walk must see the off-window as a timerSet row too.
     "timerSetNV": re.compile(
         r"\b(g_Cutscene_Timer\w*)\s*=\s*NO_VALUE\b"),
+    # W201 (UFO3's case-3 gap, the W199-D finding): the BARE-INT direct
+    # timer write — `g_Cutscene_Timer = 0;` (map5_s01.c:857, UFO3 case 3;
+    # the twin HSPTL3 case 0, map3_s04_2.c:304 — the ONLY two sites in
+    # the whole decomp; the four sibling UFO drivers spell the SAME
+    # write `Q12(0.0f)`, map1_s03.c:1505 / map4_s05.c:386 /
+    # map6_s01_2.c:756 / map6_s02_2.c:452 — same value, same law, the
+    # decomp kept this driver's literal as the folded raw int). A bare
+    # integer IS the raw q19_12 (no TO_FIXED scale: `= 0` == Q12 0.0) —
+    # the write that opens the driver's `g_Cutscene_Timer >= Q12(0.0f)`
+    # DMS feed gate (map5_s01.c:1040): without the row the walk's timer
+    # stays NO_VALUE through steps 1-5 (the DMS camera freeze through
+    # the msg-18 scene) and step 6's Event_CutsceneTimerAdvance burns
+    # its first tick on the from-clamp (Event_CutsceneTimerAdvance.h:
+    # 21-25). The `;` anchor keeps >=/>== tests and +=/-= forms out.
+    "timerSetBare": re.compile(
+        r"\b(g_Cutscene_Timer\w*)\s*=\s*(-?\d+)\s*;"),
+    # W187 (the HERO anim-clock audit): KITCHEN1's OWN timer law —
+    # `g_Cutscene_Timer = PLAYER_CHARA().model.anim.time -
+    #  Q12(Player_AnimGetSomething())` (map7_s02_2.c:1489/:1512/:1551/:1561,
+    # the ONLY corpus sites): the hero's OWN animation drives the cutscene
+    # clock — the anim kf past the CURRENT status row's startKeyframeIdx
+    # (Player_AnimGetSomething, player_control.c:8561-8564). The case-4 form
+    # sits inside `if (PLAYER_CHARA().model.anim.status & 1)` (:1487 — the
+    # ACTIVE bit: the write is SKIPPED while the blend-in half is still the
+    # current status).
+    "animTimer": re.compile(
+        r"\b(g_Cutscene_Timer\w*)\s*=\s*PLAYER_CHARA\(\)\.model\.anim\.time"
+        r"\s*-\s*Q12\(Player_AnimGetSomething\(\)\)"),
+    # W187: the cap-clamp twin — `g_Cutscene_Timer = Q12(N);` INSIDE the
+    # `if (g_Cutscene_Timer > Q12(N))` cap-if of the same case (KITCHEN1
+    # case 4 :1490-1492, case 6 :1543-1545). Captured as its own row kind
+    # and folded into the case's animTimer row; without an animTimer row at
+    # the same step it is dropped (the guard family is otherwise excluded,
+    # the W135-A4 timer-guard law).
+    "animTimerClamp": re.compile(
+        r"\b(g_Cutscene_Timer\w*)\s*=\s*Q12\(\s*([\-\d.]+)f?\s*\)\s*;"),
     # W134-A7 (A6 root cause 2 — "the Incubator model never loads"):
     # the map7_s03-local model-load family the Chara_* patterns miss —
     # func_800E9260(charaId, animDataIdx) = Fs_CharaAnimDataAlloc +
@@ -494,7 +971,12 @@ def q12_of(lit):
     """Q12(x) -> the q19_12 int, C-faithful: TO_FIXED(x, 12) =
     (s32)((x) * (1 << 12)) (fixed_point.h:30-31) — the float32 literal,
     an EXACT power-of-two scale, then the s32 cast TRUNCATES toward zero
-    (Q12(0.8f) = 3276, NOT round()=3277; Q12_ANGLE(11.3f) = 128)."""
+    (Q12(0.8f) = 3276, NOT round()=3277; Q12_ANGLE(11.3f) = 128).
+    W201: accepts the RAW REGEX GROUP STRING too (the lightOrbit row's
+    '0.2188' / '4.8' captures — the f-suffix, if the group carried one,
+    strips before the float32 round-trip)."""
+    if isinstance(lit, str):
+        lit = float(lit.rstrip("f"))
     return int(f32(lit) * 4096.0)
 
 
@@ -566,6 +1048,64 @@ def parse_lit(tok):
         v = int(m.group(1), 16)
         return v / 4096.0, v, raw
     return None, None, raw
+
+
+# ------------------------------------------------- W197-LIGHT (lightSets) --
+# the lightSet argument evaluator: a Q12(x)/Q12_ANGLE(d)/bare-int/hex
+# literal, a sharedData_800D8568_1_s05.field_XX reference (resolved from
+# the SAME case body's own literal write — the AQRM fn2 case-0 form,
+# map4_s01_2.c:839-840 write field_20 = 0xB04B0 / field_24 = 0x132CE then
+# :850 reads them), or `field + Q12(x)` (the :850 vz form field_24 +
+# Q12(1.5f)). Returns the exact q19_12/q3_12 int the engine stores, or
+# None for a non-literal expression (the row is then NOT emitted — the
+# honest loud gap, never a guess).
+def lightset_arg(tok, shared_fields):
+    tok = tok.strip()
+    m = re.match(r"^(sharedData_\w+\.field_\w+)\s*\+\s*(.+)$", tok)
+    if m:
+        base = lightset_arg(m.group(1), shared_fields)
+        add = lightset_arg(m.group(2), shared_fields)
+        if base is None or add is None:
+            return None
+        return base + add
+    if tok in shared_fields:
+        return shared_fields[tok]
+    if re.fullmatch(r"-?\d+", tok):
+        return int(tok)
+    f, q, _raw = parse_lit(tok)
+    if q is not None:
+        return q
+    return None
+
+
+# the AMUSE1 finale ORBIT pose block — the post-switch
+# `if (g_SysWork.sysStateSteps[0] >= 22 && <= 27)` block whose
+# lightPosition/lightRotation ride the D_800ED5B6 orbit
+# (map6_s04_2.c:2670-2698). Whitespace-collapsed text (the call spans
+# 4 source lines); the ONE corpus site — a second match is the loud
+# reject.
+# W201 (the dead W197 agent's carry, FIXED): the WIP form never
+# matched — TWO defects: (a) the Cos-branch backrefs `Q12(\4)`/
+# `Q12(\5)` reproduced the capture WITHOUT its `f` suffix while the
+# source text carries `Q12(0.2188f)`/`Q12(4.8f)` (the f lives OUTSIDE
+# the capture group), so the backref could never see the real text;
+# (b) the joined fn text kept the lines' LEADING INDENT so every
+# multi-line joint ran many spaces where the pattern demanded one.
+# The fixes: the `f?` rides the BACKREF (outside \4/\5), and the
+# join strips each line first.
+LIGHT_ORBIT_BLOCK = re.compile(
+    r"if \(g_SysWork\.sysStateSteps\[0\] >= (\d+) && "
+    r"g_SysWork\.sysStateSteps\[0\] <= (\d+)\) \{ .*?"
+    r"Math_Vector3Set\(&g_SysWork\.lightPosition, "
+    r"FP_FROM\(Math_Sin\((\w+) - Q12\(([\d.]+)f?\)\) \* "
+    r"Q12\(([\d.]+)f?\), Q12_SHIFT\) \+ Q12\(([-\d.]+)f?\), "
+    r"Q12\(([-\d.]+)f?\), "
+    r"FP_FROM\(Math_Cos\(\3 - Q12\(\4f?\)\) \* Q12\(\5f?\), "
+    r"Q12_SHIFT\) "
+    r"\+ Q12\(([-\d.]+)f?\)\); .*?"
+    r"Math_SetSVectorFast\(&g_SysWork\.lightRotation, "
+    r"Q12_ANGLE\(([-\d.]+)f?\), \(\3 \+ Q12_ANGLE\(([-\d.]+)f?\)\), "
+    r"Q12_ANGLE\(([-\d.]+)f?\)\);", re.S)
 
 
 # ------------------------------------------------------------ W135-A2 --
@@ -830,6 +1370,17 @@ def load_sfx_enum(decomp):
     return parse_enums(open(p).read())
 
 
+def load_vib_enum(decomp):
+    """include/bodyprog/libkpad/vibration.h -> {VibScriptIdx_*: int}
+    (the e_VibScriptIdx enum; Unk18 = 18)."""
+    p = os.path.join(decomp, "include", "bodyprog", "libkpad",
+                     "vibration.h")
+    if not os.path.isfile(p):
+        return {}
+    return {k: v for k, v in parse_enums(open(p).read()).items()
+            if k.startswith("VibScriptIdx_")}
+
+
 def sweep_cases(body, enums=None, state_res=(STATE_STEP_EXPR,)):
     """walk the function body with a switch/case stack; yield
     (lineno, line, step) where `step` is the active STATE-STEP case label:
@@ -931,6 +1482,97 @@ def sweep_cases(body, enums=None, state_res=(STATE_STEP_EXPR,)):
 STEP_DATA = r"g_SysWork\.sysStateStepData\[0\]"
 STEP_DATA_GUARD = re.compile(r"^if \(%s > (Q12\([^()]*\))\) \{?$" % STEP_DATA)
 STEP_DATA_SWITCH = re.compile(r"^switch \(%s / (Q12\([^()]*\))\)" % STEP_DATA)
+
+# W167/W181: THE DECAY-GATED STEP ADVANCE — a bespoke static initialized
+# (an earlier case's `VAR = Q12(init)`) and decayed every tick (`VAR -=
+# Q12_MULT_PRECISE(g_DeltaTime, Q12(rate))`), with the step increment
+# riding `if (VAR < 0)`. The decay law accum(dt) > init/rate is
+# mathematically IDENTICAL to an Event_WaitTimer hold of init/rate
+# seconds (the W167 proof — HIDDEN1 case 6, the ~2 s hidden-bar hold:
+# map7_s02_2.c:1815 `D_800E9EDC = Q12(1.0f)` at case 0, :2015
+# `D_800E9EDC -= Q12_MULT_PRECISE(g_DeltaTime, Q12(0.5f))`, :2016-2021
+# `if (D_800E9EDC < 0) { SysWork_StateStepIncrement(0); ... }` —
+# 1.0/0.5 = 2.0 s). The W167 session hand-modeled it as a wait row and
+# a LATER FULL REGENERATION dropped it (the generator never owned the
+# law); this detection makes it regeneration-proof.
+DECAY_GATE_GUARD = re.compile(r"^if \((D_\w+)\s*<\s*0\s*\)\s*\{?$")
+DECAY_GATE_STEP = re.compile(
+    r"(D_\w+)\s*-=\s*Q12_MULT_PRECISE\(\s*g_DeltaTime\s*,\s*"
+    r"Q12\(\s*([\d.]+)f?\s*\)\s*\)")
+DECAY_GATE_INIT = re.compile(r"^(D_\w+)\s*=\s*Q12\(\s*([\d.]+)f?\s*\)\s*;$")
+
+
+def decay_gate_wait(body, lineno, guard):
+    """Returns the decay-gated hold in Q12, or None when the increment
+    at `lineno` is not of this form. The decay line must sit in the SAME
+    case (within 12 lines above the increment); the initialization may
+    sit in any earlier case of the same function."""
+    m = DECAY_GATE_GUARD.match((guard or "").strip())
+    if not m:
+        return None
+    var = m.group(1)
+    rate = None
+    # the decay line: the nearest preceding same-case site (the engine
+    # decays EVERY tick the case holds — the guard reads the SAME var)
+    for (no, ln) in reversed(body):
+        if not (lineno - 12 <= no < lineno):
+            continue
+        dm = DECAY_GATE_STEP.search(ln)
+        if dm and dm.group(1) == var:
+            rate = float(dm.group(2))
+            break
+    if rate is None or rate <= 0:
+        return None
+    # the initialization: the LAST `VAR = Q12(init)` anywhere earlier in
+    # the function (the value the current entry decays from)
+    init = None
+    for (no, ln) in body:
+        if no >= lineno:
+            break
+        im = DECAY_GATE_INIT.match(ln.strip())
+        if im and im.group(1) == var:
+            init = float(im.group(2))
+    if init is None:
+        return None
+    return int(round(init / rate * 4096.0))
+
+
+def _split_timer_cap_scan(body, lineno):
+    """W180 (C1-F2): the split-statement timer advance's cap-if scan —
+    forward from the `g_Cutscene_Timer += Q12_MULT_PRECISE(...)` line
+    (map2_s01_2.c / map3_s00_2.c, the corpus's only 20 sites) to the
+    case boundary, returning (capF, hasInc):
+      if (g_Cutscene_Timer > Q12(cap))
+      {
+          g_Cutscene_Timer = Q12(cap);
+          [SysWork_StateStepIncrement(0);]      <- hasInc
+      }
+    The `>= from` gate form carries the whole construct INSIDE its if
+    (CHRC 19/22, HP1F03 25) — the advance line sits within it and the
+    scan still finds the cap-if before the case's end. Returns
+    (None, False) when no cap-if follows (no such site in the corpus;
+    the caller skips loudly)."""
+    capF, hasInc, depth, in_cap = None, False, 0, False
+    for (il, iln) in body:
+        if il <= lineno:
+            continue
+        s = iln.strip()
+        if not in_cap:
+            if re.match(r"(case|default)\b", s) or s.startswith("break"):
+                break
+            mc = re.search(r"if\s*\(\s*g_Cutscene_Timer\s*>\s*"
+                           r"Q12\(([\d.]+)f?\)", s)
+            if mc:
+                capF = float(mc.group(1))
+                in_cap = True
+                depth = s.count("{") - s.count("}")
+            continue
+        if CALL_PATTERNS["inc"].search(s):
+            hasInc = True
+        depth += s.count("{") - s.count("}")
+        if depth <= 0:
+            break
+    return capF, hasInc
 
 
 def step_data_wait(body, lineno, guard):
@@ -1302,6 +1944,13 @@ def camera_census(decomp, corpus_fns):
     sites = []
     maps_root = os.path.join(decomp, "src", "maps")
     for root, _dirs, files in os.walk(maps_root):
+        # W170: the os.walk ORDER is the filesystem's, so a fresh run of
+        # this sweep produced a randomly re-ordered cameraCensus (the
+        # row DATA was identical — verified by the sorted-key semantic
+        # diff — but every regeneration diffed the whole census). Sort
+        # the descent so the emitted order is the map dir's own name
+        # order on every machine (determinism, no data change).
+        _dirs.sort()
         for f in sorted(files):
             if not f.endswith(".c"):
                 continue
@@ -1885,7 +2534,175 @@ def compute_case_falls(ov, fname, fn, enums):
     return rows
 
 
-def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
+def sweep_hum_loop(body, fname, fn):
+    """W201 (hum): THE SAUCER-HUM FAMILY — the five Channeling-Stone
+    drivers' looping Sfx_Unk1467 hum (the ENBAN saucers' engine drone),
+    driven per-tick by Sd_SfxAttributesUpdate (sd_call.c:502-583).
+
+    The engine law (every line re-read live at extraction time):
+      key-on      SD_Call(Sfx_Unk1467) (map1_s03.c:1485, map4_s05.c:366,
+                  map5_s01.c:836, map6_s01_2.c:729, map6_s02_2.c:430 —
+                  already carried by sfxCalls[]) then the INITIAL
+                  attenuation update (Sd_SfxAttributesUpdate(1467, 0,
+                  Q8_CLAMPED(1.0f) | 255, 0) — attenuation 255 = SILENT,
+                  the fade-in start point).
+      envelope    steps 1..9 (steps[0] > 0): vol += dt*Q12(0.25f),
+                  cap Q12(0.9961f)=4080; the fade branch: UFO1-4
+                  steps[0] >= 10, UFO5 steps[0] == 11 || == 13:
+                  vol -= dt*Q12(0.5f), floor 0; the update passes
+                  ~(vol >> 4) — the u8 one's complement of the natural
+                  Q8 volume (att 0 = FULL, 255 = SILENT).
+      wobble      the per-driver pitch composition (sin/cos of the
+                  D_800xxxxx timer, >> 9 or >> 8) — see the forms below.
+      key-off     Sd_SfxStop(Sfx_Unk1467) in the default clause —
+                  PRESENT for UFO1 (:1573) / UFO3 (map5_s01.c:1036) /
+                  UFO4 (map6_s01_2.c:849) / UFO5's non-469 default
+                  (map6_s02_2.c:567); ABSENT for UFO2 (map4_s05.c:475-489
+                  — the hum fades to register 0 and the voice leaks
+                  SILENTLY, the engine's own law) and UFO5's EventFlag_469
+                  default (:554-558).
+
+    STRICT VERIFICATION: every composite (the key-on pair, both envelope
+    branches with their exact rates/caps, the wobble form, the timer
+    advance position) must match the corpus law exactly — any deviation
+    is a LOUD skip (no row emitted; never an unverified row)."""
+    HUM_SFX = "Sfx_Unk1467"
+    if not any("SD_Call(%s)" % HUM_SFX in l for _, l in body):
+        return None                       # not a saucer-hum driver
+    text_lines = [l for _, l in body]
+    joined = "\n".join(text_lines)
+    row = {"kind": "humLoop", "sfxId": 1467, "sfxEnum": HUM_SFX,
+           "step": 0, "initAtt": 255,
+           "rampUpRateQ12": 1024, "rampUpCapQ12": 4080,
+           "rampDownRateQ12": 2048}
+    sites = []
+    # -- 1. the key-on + the INITIAL attenuation update (<= 3 lines apart)
+    ko = None
+    for i, l in enumerate(text_lines):
+        if "SD_Call(%s)" % HUM_SFX in l:
+            ko = i
+            break
+    if ko is None:                        # unreachable (guard above)
+        return None
+    sites.append("%s:%d (%s, the SD_Call key-on)" % (fname, body[ko][0], fn))
+    init = None
+    for j in range(ko + 1, min(ko + 4, len(text_lines))):
+        if "Sd_SfxAttributesUpdate(%s" % HUM_SFX in text_lines[j]:
+            m = re.search(r"Sd_SfxAttributesUpdate\(\s*%s\s*,\s*0\s*,"
+                          r"\s*(Q8_CLAMPED\(1\.0f\)|255)\s*,\s*0\s*\)"
+                          % HUM_SFX, text_lines[j])
+            if not m:
+                print("[W201] hum initial-update form deviates at %s:%d "
+                      "— skipped" % (fname, body[j][0]))
+                return None
+            init = j
+            break
+    if init is None:
+        print("[W201] hum key-on at %s:%d has no initial attenuation "
+              "update — skipped" % (fname, body[ko][0]))
+        return None
+    sites.append("%s:%d (%s, the initial attenuation 255 = the "
+                 "fade-in start)" % (fname, body[init][0], fn))
+    # -- 2. the fade-out branch guard: >= 10 (UFO1-4) or == 11 || == 13
+    #    (UFO5, map6_s02_2.c:391)
+    if re.search(r"sysStateSteps\[0\]\s*==\s*11\s*\|\|\s*"
+                 r"g_SysWork\.sysStateSteps\[0\]\s*==\s*13", joined):
+        row["fadeForm"] = "eq11eq13"
+    elif re.search(r"sysStateSteps\[0\]\s*>=\s*10", joined):
+        row["fadeForm"] = "ge10"
+    else:
+        print("[W201] hum fade-branch guard deviates in %s:%s — skipped"
+              % (fname, fn))
+        return None
+    # -- 3. the two envelope branches + their exact rates/caps
+    #    (UFO4's map6_s01_2.c:706/715 carries the ~Q12_TO_Q8(var) form —
+    #    the Q12>>4 fold written as the macro, fixed_point.h:399-400)
+    env_sites = [(i, l) for i, l in enumerate(text_lines)
+                 if re.search(r"Sd_SfxAttributesUpdate\(\s*%s\s*,\s*0"
+                              r"\s*,\s*~(?:\(|Q12_TO_Q8\()" % HUM_SFX, l)]
+    if len(env_sites) != 2:
+        print("[W201] hum envelope site count %d != 2 in %s:%s — skipped"
+              % (len(env_sites), fname, fn))
+        return None
+    vm = re.search(r"Sd_SfxAttributesUpdate\(\s*%s\s*,\s*0\s*,"
+                   r"\s*~(?:\(\s*(\w+)\s*>>\s*4|Q12_TO_Q8\((\w+)\))"
+                   % HUM_SFX, env_sites[0][1])
+    if not vm:
+        print("[W201] hum envelope vol form unrecognized in %s:%s "
+              "— skipped" % (fname, fn))
+        return None
+    volvar = vm.group(1) or vm.group(2)
+    for i, l in env_sites:
+        # the branch label: the volvar's own advance (the -= of the fade
+        # branch / the += of the ramp-in) sits within the enclosing block
+        is_fade = False
+        for j in range(max(0, i - 8), i):
+            if re.search(r"%s\s*-=" % volvar, text_lines[j]):
+                is_fade = True
+                break
+            if re.search(r"%s\s*\+=" % volvar, text_lines[j]):
+                break
+        sites.append("%s:%d (%s, the %s branch)"
+                     % (fname, body[i][0], fn,
+                        "fade-out" if is_fade else "ramp-in"))
+    # the advance lines for volvar (the <= / += with the exact rates;
+    # the Q12_MULT / Q12_MULT_PRECISE / Q12_MULT_FLOAT_PRECISE spellings
+    # all carry the same Q12 constant)
+    dn = re.search(r"%s\s*-=\s*Q12_MULT(?:_PRECISE|_FLOAT_PRECISE)?"
+                   r"\(\s*g_DeltaTime"
+                   r"\s*,\s*(?:Q12\(0\.5f\)|0\.5f)\s*\)" % volvar,
+                   joined)
+    up = re.search(r"%s\s*\+=\s*Q12_MULT(?:_PRECISE|_FLOAT_PRECISE)?"
+                   r"\(\s*g_DeltaTime"
+                   r"\s*,\s*(?:Q12\(0\.25f\)|0\.25f)\s*\)" % volvar,
+                   joined)
+    cap = re.search(r"%s\s*>\s*(?:Q12\(0\.9961f\)|4080)" % volvar, joined)
+    if not (dn and up and cap):
+        print("[W201] hum envelope rate/cap deviates in %s:%s "
+              "(dn %s, up %s, cap %s) — skipped"
+              % (fname, fn, bool(dn), bool(up), bool(cap)))
+        return None
+    # -- 4. the wobble form (the pitch composition at the fn head)
+    if "Math_Cos(Math_Sin(tmp1 * 2))" in joined:
+        row["wobble"] = "ufo1"             # map1_s03.c:1448-1450, >> 9
+        row["timerPhase"] = 1              # the += at the FN END (:1577)
+        row["doubleDt"] = 0
+    elif "Math_Cos(Math_Cos(tmp1))" in joined:
+        row["wobble"] = "ufo2"             # map4_s05.c:322-330, >> 9
+        row["timerPhase"] = 0              # the += BEFORE the if-chain
+        row["doubleDt"] = 0
+    elif "Math_Sin(Math_Cos(tmp0 >> 4))" in joined:
+        row["wobble"] = "ufo3"             # map5_s01.c:797-804, >> 8
+        row["timerPhase"] = 0
+        row["doubleDt"] = 0
+    elif "pitchDiv512" in joined:
+        row["wobble"] = "ufo5"             # map6_s02_2.c:378-385, >> 9
+        row["timerPhase"] = 0
+        row["doubleDt"] = 1                # the DOUBLE += dt (:386-387)
+    elif re.search(r"Sd_SfxAttributesUpdate\(\s*%s\s*,\s*0\s*,\s*"
+                   r"~Q12_TO_Q8" % HUM_SFX, joined):
+        row["wobble"] = "ufo4"             # map6_s01_2.c:692-715: the
+        row["timerPhase"] = 0              # pitch math is DEAD CODE (the
+        row["doubleDt"] = 0                # results discarded) — pitch 0
+    else:
+        print("[W201] hum wobble form unrecognized in %s:%s — skipped"
+              % (fname, fn))
+        return None
+    # -- 5. the key-off (the default clause's Sd_SfxStop)
+    row["keyOff"] = 1 if re.search(r"Sd_SfxStop\(\s*%s\s*\)" % HUM_SFX,
+                                   joined) else 0
+    if row["keyOff"]:
+        for i, l in enumerate(text_lines):
+            if "Sd_SfxStop(%s)" % HUM_SFX in l:
+                sites.append("%s:%d (%s, the key-off)"
+                             % (fname, body[i][0], fn))
+                break
+    row["sites"] = sites
+    return row
+
+
+def sweep_driver(ov, fname, fn, enums, sfx_enum, vib_enum=None,
+                 state_res=None,
                  sub_driver_fns=None, chain_mode=False):
     """walk one driver fn; returns (site rows, audioIdx resets, error).
 
@@ -1953,8 +2770,57 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
     # (HALLWAY's block caps BOTH slots inside the one test). Keyed by
     # npc; the growth rows attach the nearest following test (the
     # verbatim block shape: `+= ...; if (...) { = Q12(x); }`).
+    # W189: the block ALSO records whether it carries
+    # SysWork_StateStepReset() (HALLWAY case 10 — the cap-gated END:
+    # map7_s02_2.c:2197-2203, the reset sits 5 lines past the test) and
+    # its own TEST npc (the engine reads ONLY the test slot's value —
+    # the reset flag attaches to THAT slot's ramp row alone).
     timer_c6_clamps = {}
     timer_c6_inner_lines = set()
+    timer_c6_reset_lines = set()
+    # W179 (AQRM fire audit): the per-case fire-mode map (the case body's
+    # sharedData_800D8568_1_s05.field_1 write, consumed by the same case's
+    # emitter-start call) + the pending kill-loop head (the two-line
+    # all-slot clear, fireKillHead here + the body line at the handler).
+    fire_mode_by_case = {}
+    fire_kill_pending = None
+
+    # W197 (vfxwire): the smoke follow-state (the engine's D_800EBB7C
+    # map-global, bss-zeroed: 0 = the MSB/Cybil back bone + SVECTOR(0,
+    # 0xFFD7, -21) Q8, 1 = the ICU/parasite bone + SVECTOR(0, 0xFFF2, 20)
+    # Q8, map6_s04_2.c:3996-4007). Source order carries it: a stage-2
+    # re-anchor targets the LAST stage-0/1 bone. The offsets are carried
+    # at Q12 (the engine's Q8 bone-local gte product * 16, :4015-4027).
+    smoke_follow = ["MSB", (0, -656, -336)]
+
+    # W199 (the UFO spawn audit): the loop heads of the fn with their
+    # brace SCOPE (the emitter count of the loop-form spawn sites) --
+    # ARRAY_SIZE(SYM) resolves through the decomp headers' extern
+    # array declarations (D_800D4174[5], map6_s01.h:42; UFO5's loops
+    # carry the literal 15, map6_s02_2.c:471 -- D_800D3B78[] is
+    # declared UNSIZED, map6_s02.h:60, the literal is the only source).
+    # Each head's scope closes at its matching brace, so the handler
+    # resolves the ENCLOSING loop of every spawn call exactly.
+    ufo_loop_scopes = []      # [head_line, end_line, count, sym]
+    _us = array_sizes(os.path.abspath(os.path.join(
+        ov.dir, "..", "..", "..")))
+    for _hl, _l in body:
+        _mh = CALL_PATTERNS["ufoLoopHead"].search(_l)
+        if not _mh:
+            continue
+        _sym = _mh.group(1)
+        _n = int(_mh.group(2)) if _mh.group(2) else _us.get(_sym, 0)
+        _depth = _l.count("{") - _l.count("}")
+        _el = _hl
+        for _jl, _jl_line in body:
+            if _jl < _hl:
+                continue
+            _depth += _jl_line.count("{") - _jl_line.count("}")
+            if _jl > _hl and _depth <= 0:
+                _el = _jl
+                break
+        ufo_loop_scopes.append([_hl, _el, _n, _sym])
+
     for bl, l in body:
         mc = CALL_PATTERNS["timerC6Clamp"].search(l)
         if mc:
@@ -1963,12 +2829,16 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
             q = 0 if lit == "0" else int(round(
                 float(lit[4:-2] if lit.startswith("Q12(") else lit)
                 * 4096.0))
-            # the block's inner cap sets (the next ~3 lines)
+            # the block's inner cap sets (the next ~3 lines; W189: the
+            # window widened to bl+6 for the trailing SysWork_StateStepReset
+            # — HALLWAY's sits at bl+5, one past the old bl+4 cut, and the
+            # `}` break still bounds the scan)
             inner = {npc}
+            has_reset = False
             for (il, iln) in body:
                 if il <= bl:
                     continue
-                if il > bl + 4:
+                if il > bl + 6:
                     break
                 if iln.strip() == "}":
                     break
@@ -1976,10 +2846,95 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                 if ms:
                     inner.add(int(ms.group(1)))
                     timer_c6_inner_lines.add(il)
+                    continue
+                if CALL_PATTERNS["stepReset"].search(iln):
+                    has_reset = True
+                    timer_c6_reset_lines.add(il)
             timer_c6_clamps.setdefault(npc, []).append(
-                (bl, mc.group(2), q, inner))
+                (bl, mc.group(2), q, inner, has_reset, npc))
     def timer_c6_inner(lno):
         return lno in timer_c6_inner_lines
+    def timer_c6_reset_gate(lno):
+        """W189: is THIS SysWork_StateStepReset() line the tail of a
+        timer_C6 cap block? (HALLWAY case 10 — the reset fires only when
+        the cap crosses, so the walk must HOLD the step and let the ramp
+        run instead of treating it as the case-entry END.)"""
+        return lno in timer_c6_reset_lines
+    # W181 (S6): the blood context -- the case body's `pos` local build
+    # (the LAST3 NPC0 offsets, map7_s03_3.c:6463-6465) and the re-fire
+    # accumulator gate (:6459) -- pre-scanned so the direct-call handler
+    # can resolve the site's own semantics.
+    blood_pos_off = {}
+    blood_repeat_gate = None
+    blood_clear_pending = None
+    for bl, l in body:
+        mb = CALL_PATTERNS["bloodPosBuild"].search(l)
+        if mb:
+            blood_pos_off[mb.group(1)] = float(mb.group(2))
+        mg = CALL_PATTERNS["bloodRepeatGate"].search(l)
+        if mg:
+            blood_repeat_gate = float(mg.group(1))
+    # W197-LIGHT (lightSets audit): the sharedData literal map (the
+    # AQRM fn2 case-0 form — the case body writes
+    # sharedData_800D8568_1_s05.field_20 = 0xB04B0 / field_24 = 0x132CE
+    # at map4_s01_2.c:839-840, then the :850 Math_Vector3Set reads them)
+    # — a LINE-ORDERED pending list the main loop drains as it passes
+    # each write, so the resolution sees exactly the writes the engine
+    # has run at the read's own line. Plus the per-case lightSet
+    # partials (the pos/rot halves), and the AMUSE1 orbit-block scan.
+    ls_shared_pending = []
+    ls_shared_fields = {}
+    ls_partials = {}
+    _shared_w = re.compile(
+        r"^(sharedData_\w+\.field_\w+)\s*=\s*"
+        r"(-?0x[0-9A-Fa-f]+|-?\d+)\s*;")
+    for bl, l in body:
+        ms = _shared_w.match(l.strip())
+        if ms:
+            ls_shared_pending.append(
+                (bl, ms.group(1), int(ms.group(2), 0)))
+    ls_shared_idx = 0
+    # the ORBIT block (the AMUSE1 finale — the post-switch steps 22..27
+    # orbit whose pose rides D_800ED5B6, map6_s04_2.c:2685-2698). ONE
+    # corpus site: a second match anywhere is the loud reject.
+    orbit_row = None
+    # W201: STRIPPED lines — the multi-line Math_Vector3Set's joints run
+    # one space (the WIP's unstripped join ran the indent between the
+    # wrapped arg lists, so the single-space pattern never matched)
+    _fn_text = " ".join(l.strip() for _, l in body)
+    _mo = LIGHT_ORBIT_BLOCK.search(_fn_text)
+    if _mo:
+        orbit_row = {
+            "kind": "lightOrbit", "step": int(_mo.group(1)),
+            "stepLo": int(_mo.group(1)), "stepHi": int(_mo.group(2)),
+            "angleVar": _mo.group(3),
+            "phaseQ12": q12_of(_mo.group(4)),
+            "radiusQ12": q12_of(_mo.group(5)),
+            "cxQ12": q12_of(_mo.group(6)),
+            "cyQ12": q12_of(_mo.group(7)),
+            "czQ12": q12_of(_mo.group(8)),
+            "rotXQ12": q12_of(float(_mo.group(9)) / 360.0),
+            "rotYOffQ12": q12_of(float(_mo.group(10)) / 360.0),
+            "rotZQ12": q12_of(float(_mo.group(11)) / 360.0),
+            "cite": None, "fn": fn}
+        for bl, l in body:
+            if ("Math_Vector3Set(&g_SysWork.lightPosition, "
+                    "FP_FROM(Math_Sin(%s" % _mo.group(3)) in l:
+                # W201: POST-switch — the block sits AFTER the switch's
+                # closing brace (map6_s04_2.c:2670, the steps 22..27 gate
+                # reads the case body's own increment); the WIP mislabeled
+                # it "pre-switch"
+                orbit_row["cite"] = "src/maps/%s/%s:%d (%s, post-switch)" \
+                    % (ov.key.lower(), fname, bl, fn)
+                break
+        if orbit_row["cite"] is None:
+            orbit_row["cite"] = "src/maps/%s/%s (%s, post-switch)" % (
+                ov.key.lower(), fname, fn)
+        if LIGHT_ORBIT_BLOCK.search(_fn_text, _mo.end()):
+            raise SystemExit(
+                "gen_driver_semantics: %s carries a SECOND light-orbit "
+                "block — the one-row form needs the engine's own "
+                "single-site law" % fn)
     for lineno, line, case, guard in sweep_cases(
             body, local,
             state_res=state_res or (STATE_STEP_EXPR,)):
@@ -1994,6 +2949,13 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
             stepc = "case %d" % case
         cite = "src/maps/%s/%s:%d (%s, %s)" % (
             ov.key.lower(), fname, lineno, fn, stepc)
+        # W197-LIGHT: drain the sharedData writes this fn has run so far
+        # (the line-ordered pending — the read at :850 sees :839-840)
+        while (ls_shared_idx < len(ls_shared_pending) and
+                ls_shared_pending[ls_shared_idx][0] <= lineno):
+            _f, _v = ls_shared_pending[ls_shared_idx][1:3]
+            ls_shared_fields[_f] = _v
+            ls_shared_idx += 1
 
         m = CALL_PATTERNS["msg"].search(line)
         if m:
@@ -2010,9 +2972,22 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                     idx = int(idx_lit, 0)
                 except ValueError:
                     idx = None
-            rows.append({"kind": "msg", "step": step, "msgIdx": idx,
-                         "audioIdxVar": ivar, "audioArr": arr,
-                         "cite": cite, "fn": fn})
+            # W161-F3: the timer-guarded message — map6_s04_2.c:2581-2583
+            # `Event_CutsceneTimerAdvance(...); if (g_Cutscene_Timer >=
+            # Q12(219.0f)) Event_DisplayMapMsgWithAudio(17, ...)`. The
+            # guard is evaluated AFTER the same tick's timer advance, so
+            # the walk holds the message until the post-advance timer
+            # reaches the guard (the >= is the message's own test; the
+            # fade guard above is strict >).
+            mrow = {"kind": "msg", "step": step, "msgIdx": idx,
+                    "audioIdxVar": ivar, "audioArr": arr,
+                    "cite": cite, "fn": fn}
+            if guard and "g_Cutscene_Timer" in guard:
+                mtg = re.search(r"g_Cutscene_Timer\s*>=\s*Q12\(([\d.]+)", guard)
+                if mtg:
+                    mrow["timerGuardQ12"] = int(round(float(mtg.group(1)) * 4096.0))
+                    mrow["timerGe"] = True
+            rows.append(mrow)
             continue
         m = CALL_PATTERNS["msgPlain"].search(line)
         if m:
@@ -2054,6 +3029,17 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                 row["targetRaw"] = tgt
             if at_exit(guard, case, enums):
                 row["atExit"] = True
+            # W175: the Player_AnimPlaybackStateGet() transition gate
+            # (func_800E4714 case 3, map7_s03_3.c:5889-5896 — the corpus'
+            # ONE site): the SetState fires only when the player's
+            # playback transitions Active->End (`playbackState ==
+            # AnimPlaybackState_End && g_Cutscene_PrevPlayerPlaybackState
+            # == AnimPlaybackState_Active`, the one-shot Prev latch armed
+            # at case 0 :5864), NOT at the case's entry.
+            if (guard and "AnimPlaybackState_End" in guard and
+                    "PrevPlayerPlaybackState" in guard and
+                    "AnimPlaybackState_Active" in guard):
+                row["playbackGate"] = 1
             rows.append(row)
             continue
         m = CALL_PATTERNS["spawn"].search(line)
@@ -2213,23 +3199,121 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
         # pattern above) — same row shape, handMin flagged; the
         # paired-form pass below flips autoAdvance on and drops the
         # guarded stepInc it owns. fromQ12/fromF ride 0 (the hand form
-        # has no floor clamp-up; the walk's handMin branch never reads
-        # them). clampToEnd rides true (the MIN clamp IS the cap every
-        # tick).
+        # has no Event_CutsceneTimerAdvance-style floor clamp-up; the
+        # walk's handMin branch never reads them). clampToEnd rides
+        # true (the MIN clamp IS the cap every tick).
+        # W170: the paired MAX floor (LOCKER cases 9/11/12/13 only) —
+        # scan the rest of the SAME case (to its break / the next
+        # case|default label) for `g_Cutscene_Timer = MAX(...)`; the
+        # walk applies it after the MIN + the >=cap advance test,
+        # verbatim the engine's statement order.
         m = CALL_PATTERNS["timerHandMin"].search(line)
         if m:
             rateF = float(m.group(1) or m.group(2))
             capF = float(m.group(3))
-            rows.append({"kind": "timer", "step": step,
-                         "rateQ12": int(round(rateF * 4096.0)),
-                         "rateF": rateF,
-                         "fromQ12": 0, "fromF": 0.0,
-                         "capQ12": int(round(capF * 4096.0)),
-                         "capF": capF,
-                         "clampToEnd": True,
-                         "autoAdvance": False,
-                         "handMin": True,
-                         "cite": cite, "fn": fn})
+            floorQ12, floorF, floorCite = -1, None, None
+            for (il, iln) in body:
+                if il <= lineno:
+                    continue
+                s = iln.strip()
+                if re.match(r"(case|default)\b", s):
+                    break
+                mf = CALL_PATTERNS["timerHandMax"].search(iln)
+                if mf:
+                    floorF = float(mf.group(1))
+                    floorQ12 = int(round(floorF * 4096.0))
+                    floorCite = "src/maps/%s/%s:%d" % (
+                        ov.key.lower(), fname, il)
+                    break
+                if s.startswith("break"):
+                    break
+            row = {"kind": "timer", "step": step,
+                   "rateQ12": int(round(rateF * 4096.0)),
+                   "rateF": rateF,
+                   "fromQ12": 0, "fromF": 0.0,
+                   "capQ12": int(round(capF * 4096.0)),
+                   "capF": capF,
+                   "clampToEnd": True,
+                   "autoAdvance": False,
+                   "handMin": True,
+                   "floorQ12": floorQ12, "floorF": floorF,
+                   "cite": cite, "fn": fn}
+            if floorCite:
+                row["floorCite"] = floorCite
+            rows.append(row)
+            continue
+        # W180 (C1-F2): the split-statement advance — see the
+        # timerSplitAdv pattern block above for the three floor forms
+        # and the verbatim cites. fromQ12: the else/gate forms carry it
+        # in the enclosing guard text; the break form in the preceding
+        # `if (timer < Q12(from))` line; the plain form (HP1F03 4/7/9/
+        # 10/11/13/23) has NO floor — fromQ12 0, the advance runs from
+        # wherever the prior case left the timer (case 4 follows the
+        # case-0 init `= 0`, case 23 the case-22 cap 174).
+        m = CALL_PATTERNS["timerSplitAdv"].search(line)
+        if m:
+            rateF = float(m.group(1))
+            # the cap + its guarded increment: forward to the case label
+            capF, hasInc = _split_timer_cap_scan(body, lineno)
+            if capF is None:
+                # a cap-less advance exists nowhere in the corpus; the
+                # loud skip keeps the row honest if one ever appears
+                print("[W180] split timer without a cap at %s:%d — "
+                      "skipped" % (fname, lineno))
+                continue
+            # the floor: the enclosing guard first (else/gate forms),
+            # then the backward `if (< from)` scan (the break form)
+            fromF = None
+            gs = guard or ""
+            mf = re.search(r"g_Cutscene_Timer\s*<\s*Q12\(([\d.]+)f?\)", gs)
+            if not mf:
+                mf = re.search(
+                    r"g_Cutscene_Timer\s*>=\s*Q12\(([\d.]+)f?\)", gs)
+            if mf:
+                fromF = float(mf.group(1))
+            else:
+                for (il, iln) in reversed(body):
+                    if il >= lineno:
+                        continue
+                    s = iln.strip()
+                    if re.match(r"(case|default)\b", s):
+                        break
+                    if CALL_PATTERNS["timerSplitAdv"].search(s):
+                        break           # the previous site owns its floor
+                    mf = re.search(
+                        r"if\s*\(\s*g_Cutscene_Timer\s*<\s*"
+                        r"Q12\(([\d.]+)f?\)", s)
+                    if mf:
+                        fromF = float(mf.group(1))
+                        break
+            # the post-switch block (CHRC's step<15 && step>=10 — the
+            # ONLY post-switch split site of the corpus, map2_s01_2.c:
+            # 483-493): one row per step of the guard's range
+            steps_out = [step]
+            if step == -2:
+                mlo = re.search(r"(\w+)\s*<\s*(\d+)", gs)
+                mhi = re.search(r"(\w+)\s*>=\s*(\d+)", gs)
+                if mlo and mhi and mhi.group(1) == mlo.group(1):
+                    steps_out = list(range(int(mhi.group(2)),
+                                          int(mlo.group(2))))
+                else:
+                    print("[W180] post-switch split timer at %s:%d with "
+                          "no step range in guard %r — skipped"
+                          % (fname, lineno, gs))
+                    continue
+            for st in steps_out:
+                rows.append({"kind": "timer", "step": st,
+                             "rateQ12": int(round(rateF * 4096.0)),
+                             "rateF": rateF,
+                             "fromQ12": (int(round(fromF * 4096.0))
+                                         if fromF is not None else 0),
+                             "fromF": fromF if fromF is not None else 0.0,
+                             "capQ12": int(round(capF * 4096.0)),
+                             "capF": capF,
+                             "clampToEnd": True,
+                             "autoAdvance": hasInc,
+                             "splitForm": 1,
+                             "cite": cite, "fn": fn})
             continue
         m = CALL_PATTERNS["inc"].search(line)
         if m and case is not None:
@@ -2242,6 +3326,18 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                              "incSubStep": False,
                              "raw": "g_SysWork.sysStateStepData[0] > %d"
                                     % delay,
+                             "cite": cite, "fn": fn})
+                continue
+            # W167/W181: the DECAY-GATED advance — the exact wait form
+            # (init/rate seconds; HIDDEN1 case 6's ~2 s hidden-bar hold).
+            # The generator OWNS the law now: the row survives every
+            # regeneration (the W167 hand-modeled row was dropped by one).
+            dhold = decay_gate_wait(body, lineno, guard)
+            if dhold is not None:
+                rows.append({"kind": "wait", "step": step,
+                             "seconds": dhold, "secondsF": dhold / 4096.0,
+                             "incSubStep": False,
+                             "raw": "%s < 0 (the decay gate)" % guard,
                              "cite": cite, "fn": fn})
                 continue
             # the immediate fall-through marker (SysWork_StateStep_
@@ -2306,6 +3402,19 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
             rows.append({"kind": "bgmNewSong", "step": step,
                          "bgm": m.group(1), "cite": cite, "fn": fn})
             continue
+        m = CALL_PATTERNS["songChange"].search(line)
+        if m:
+            # W181 (S3/BGM): the Bgm_SongChange row — the STICKY
+            # map-header write (bgm_update.c:361-367; no playback change
+            # at the call site: the write makes the NEXT load/boot
+            # transition keep the target — Sd_BgmControl's Sd_BgmUpdate
+            # skips the bgmEvent re-decision for any sticky cmd !=
+            # BgmCmd_UpdateTrack, song_control.c:52-58). The runtime
+            # consumer applies the engine's own guard (the
+            # BgmCmd_UpdateLayers target is the no-write form).
+            rows.append({"kind": "songChange", "step": step,
+                         "bgm": m.group(1), "cite": cite, "fn": fn})
+            continue
         m = CALL_PATTERNS["rumble"].search(line)
         if m:
             # W135-A6: the pad-vibration gate — the pre-switch per-tick
@@ -2324,12 +3433,42 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                          "hi": hi, "guard": guard,
                          "cite": cite, "fn": fn})
             continue
+        m = CALL_PATTERNS["vibPlay"].search(line)
+        if m:
+            # W171: the direct Vibration_PlayStrength(script, strength)
+            # — one-shot at its case step (LOCKER case 8). The strength
+            # is a plain int literal (96 / 0x60 both spell the same
+            # byte); the script resolves through the e_VibScriptIdx
+            # enum (-1 = unresolved name, kept raw in "script").
+            try:
+                strength = int(m.group(2), 0)
+            except ValueError:
+                strength = m.group(2)
+            rows.append({"kind": "vibPlay", "step": step,
+                         "script": m.group(1),
+                         "scriptIdx": (vib_enum or {}).get(m.group(1), -1),
+                         "strength": strength,
+                         "cite": cite, "fn": fn})
+            continue
         m = CALL_PATTERNS["stepReset"].search(line)
         if m and case is not None:
             row = {"kind": "stepReset", "step": step,
                    "cite": cite, "fn": fn}
             if at_exit(guard, case, enums):
                 row["atExit"] = True
+            # W189: THE CAP-GATED RESET — HALLWAY case 10's
+            # SysWork_StateStepReset() sits INSIDE the timer_C6 cap test
+            # (map7_s02_2.c:2197-2203): the step HOLDS while the ramp runs
+            # (~120 ticks at 0.25/s) and the reset fires only when the RAW
+            # value crosses the cap. The walk's terminal check must NOT
+            # treat this row as the case-entry END (the naive form ends
+            # the cutscene on step 10's FIRST tick — the fade never
+            # runs). Every other stepReset site in the corpus is the
+            # unconditional `case N: ...; break;` form (CAFE 51, GARAGE1
+            # 31, NURSE1 21 x2, POOL1 42, SQSU 13 — the immediate END
+            # is correct there) or the atExit tail (AQSH1 42, UFO5 11).
+            if timer_c6_reset_gate(lineno):
+                row["gate"] = "timerC6"
             rows.append(row)
             continue
         # W127: THE STATE-STEP JUMP — SysWork_StateStepSet(0, N) /
@@ -2412,6 +3551,13 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                          "step": step, "npc": int(m.group(1)),
                          "cite": cite, "fn": fn})
             continue
+        # W174: the anim-status decrement (op "statusDec" — POOL1 case 12)
+        m = CALL_PATTERNS["statusDec"].search(line)
+        if m and case is not None:
+            rows.append({"kind": "charaClear", "op": "statusDec",
+                         "step": step, "npc": int(m.group(1)),
+                         "cite": cite, "fn": fn})
+            continue
         m = CALL_PATTERNS["charaClear"].search(line)
         if m and case is not None:
             tgt = m.group(1)
@@ -2455,6 +3601,102 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                          "flags": m.group(6).replace(" ", ""),
                          "cite": cite, "fn": fn})
             continue
+        # W181 (S6): THE CUTSCENE BLOOD FAMILY -- the splash/pool/clear
+        # rows (the cites in the pattern block above).
+        m = CALL_PATTERNS["bloodSplashHelper"].search(line)
+        if m and case is not None:
+            # the AMUSE1 red-liquid throw: resolve the helper's OWN
+            # constants (func_800E73B4, map6_s04_2.c:3878-3905)
+            hbody = find_function(text, "func_800E73B4")
+            htext = "\n".join(l for _, l in hbody) if hbody else ""
+            hm = re.search(r"arg0\s*>\s*Q12\(([\d.]+)f\)\s*&&\s*"
+                           r"arg0\s*<\s*Q12\(([\d.]+)f\)", htext)
+            om = re.search(r"SVECTOR\s+\w+\s*=\s*\{\s*(-?\d+)\s*,"
+                           r"\s*(-?\d+)\s*,\s*(-?\d+)\s*\}", htext)
+            am = re.search(r"func_8005F6B0\(\s*&NPC_CHARA\(0\)\s*,"
+                           r"\s*&\w+\s*,\s*(\d+)\s*,\s*(\d+)\s*\)",
+                           htext)
+            if hm and om and am:
+                rows.append({"kind": "bloodSplash", "step": step,
+                             "size": int(am.group(1)),
+                             "type": int(am.group(2)),
+                             "posMode": "playerBone",
+                             "dmsChara": "HERO",
+                             "emitterNpc": 0,
+                             "offQ12": [int(round(float(om.group(1)) * 16.0)),
+                                        int(round(float(om.group(2)) * 16.0)),
+                                        int(round(float(om.group(3)) * 16.0))],
+                             "winLoQ12": int(round(float(hm.group(1)) * 4096.0)),
+                             "winHiQ12": int(round(float(hm.group(2)) * 4096.0)),
+                             "repeat": "window", "intervalQ12": 0,
+                             "cite": cite, "fn": fn})
+            continue
+        m = CALL_PATTERNS["bloodSplashDirect"].search(line)
+        if m and case is not None:
+            # the direct case-body call (LAST3 case 49): the chara expr is
+            # g_SysWork.npcs (NPC0), the pos local is built from
+            # NPC_CHARA(0).position + the Q12 offsets; the re-fire gate
+            # (the accumulator) is the case's own sysStateStepData[0] test.
+            # The offsets scale Q12 (the extractor's Q12 VECTOR build —
+            # the same *4096 law as the pool rows below).
+            rows.append({"kind": "bloodSplash", "step": step,
+                         "size": int(m.group(3)), "type": int(m.group(4)),
+                         "posMode": "npc0Offset",
+                         "dmsChara": "LITL",
+                         "emitterNpc": 0,
+                         "offQ12": [int(round(blood_pos_off.get("vx", 0.0) * 4096.0)),
+                                    int(round(blood_pos_off.get("vy", 0.0) * 4096.0)),
+                                    int(round(blood_pos_off.get("vz", 0.0) * 4096.0))],
+                         "winLoQ12": 0, "winHiQ12": 0,
+                         "repeat": ("interval" if blood_repeat_gate is not None
+                                    else "once"),
+                         "intervalQ12": (int(round(blood_repeat_gate * 4096.0))
+                                         if blood_repeat_gate is not None else 0),
+                         "cite": cite, "fn": fn})
+            continue
+        m = CALL_PATTERNS["bloodPool"].search(line)
+        if m and case is not None:
+            # W181: the POOL1 case-45 pool (D_800D94F4 == 1-guarded,
+            # map5_s02_2.c:781) is the SKIP-TAIL twin of the case-21 pool:
+            # the ONLY route to case 43+ is the fn's own pre-switch skip
+            # gate (Pad_ButtonClickedBind(skip) while the step is 3..40 ->
+            # SysWork_StateStepSet(0, 43), map5_s02_2.c:504-507 -- jumped
+            # BEFORE case 21's D_800D94F4 = 2 write, so case 44's own
+            # `if (!D_800D94F4)` sets 1 and the case-45 guard PASSES on
+            # every route that reaches it). The guard is therefore IMPLIED
+            # by reachability -- carried as a plain row (same args as
+            # case 21); the port's linear no-skip walk ends at case 42's
+            # SysWork_StateStepReset -> the default END (the #869 AQRM
+            # part-2 precedent), so the row never fires in the linear
+            # playback -- it documents the skip tail the embed serves.
+            rows.append({"kind": "bloodPool", "step": step,
+                         "x": float(m.group(1)), "y": float(m.group(2)),
+                         "z": float(m.group(3)),
+                         "radius": int(m.group(4), 0),
+                         "colorArg": int(m.group(5), 0),
+                         "growthArg": int(m.group(6), 0),
+                         "cite": cite, "fn": fn})
+            continue
+        m = CALL_PATTERNS["bloodClear"].search(line)
+        if m and case is not None:
+            rows.append({"kind": "bloodClear", "step": step, "filtered": 0,
+                         "cite": cite, "fn": fn})
+            continue
+        if CALL_PATTERNS["bloodClearFilteredHead"].search(line):
+            blood_clear_pending = (step, cite)
+            continue
+        if blood_clear_pending is not None:
+            if re.match(r"^\s*{\s*$", line):
+                continue          # the loop's own opening brace
+            if re.search(r"g_Particle_Buffer\[i\]\.field_A\s*==\s*1\s*\)",
+                         line):
+                rows.append({"kind": "bloodClear",
+                             "step": blood_clear_pending[0],
+                             "filtered": 1,
+                             "cite": blood_clear_pending[1], "fn": fn})
+                blood_clear_pending = None
+                continue
+            blood_clear_pending = None   # a different loop head -- drop
         # W148: THE timer_C6 WRITE — the SubCharacter fade factor the
         # chara draw consumes (WorldGfx_CharaDraw's `timer` arg, draw.c:
         # 1250-1295: the lighting dims to (1 - timer) * worldTintColor).
@@ -2494,9 +3736,9 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                         if npc in e[3]:
                             cl.append(e)
             best = None
-            for (clno, clop, clq, inner) in cl:
+            for (clno, clop, clq, inner, clreset, clnpc) in cl:
                 if clno >= lineno and (best is None or clno < best[0]):
-                    best = (clno, clop, clq, inner)
+                    best = (clno, clop, clq, inner, clreset, clnpc)
             if best is not None and best[0] <= lineno + 6:
                 if best[1] == ">":
                     row["capQ12"] = best[2]
@@ -2506,6 +3748,16 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                 # test block) attach their own limit to this row too
                 if best[3] and npc in best[3] and len(best[3]) > 1:
                     row["capShared"] = True
+                # W189: THE CAP-GATED STEP RESET — the engine's
+                # `SysWork_StateStepReset()` inside the cap block fires
+                # only on the TEST slot's crossing (HALLWAY: the test
+                # reads NPC0 alone, map7_s02_2.c:2197 — the sibling
+                # NPC1 row carries the shared CAP but not the RESET;
+                # the slots run equal values so the crossing tick is the
+                # same either way, but the flag keeps the walk's fire
+                # law keyed to the slot the ENGINE actually reads).
+                if best[4] and best[5] == npc:
+                    row["firesStepReset"] = 1
             rows.append(row)
             continue
         # W148: the clamp TEST line itself — a timerC6ClampSet inner row
@@ -2525,6 +3777,79 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                          "npc": int(m.group(1)), "op": "set",
                          "valueQ12": q12, "cite": cite, "fn": fn})
             continue
+        # W170 (lightIntensity audit): g_SysWork.lightIntensity =
+        # Q12(x) — see the CALL_PATTERNS entry. The write is the case
+        # body's own one-shot (the engine's switch runs it once per
+        # entry, game.h:506-514); the value is the q19_12 product the
+        # WorldEnv_Update multiply consumes verbatim (Q12_MULT is the
+        # (a*b)>>12 the port already runs on the same carrier).
+        m = CALL_PATTERNS["lightIntensity"].search(line)
+        if m and case is not None:
+            v = float(m.group(1))
+            rows.append({"kind": "lightIntensity", "step": step,
+                         "valueQ12": q12_of(v), "valueF": v,
+                         "cite": cite, "fn": fn})
+            continue
+        # W197-LIGHT (lightSets audit): the FIXED-POSE writes. The
+        # position + rotation halves accumulate into the case's partial
+        # (the Math_Vector3Set / SetSVectorFast[Sum] pair and the SQSU
+        # struct-write form all land in the same slots); the row is
+        # emitted at the sweep's end when the case's position half is
+        # complete. The engine runs the pair ONCE per entry
+        # (game.h:506-514) — the same one-shot law as lightIntensity.
+        if case is not None:
+            m = CALL_PATTERNS["lightSetPos"].search(line)
+            if m:
+                args = split_args(m.group(1))
+                vals = [lightset_arg(a, ls_shared_fields)
+                        for a in args[:3]]
+                if len(vals) == 3 and all(v is not None for v in vals):
+                    p = ls_partials.setdefault(
+                        case, {"pos": [None] * 3, "rot": [None] * 3,
+                               "posCite": cite, "rotCite": None})
+                    p["pos"] = vals
+                    p["posCite"] = cite
+                continue
+            m = CALL_PATTERNS["lightSetRot"].search(line)
+            if m:
+                args = split_args(m.group(1))
+                vals = [lightset_arg(a, ls_shared_fields)
+                        for a in args[:3]]
+                if len(vals) == 3 and all(v is not None for v in vals):
+                    p = ls_partials.setdefault(
+                        case, {"pos": [None] * 3, "rot": [None] * 3,
+                               "posCite": None, "rotCite": cite})
+                    p["rot"] = vals
+                    p["rotCite"] = cite
+                continue
+            m = CALL_PATTERNS["lightSetPosW"].search(line)
+            if m:
+                v = lightset_arg(m.group(2), ls_shared_fields)
+                if v is not None:
+                    p = ls_partials.setdefault(
+                        case, {"pos": [None] * 3, "rot": [None] * 3,
+                               "posCite": cite, "rotCite": None})
+                    p["pos"]["xyz".index(m.group(1))] = v
+                    p["posCite"] = p["posCite"] or cite
+                continue
+            m = CALL_PATTERNS["lightSetRotW"].search(line)
+            if m:
+                v = lightset_arg(m.group(2), ls_shared_fields)
+                if v is not None:
+                    p = ls_partials.setdefault(
+                        case, {"pos": [None] * 3, "rot": [None] * 3,
+                               "posCite": None, "rotCite": cite})
+                    p["rot"]["xyz".index(m.group(1))] = v
+                    p["rotCite"] = p["rotCite"] or cite
+                continue
+            # W197-LIGHT: the orbit angle-state writes (one-shot rows —
+            # the AMUSE1/PARK-death case-0 resets and the case-21 rate)
+            m = CALL_PATTERNS["lightOrbitParam"].search(line)
+            if m:
+                rows.append({"kind": "lightOrbitParam", "step": step,
+                             "var": m.group(1), "value": int(m.group(2), 0),
+                             "cite": cite, "fn": fn})
+                continue
         # W127/F8: Event_CharaAnimPlayToEnd(&chara, animState) — the
         # SetState + await-End sub-machine (events_util.c:715-731).
         m = CALL_PATTERNS["playtoend"].search(line)
@@ -2600,6 +3925,46 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
             if guard is not None:
                 row["guard"] = guard
             rows.append(row)
+            continue
+        # W201: the BARE-INT twin (`g_Cutscene_Timer = 0;` — UFO3 case 3
+        # map5_s01.c:857, HSPTL3 case 0 map3_s04_2.c:304) — the same
+        # timerSet row the Q12 form compiles to (the raw integer IS the
+        # q19_12: 0 == Q12(0.0f), the value the four sibling UFO drivers
+        # carry), under the SAME guard law (both corpus sites are
+        # unguarded case bodies; the class law stays the Q12 form's own).
+        m = CALL_PATTERNS["timerSetBare"].search(line)
+        if m and case is not None and (
+                guard is None or chain_mode or
+                (guard is not None and ("Savegame_EventFlagGet" in guard or
+                                         "Sd_AudioStreamingCheck" in guard))):
+            var, lit = m.group(1), m.group(2)
+            q = int(lit)     # the raw q19_12 (no TO_FIXED scale)
+            row = {"kind": "timerSet", "step": step, "var": var,
+                   "valueQ12": q, "valueF": q / 4096.0,
+                   "raw": lit, "cite": cite, "fn": fn}
+            if guard is not None:
+                row["guard"] = guard
+            rows.append(row)
+            continue
+        # W187: THE ANIM-TIME TIMER WRITE — KITCHEN1's own clock
+        # (PLAYER_CHARA().model.anim.time - Q12(Player_AnimGetSomething()),
+        # map7_s02_2.c:1489). activeGate: the case-4 form's own
+        # `if (PLAYER_CHARA().model.anim.status & 1)` guard (:1487).
+        m = CALL_PATTERNS["animTimer"].search(line)
+        if m and case is not None:
+            row = {"kind": "animTimer", "step": step, "var": m.group(1),
+                   "activeGate": 1 if (guard is not None and
+                                       "anim.status & 1" in guard) else 0,
+                   "cite": cite, "fn": fn}
+            rows.append(row)
+            continue
+        # W187: the cap-clamp twin (inside the animTimer cap-if)
+        m = CALL_PATTERNS["animTimerClamp"].search(line)
+        if (m and case is not None and guard is not None and
+                "g_Cutscene_Timer >" in guard):
+            rows.append({"kind": "animTimerClamp", "step": step,
+                         "capQ12": q12_of(float(m.group(2).rstrip("f"))),
+                         "cite": cite, "fn": fn})
             continue
         # W135-A2 (A5 D5): THE SCRIPTED CAMERA ROWS — the wrappers
         # (events_util.c:582-713), the direct vcUser* forms, the bone
@@ -2716,6 +4081,17 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                     "cite": ("src/maps/map7_s03/map7_s03_3.c:8055-8068 "
                              "(func_800E9260 cases 4/5 — func_800E94C0 "
                              "-> load -> func_800E94F4)")}
+            # W189: the branch law — LAST4 case 27 loads EndingCybil
+            # under the 449-TRUE branch and EndingKaufmann under the
+            # else (map7_s03_3.c:6795-6805); the master func_800E4714's
+            # case-0 Alessa/EndingDahlia pair sits under the NEGATED
+            # !449 (:5851-5852). The raw guard rides the row; the
+            # compiled/embed class law (guard_class) decides the
+            # headless firing: the TRUE branch suppresses (class 1),
+            # the negated/else forms fire (class 2) — the unguarded
+            # sites keep firing unconditionally.
+            if guard:
+                row["guard"] = guard
             rows.append(row)
             continue
         m = CALL_PATTERNS["slotSpawn9444"].search(line)
@@ -2729,27 +4105,41 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                                   "model.charaId + AnimFlag_Visible)")}
             if slot < 0:
                 row["slotRaw"] = m.group(2)
+            # W189: the branch law — LAST4 case 33's EndingCybil
+            # slotSpawn sits inside the 449-TRUE branch (map7_s03_3.c:
+            # 6835-6841); the flags-FALSE route jumps 33 -> 38 and
+            # NEVER spawns her (the phantom-Cybil class). The raw
+            # guard rides the row; the class law suppresses the TRUE
+            # branch in the headless flags-FALSE default.
+            if guard:
+                row["guard"] = guard
             rows.append(row)
             continue
         m = CALL_PATTERNS["anmSwap94C0"].search(line)
         if m:
-            rows.append({"kind": "anmSwap", "step": step,
-                         "targetFiles": ov.anm_last_files(),
-                         "cite": cite, "fn": fn,
-                         "helperCite": ("src/maps/map7_s03/map7_s03_3.c:"
-                                        "8102-8120 (func_800E94C0 — the "
-                                        "CHARA_FILE_INFOS animFileIdx "
-                                        "rewrite to the *_LAST files)")})
+            row = {"kind": "anmSwap", "step": step,
+                   "targetFiles": ov.anm_last_files(),
+                   "cite": cite, "fn": fn,
+                   "helperCite": ("src/maps/map7_s03/map7_s03_3.c:"
+                                  "8102-8120 (func_800E94C0 — the "
+                                  "CHARA_FILE_INFOS animFileIdx "
+                                  "rewrite to the *_LAST files)")}
+            if guard:
+                row["guard"] = guard
+            rows.append(row)
             continue
         m = CALL_PATTERNS["anmRestore94F4"].search(line)
         if m:
-            rows.append({"kind": "anmRestore", "step": step,
-                         "targetFiles": ov.anm_base_files(),
-                         "cite": cite, "fn": fn,
-                         "helperCite": ("src/maps/map7_s03/map7_s03_3.c:"
-                                        "8122-8140 (func_800E94F4 — the "
-                                        "animFileIdx restore to the base "
-                                        "files)")})
+            row = {"kind": "anmRestore", "step": step,
+                   "targetFiles": ov.anm_base_files(),
+                   "cite": cite, "fn": fn,
+                   "helperCite": ("src/maps/map7_s03/map7_s03_3.c:"
+                                  "8122-8140 (func_800E94F4 — the "
+                                  "animFileIdx restore to the base "
+                                  "files)")}
+            if guard:
+                row["guard"] = guard
+            rows.append(row)
             continue
         m = CALL_PATTERNS["slotDespawn9490"].search(line)
         if m:
@@ -2761,12 +4151,254 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
                                   "Chara_None)")}
             if slot < 0:
                 row["slotRaw"] = m.group(1)
+            if guard:
+                row["guard"] = guard
             rows.append(row)
             continue
         # W134-A7: the DMS file load site (the container the sampler
         # reads — A1 §1.11's buffer map; the AMUSE2->AMUSE2B swap at
         # map6_s04_2.c:3018, the ending family's LAST3/LAST4/LAST5/
         # ENDAA/ENDBA/ENDAB/ENDBB/ENDC loads).
+        # W171: THE LENS-FLARE INHIBIT PAIR -- see the CALL_PATTERNS
+        # entry. set = 1 for Disable, 0 for Enable (the engine's boolean,
+        # not a value); the write is the case body's own one-shot.
+        m = CALL_PATTERNS["lensFlare"].search(line)
+        if m and case is not None:
+            rows.append({"kind": "lensFlare", "step": step,
+                         "set": 1 if m.group(1) == "Disable" else 0,
+                         "cite": cite, "fn": fn})
+            continue
+        # W172: THE INSTANT ENV-PRESET SWITCH -- see the CALL_PATTERNS
+        # entry. Both indices are literals at every corpus site.
+        m = CALL_PATTERNS["worldEnvPair"].search(line)
+        if m and case is not None:
+            rows.append({"kind": "worldEnvPair", "step": step,
+                         "idx0": int(m.group(1)),
+                         "idx1": int(m.group(2)),
+                         "cite": cite, "fn": fn})
+            continue
+        # W179: THE CHARA-MODEL TRANSPARENCY TOGGLE — see the
+        # CALL_PATTERNS entry. set = 1 for true (the whole model goes
+        # semi-transparent: every prim AB + every CLUT entry STP-set),
+        # 0 for false (back to fully opaque). The blend RATIO rides the
+        # CHARA_FILE_INFOS materialBlendMode (the charaGLB's own
+        # sh1xBlendMode extra), except the one MaterialSet row below.
+        m = CALL_PATTERNS["charaTransparent"].search(line)
+        if m and case is not None:
+            rows.append({"kind": "charaTransparent", "step": step,
+                         "chara": m.group(1),
+                         "set": 1 if m.group(2) == "true" else 0,
+                         "cite": cite, "fn": fn})
+            continue
+        # W179: THE ONE MATERIAL ABR SWITCH (the game's only
+        # MaterialSet call site — LAST4 case 19, right after its own
+        # TransparentSet(true) row).
+        m = CALL_PATTERNS["charaMaterialSet"].search(line)
+        if m and case is not None:
+            rows.append({"kind": "charaMaterialSet", "step": step,
+                         "chara": m.group(1),
+                         "blendMode": int(m.group(2)),
+                         "cite": cite, "fn": fn})
+            continue
+        # W179 (AQRM fire audit): the fire config's OWN mode write -- the
+        # field-by-field block's field_1 (the mode the emitter start then
+        # boots: 0 sustain / 1 ramp-up / 2 kill / 3 burn-down, the
+        # env_effects.c:428-473 state machine). Recorded per-case so the
+        # fireStart row carries the engine's OWN mode, never a table
+        # guess; popped when the same case's emitter start fires.
+        m = CALL_PATTERNS["fireCfgMode"].search(line)
+        if m and case is not None:
+            fire_mode_by_case[case] = int(m.group(1), 0)
+            continue
+        # W179: the emitter start -- the case body's own one-shot lit
+        # (the whole config block, map4_s01_2.c:828-843, precedes it in
+        # the SAME case). cfg = the overlay's fire config family (the
+        # port's verbatim kFireCfg table ID); mode = the case's own
+        # field_1 write (3 at the AQRM case-0 site).
+        m = CALL_PATTERNS["fireStart"].search(line)
+        if m and case is not None:
+            rows.append({"kind": "fireStart", "step": step,
+                         "cfg": FIRE_CFG_BY_OVERLAY.get(ov.key, ov.key),
+                         "mode": fire_mode_by_case.pop(case, 0),
+                         "cite": cite, "fn": fn})
+            continue
+        # W179: the all-slot kill loop -- the BACKWARD ARRAY_SIZE head
+        # arms here, the unconditional body line two lines down emits
+        # (the FILTERED forward clears of the smoke/water families never
+        # match the head form, and the pending is dropped on any other
+        # statement).
+        if CALL_PATTERNS["fireKillHead"].search(line):
+            fire_kill_pending = (step, cite)
+            continue
+        if fire_kill_pending is not None:
+            if re.match(r"^\s*{\s*$", line):
+                continue          # the loop's own opening brace
+            if re.search(r"g_Particle_Buffer\[i\]\.field_A\s*=\s*0\s*;",
+                         line):
+                rows.append({"kind": "fireKill",
+                             "step": fire_kill_pending[0],
+                             "cite": fire_kill_pending[1],
+                             "fn": fn})
+                fire_kill_pending = None
+                continue
+            fire_kill_pending = None   # a different loop head -- drop
+        # W197 (vfxwire): the smoke stage call -- func_800E7944(N), the
+        # AMUSE1 parasite-smoke family's own driver fn. The follow target
+        # switches on the stage (the D_800EBB7C write inside the fn), so
+        # the source-order state above carries it into the stage-2 rows;
+        # stage 3 (the kill) claims no target. repeat: stage 2 = per-tick
+        # (the case-7/9 timer-advance bodies re-run every tick the step
+        # holds -- Event_CutsceneTimerAdvance + the call + break,
+        # map6_s04_2.c:2519-2522/:2531-2535); 0/1/3 = the step-entry
+        # one-shot (those case bodies increment the same tick).
+        m = CALL_PATTERNS["smokeStage"].search(line)
+        if m and case is not None:
+            stage = int(m.group(1))
+            if stage == 0:
+                smoke_follow = ["MSB", (0, -656, -336)]
+            elif stage == 1:
+                # the engine's ICU anchor is SVECTOR(0, 0xFFF2, 20) Q8
+                # (map6_s04_2.c:4000) — 0xFFF2 as s16 = -14, and the
+                # Q12 carry is the Q8 bone-local product * 16: the Y is
+                # -224, NOT +224 (the W205 audit's sign-flip fix; the
+                # MSB row's own -0x29 = -41 -> -656 is the same law).
+                smoke_follow = ["ICU", (0, -224, 320)]
+            rows.append({"kind": "smokeStage", "step": step,
+                         "stage": stage,
+                         "dmsChara": "" if stage == 3 else smoke_follow[0],
+                         "offQ12": [0, 0, 0] if stage == 3 else
+                                    list(smoke_follow[1]),
+                         "repeat": "tick" if stage == 2 else "entry",
+                         "cite": cite, "fn": fn})
+            continue
+
+        # W207 (ENDSNOW): THE CUTSCENE WEATHER WIRES -- see the
+        # CALL_PATTERNS["weatherEnvSet"] entry for the full call-site law.
+        # Two site classes: (a) IN-SWITCH (case is not None -- RSU's case
+        # 0/10/default: the literal-arg3-0 re-init forms, one-shot at the
+        # case entry, the case bodies increment the same tick); (b)
+        # PRE-SWITCH under a steps[0] == N / >= N guard (the ENDAA/ENDBA
+        # pair, case is None -- the guard's step resolves the row so the
+        # per-DMS dsteps filter keeps it for the DMS whose range owns the
+        # step: ENDAA's 31, ENDBA's 8). The >= arm's arg3 `steps[0] != N`
+        # is the per-tick window form (repeat tick, fires every tick from
+        # the gate step with arg3 = step != N).
+        m = CALL_PATTERNS["weatherEnvSet"].search(line)
+        if m:
+            if case is not None:
+                wstep = step
+            else:
+                gm = re.search(r"g_SysWork\.sysStateSteps\[0\]\s*==\s*(\d+)",
+                               guard or "")
+                if not gm:
+                    raise ValueError(
+                        "[W207] Particle_EnvironmentSet outside the switch "
+                        "with no step equality in guard %r at %s:%d"
+                        % (guard, fname, lineno))
+                wstep = int(gm.group(1))
+            rows.append({"kind": "weather", "form": "envSet",
+                         "step": wstep,
+                         "arg0": int(m.group(1)), "arg1": int(m.group(2)),
+                         "repeat": "entry", "cite": cite, "fn": fn})
+            continue
+        m = CALL_PATTERNS["weatherSysUpdate"].search(line)
+        if m:
+            arg3 = m.group(1).strip()
+            if arg3 == "0":
+                if case is None:
+                    raise ValueError(
+                        "[W207] WeatherParticle_SystemUpdate(0) outside the "
+                        "switch at %s:%d (not in the corpus law)"
+                        % (fname, lineno))
+                rows.append({"kind": "weather", "form": "sysUpdate",
+                             "step": step, "arg3": 0,
+                             "repeat": "entry", "cite": cite, "fn": fn})
+                continue
+            gm = re.match(
+                r"g_SysWork\.sysStateSteps\[0\]\s*!=\s*(\d+)$", arg3)
+            if not gm:
+                raise ValueError(
+                    "[W207] WeatherParticle_SystemUpdate arg3 form %r not "
+                    "in the corpus law (0 / steps[0] != N) at %s:%d"
+                    % (arg3, fname, lineno))
+            gate = int(gm.group(1))
+            # the >= window guard must name the SAME step the arg3 tests
+            gg = re.search(r"g_SysWork\.sysStateSteps\[0\]\s*>=\s*(\d+)",
+                           guard or "")
+            if case is not None or gg is None or int(gg.group(1)) != gate:
+                raise ValueError(
+                    "[W207] the per-tick SystemUpdate window at %s:%d is "
+                    "not the pre-switch `>= %d` form (case %r, guard %r)"
+                    % (fname, lineno, gate, case, guard))
+            rows.append({"kind": "weather", "form": "sysUpdate",
+                         "step": gate, "stepGe": gate, "arg3ne": 1,
+                         "repeat": "tick", "cite": cite, "fn": fn})
+            continue
+        m = CALL_PATTERNS["weatherTarget"].search(line)
+        if m:
+            if case is None:
+                raise ValueError(
+                    "[W207] sharedFunc_800D0B18_0_s00 outside the switch at "
+                    "%s:%d (not in the corpus law)" % (fname, lineno))
+            rows.append({"kind": "weather", "form": "target",
+                         "step": step, "arg0": int(m.group(1)),
+                         "repeat": "entry", "cite": cite, "fn": fn})
+            continue
+
+        # W199 (the UFO spawn audit): the per-frame saucer spawn — see
+        # the CALL_PATTERNS entry for the full law. The in-switch sites
+        # (UFO1-3's single calls, UFO4's 5-ring + i==0 beam at step 8,
+        # UFO5's 15-loops at steps 6/8/9) attribute to their case; the
+        # POST-SWITCH tail (UFO5 :578-592) rides the equality fan-out
+        # (the W180 range variant's sibling: the guard's
+        # `steps[0] == 10 || == 12 || == 13` -> one row per step, with
+        # the per-saucer skip gate carried as the row's guard text).
+        m = CALL_PATTERNS["ufoSpawn"].search(line)
+        if m:
+            arg3 = m.group(4).strip()
+            if arg3 == "0":
+                flags = 0
+            elif arg3 == "1":
+                flags = 1
+            elif arg3 == "i == 0":
+                flags = 2     # the step-8 close-up: ONLY saucer 0 beams
+            else:
+                raise ValueError(
+                    "[W199] Particle_UfoSpawn arg3 form %r not in the "
+                    "corpus law (0 / 1 / i == 0) at %s:%d"
+                    % (arg3, fname, lineno))
+            # the enclosing loop (the emitter count); the single sites
+            # (no loop in scope) are the one-saucer drivers UFO1/2/3
+            n = 1
+            for h, e, cnt, _sym in ufo_loop_scopes:
+                if h <= lineno <= e and cnt > 0:
+                    n = cnt
+            steps_out = [step]
+            is_tail = 0
+            if step == -2:
+                # the post-switch tail: the guard's step equalities
+                gs = guard or ""
+                eqs = sorted({int(x) for x in re.findall(
+                    r"sysStateSteps\[0\]\s*==\s*(\d+)", gs)})
+                if not eqs:
+                    print("[W199] post-switch ufo spawn at %s:%d with "
+                          "no step equality in guard %r — skipped"
+                          % (fname, lineno, gs))
+                    continue
+                steps_out = eqs
+                is_tail = 1
+            for st in steps_out:
+                row = {"kind": "ufoSpawn", "step": st,
+                       "emitters": n,
+                       "sizeQ12": q12_of(float(m.group(2))),
+                       "jitterQ12": q12_of(float(m.group(3))),
+                       "flags": flags,
+                       "cite": cite, "fn": fn}
+                if is_tail:
+                    row["guard"] = guard
+                    row["tail"] = 1
+                rows.append(row)
+            continue
         m = CALL_PATTERNS["dmsLoad"].search(line)
         if m:
             rows.append({"kind": "dmsLoad", "step": step,
@@ -2799,9 +4431,22 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
         # dispatchers' bodies).
         m = re.search(r"\bSavegame_EventFlag(Set|Clear)\(\s*(\w+)\s*\)", line)
         if m:
-            rows.append({"kind": "flagWrite", "step": step,
-                         "op": m.group(1).lower(), "flag": m.group(2),
-                         "guard": guard, "cite": cite, "fn": fn})
+            row = {"kind": "flagWrite", "step": step,
+                   "op": m.group(1).lower(), "flag": m.group(2),
+                   "guard": guard, "cite": cite, "fn": fn}
+            # W201: the STEP-EXIT TAIL — `Event_WaitTimer(...); if (steps
+            # [0] != N) { Set(flag); }` (UFO5 case 9's EventFlag_412,
+            # map6_s02_2.c:501-506; PARK fn2 case 7's EventFlag_463 behind
+            # the msg-41 completion gate, map6_s04_2.c:2370-2378). The hold
+            # call ITSELF advances the step on its expiry/completion tick
+            # (Event_WaitTimer events_util.c:88-95, Event_DisplayMapMsg
+            # events_util.c:185-198), so the `!= N` test is TRUE exactly
+            # there and the write rides the tick the step is LEFT — the
+            # same at_exit law the setstate/sfx/stepReset rows ride (the
+            # walk's k_semCExits kind-3 fire, never the step's entry).
+            if at_exit(guard, case, enums):
+                row["atExit"] = True
+            rows.append(row)
             continue
         # W134-A7: the OUTER-machine flow write (D_800F4805++ / = N /
         # += N) — the ending dispatch's own state transition; the chain
@@ -2864,6 +4509,35 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
         if paired is not None:
             r["autoAdvance"] = True
             rows.remove(paired)
+    # W180 (C1-F2): the split-statement pairing pass — the split row
+    # OWNS both halves of the engine's construct, so the rows the OTHER
+    # patterns emitted from the same statements must go:
+    #   (a) the gate form's trailing top-level write `g_Cutscene_Timer
+    #       = Q12(from)` (CHRC case 19 :353 = 142, case 22 :390 = 166)
+    #       — the timerSet row would write the floor at step entry AND
+    #       the timer row's own clamp-up would then advance on the SAME
+    #       tick, one tick ahead of the engine (the clamp-up tick does
+    #       NOT advance, Event_CutsceneTimerAdvance.h:21-24);
+    #   (b) the guarded SysWork_StateStepIncrement(0) inside the cap-if
+    #       — the stepInc marker would fire the walk's immediate
+    #       fall-through; the row's autoAdvance owns the advance at the
+    #       strict-> cap tick (the same law the handMin pass applies).
+    for r in list(rows):
+        if r["kind"] != "timer" or not r.get("splitForm"):
+            continue
+        for x in list(rows):
+            if x is r:
+                continue
+            if r["fromQ12"] > 0 and x["kind"] == "timerSet" and \
+                    x["step"] == r["step"] and \
+                    x.get("valueQ12") == r["fromQ12"]:
+                rows.remove(x)          # (a) the floor write
+            elif x["kind"] == "stepInc" and x["step"] == r["step"] and \
+                    r["autoAdvance"] and x.get("guard"):
+                mg = re.search(r"g_Cutscene_Timer\s*>\s*Q12\(([\d.]+)f?\)",
+                               x["guard"])
+                if mg and abs(float(mg.group(1)) - r["capF"]) < 1e-9:
+                    rows.remove(x)      # (b) the guarded increment
     # W166: the audio-gate class pass — THE ENGINE'S EXACT COMPARE, three
     # classes (the corpus census: `== None` x9 + `!= None` x9 — both forms
     # advance when the drive idles == None; `== XaPlaying` x4 — the wait-
@@ -2891,6 +4565,33 @@ def sweep_driver(ov, fname, fn, enums, sfx_enum, state_res=None,
             r["class"] = "playing"
         else:
             r["class"] = "notXaPlaying"
+    # W201 (hum): the saucer-hum family — the strict-composite scan of
+    # the five Channeling-Stone drivers' Sd_SfxAttributesUpdate envelope
+    # (the key-on pair + both branches + the wobble form + the key-off).
+    # A deviation is a LOUD skip (never an unverified row).
+    hum = sweep_hum_loop(body, fname, fn)
+    if hum is not None:
+        hum["cite"] = hum["sites"][0]
+        hum["fn"] = fn
+        rows.append(hum)
+    # W197-LIGHT (lightSets audit): the emission — one lightSet row per
+    # case whose POSITION half completed (the rotation half rides along;
+    # hasRot marks it — every corpus site writes both halves). A partial
+    # whose position half did not resolve (a non-literal arg) is the
+    # honest loud gap: no row, never a guess.
+    for case in sorted(ls_partials):
+        p = ls_partials[case]
+        if any(v is None for v in p["pos"]):
+            continue
+        has_rot = all(v is not None for v in p["rot"])
+        rows.append({"kind": "lightSet",
+                     "step": step_label(case),
+                     "posQ12": list(p["pos"]),
+                     "rotQ12": list(p["rot"]) if has_rot else [0, 0, 0],
+                     "hasRot": 1 if has_rot else 0,
+                     "cite": p["posCite"] or p["rotCite"], "fn": fn})
+    if orbit_row is not None:
+        rows.append(orbit_row)
     return rows, resets, None
 
 
@@ -3024,7 +4725,10 @@ def parse_map_event_funcs(ov):
 def parse_map_events(ov):
     """map_events.c's s_EventData MAP_EVENTS[] rows ->
     [{field dict + cite}] (the requiredFlag/completeFlag/triggerType/
-    eventParam ground truth — A6 §4.0's [7] row is the finale master's)."""
+    eventParam ground truth — A6 §4.0's [7] row is the finale master's).
+    W183 (the E-split surface): activationType + mapPointIdx extracted
+    too — the Sh1SemCEventArm compiled family's identity fields (the
+    s_EventData @4 activationType:4 | @5 mapPointIdx u8, map.h:379-395)."""
     if getattr(ov, "_map_events", None) is not None:
         return ov._map_events
     out = []
@@ -3041,13 +4745,16 @@ def parse_map_events(ov):
                 row = {"cite": "src/maps/%s/map_events.c:%d" %
                                   (ov.key.lower(), first_line)}
                 for fld in ("requiredFlag", "completeFlag", "triggerType",
-                            "sysState", "transitionFlags"):
+                            "sysState", "transitionFlags", "activationType"):
                     fm = re.search(r"\.%s\s*=\s*([\w.]+)" % fld, body)
                     if fm:
                         row[fld] = fm.group(1)
                 pm = re.search(r"\.eventParam\s*=\s*(\d+)", body)
                 if pm:
                     row["eventParam"] = int(pm.group(1))
+                mpi = re.search(r"\.mapPointIdx\s*=\s*(\d+)", body)
+                if mpi:
+                    row["mapPointIdx"] = int(mpi.group(1))
                 out.append(row)
     ov._map_events = out
     return out
@@ -3105,7 +4812,8 @@ def pair_flag_branches(rows, pair_field):
     return branches
 
 
-def build_chain(ov, fname, chain_fns, sub_drivers, enums, sfx_enum):
+def build_chain(ov, fname, chain_fns, sub_drivers, enums, sfx_enum,
+                vib_enum=None):
     """the overlay's D_800F4805 ending-dispatch graph — the A1 appendix
     + A6 §4.1 master chain, swept verbatim from the decomp.
 
@@ -3120,7 +4828,7 @@ def build_chain(ov, fname, chain_fns, sub_drivers, enums, sfx_enum):
     machines = []
     for fn, first_line in chain_fns:
         rows, _res, err = sweep_driver(
-            ov, fname, fn, enums, sfx_enum,
+            ov, fname, fn, enums, sfx_enum, vib_enum,
             state_res=(OUTER_STATE_EXPR,), sub_driver_fns=sub_drivers,
             chain_mode=True)
         if rows is None:
@@ -3145,8 +4853,21 @@ def build_chain(ov, fname, chain_fns, sub_drivers, enums, sfx_enum):
     calls, branches, loadBranches = [], [], []
     dmsLoads, spawns2, timerSets, flagWrites = [], [], [], []
     fades, crossfades, stepSets, skips = [], [], [], []
+    # W171: the chain machines' own flare-inhibit rows (func_800E3390
+    # case 0 disables at map7_s03_3.c:5275 -- the finale's boot Disable)
+    lensFlares = []
+    # W172: the chain machines' own env-preset rows (func_800E3390
+    # case 0 sets (18,18) at map7_s03_3.c:5274 -- the finale's boot env)
+    worldEnvPairs = []
     newSongs, rumbles = [], []          # W135-A6: the chain's own Bgm/
                                          # vibration rows
+    bloodClears = []                   # W183: the chain machines' own
+                                         # blood boot-clears (the ending
+                                         # dispatchers' func_8005E70C)
+    # W170 (lightIntensity audit): the chain machines' own world-light
+    # multiplier writes (the ending family's func_800E514C rows — the
+    # LAST/END drivers, map7_s03_3.c:6134..6545)
+    lightIntensities = []
     machineSets = []
     dmsIndexWrites = []
     for m in machines:
@@ -3168,6 +4889,9 @@ def build_chain(ov, fname, chain_fns, sub_drivers, enums, sfx_enum):
             elif k in ("modelLoad", "slotSpawn", "anmSwap", "anmRestore",
                        "slotDespawn"):
                 spawns2.append(r2)
+            elif k == "lensFlare":
+                lensFlares.append({x: r2.get(x) for x in
+                                   ("machine", "fn", "step", "set", "cite")})
             elif k == "timerSet":
                 timerSets.append({x: r2.get(x) for x in
                                   ("machine", "fn", "step", "var",
@@ -3187,6 +4911,10 @@ def build_chain(ov, fname, chain_fns, sub_drivers, enums, sfx_enum):
                 crossfades.append({x: r2.get(x) for x in
                                    ("machine", "fn", "step", "bgm",
                                     "cite")})
+            elif k == "lightIntensity":
+                lightIntensities.append({x: r2.get(x) for x in
+                                         ("machine", "fn", "step",
+                                          "valueQ12", "valueF", "cite")})
             elif k == "bgmNewSong":
                 newSongs.append({x: r2.get(x) for x in
                                  ("machine", "fn", "step", "bgm",
@@ -3222,6 +4950,16 @@ def build_chain(ov, fname, chain_fns, sub_drivers, enums, sfx_enum):
                 # steps[0] != 0 gate is the sysStateSteps read — kept as
                 # the guard, not a timer row class of its own)
                 pass
+            elif k == "bloodClear":
+                # W183: the chain-mode bloodClear rows — the ending-chain
+                # dispatchers' boot clears (func_800E3B6C case 0 at
+                # map7_s03_3.c:5546, func_800E3D18 case 0 at :5608) were
+                # EXTRACTED by the sweep (:3070) then silently DROPPED
+                # here (no branch) — the corpus blood data was
+                # incomplete over its own swept machines.
+                bloodClears.append({x: r2.get(x) for x in
+                                    ("machine", "fn", "step", "filtered",
+                                     "guard", "cite")})
         # the skip guard (the pre-switch Pad block — the machine's own
         # `D_800F4805 = 5` write under Pad_ButtonClickedBind, the
         # A6-E2 skip law)
@@ -3284,12 +5022,20 @@ def build_chain(ov, fname, chain_fns, sub_drivers, enums, sfx_enum):
         chain["timerSets"] = timerSets
     if flagWrites:
         chain["flagWrites"] = flagWrites
+    if lightIntensities:
+        chain["lightIntensities"] = lightIntensities
     if fades:
         chain["fades"] = fades
     if crossfades:
         chain["crossfades"] = crossfades
+    if lensFlares:
+        chain["lensFlares"] = lensFlares
+    if worldEnvPairs:
+        chain["worldEnvPairs"] = worldEnvPairs
     if newSongs:
         chain["newSongs"] = newSongs
+    if bloodClears:
+        chain["bloodClears"] = bloodClears
     if rumbles:
         chain["rumbles"] = rumbles
     if stepSets:
@@ -3319,9 +5065,16 @@ def main():
 
     table = json.load(open(CUT_TABLE))
     sfx_enum = load_sfx_enum(args.decomp)
+    vib_enum = load_vib_enum(args.decomp)
     file_enums = {}                     # fname -> {NAME: int}
     overlays = {}
     drivers = {}   # dms base -> {overlays, fns[(key,file,fn,driverSteps)]}
+    # W181 (the S3/BGM family remainder): the rows' eventChain evidence
+    # (the DETERMINISTIC event-scanner chains — the UFO ending's fn0 ->
+    # fn1 -> fn2 back-to-back sequence, the savegame-flag hand-offs the
+    # engine's MAP_EVENTS scan fires on the very next gameplay tick).
+    # dms base -> the row's eventChain object.
+    event_chains = {}
     overlay_files = {}   # W134-A7: overlay key -> [corpus fnames]
     errors = []
     for key, rows in table["overlays"].items():
@@ -3362,6 +5115,10 @@ def main():
                 # driverSteps splits the fn's graph per DMS; the rows at
                 # cases OUTSIDE this DMS's ranges are the OTHER file's.
                 d["fns"].append((key, fname, fn, row.get("driverSteps")))
+                # W181: the event-chain evidence rides the base (the
+                # fnGroups' dispatch classifier reads it below)
+                if row.get("eventChain") and base not in event_chains:
+                    event_chains[base] = row["eventChain"]
                 overlays[key].scan_inline_arrays(fname)
                 # W134-A7: the per-overlay corpus file set (the dispatch
                 # caller search + the chain-machine census)
@@ -3383,7 +5140,8 @@ def main():
             if not chain_fns:
                 continue
             chain = build_chain(ov, fname, chain_fns, sub_drivers,
-                                file_enums.get(fname, {}), sfx_enum)
+                                file_enums.get(fname, {}), sfx_enum,
+                                vib_enum)
             if chain:
                 chains[key] = chain
 
@@ -3404,14 +5162,53 @@ def main():
                                drivers[base]["fns"]],
                  "msgs": [], "sfxCalls": [], "charaStates": [],
                  "spawns": [], "waits": [], "arrays": {}, "texts": {},
-                 "timerSteps": [], "stepInc": [], "fades": [],
+                 "timerSteps": [], "animTimers": [], "stepInc": [],
+                 "fades": [],
                  "crossfades": [], "stepReset": [], "gaps": [],
                  # W152: the per-case control-flow verdict (the engine's
                  # break/fall-through law — see compute_case_falls)
                  "falls": [],
+                 # W171: the LensFlare_LensFlareDisable/Enable rows (the
+                 # flare + water-shimmer inhibit boolean)
+                 "lensFlares": [],
+                 # W172: the WorldEnv_PresetsSet(idx0, idx1) rows (the
+                 # instant world-env pair swap)
+                 "worldEnvPairs": [],
+                 # W179: the WorldGfx_CharaModelTransparentSet /
+                 # CharaModelMaterialSet rows (the whole-model
+                 # semi-transparency toggle + the one ABR switch)
+                 "charaTransparents": [],
+                 "charaMaterialSets": [],
+                 # W179 (AQRM fire audit): the cutscene fire lit/kill rows
+                 # (the emitter start + the all-slot clear)
+                 "fireStarts": [], "fireKills": [],
+                 # W197 (vfxwire): the cutscene smoke stage rows (the
+                 # func_800E7944 family -- AMUSE1's parasite smoke)
+                 "smokeStages": [],
+                 # W207 (ENDSNOW): the cutscene weather rows (the END
+                 # family's EnvironmentSet/SystemUpdate pair + RSU's own
+                 # D0B18 cross-fade)
+                 "weathers": [],
+                 # W181 (S6): the cutscene blood rows (the splash/pool/
+                 # clear of the func_8005F6B0/func_800625F4/func_8005E70C
+                 # family)
+                 "bloodSplashes": [], "bloodPools": [], "bloodClears": [],
+                 # W199 (the UFO spawn audit): the five Channeling-Stone
+                 # drivers' per-frame saucer spawn rows (the per-step
+                 # sizes/jitter/arg3 form + the emitter count; the
+                 # UFO5 post-switch tail rows carry the skip gate)
+                 "ufoSpawns": [],
+                 # W201 (hum): the five Channeling-Stone drivers' looping
+                 # Sfx_Unk1467 saucer-hum rows (the per-tick
+                 # Sd_SfxAttributesUpdate envelope + wobble + the
+                 # key-off verdict; ONE row per driver fn)
+                 "humLoops": [],
                  # W135-A6: the ending family's second Bgm row class +
                  # the pad-vibration rows
-                 "newSongs": [], "rumbles": [],
+                 "newSongs": [], "rumbles": [], "vibPlays": [],
+                 # W181 (S3/BGM): the sticky map-header Bgm_SongChange
+                 # rows (the post-cutscene map keeps the target)
+                 "songChanges": [],
                  "stepSet": [], "audioGates": [],
                  "dmsReads": [], "charaClears": [], "awaitAnims": [],
                  # W155: the Model_AnimFlagsSet/Clear AnimFlag_Visible
@@ -3421,6 +5218,16 @@ def main():
                  # W155: the Sfx_WithFlagsPlay positional rows (sfx.c:151-204)
                  "sfxPoses": [],
                  "timerSets": [], "fnGroups": [],
+                # W170 (lightIntensity audit): the case bodies' own
+                # g_SysWork.lightIntensity = Q12(x) writes — the WORLD
+                # LIGHT multiplier (effects.c:476-478)
+                "lightIntensities": [],
+                # W197-LIGHT (lightSets audit): the case bodies' FIXED
+                # light-pose writes (Math_Vector3Set/SetSVectorFast pairs
+                # + the SQSU struct form), the AMUSE1 finale ORBIT's
+                # angle-state writes and its one orbit-pose row
+                "lightSets": [], "lightOrbitParams": [],
+                "lightOrbits": [],
                  # W148: the per-tick SubCharacter fade factor rows
                  # (timer_C6 — the WorldGfx_CharaDraw dim law)
                  "timerC6s": [],
@@ -3465,7 +5272,8 @@ def main():
         def twin_key(r):
             k = r["kind"]
             if k in ("msg", "msgPlain"):
-                return (k, r["step"], bool(r.get("plain")))
+                return (k, r["step"], bool(r.get("plain")),
+                        r.get("timerGuardQ12"))
             if k == "charaState":
                 return (k, r["step"], r["target"], r["state"])
             if k in ("spawn", "load", "fsimage"):
@@ -3483,8 +5291,13 @@ def main():
                 return (k, r["step"], r["bgm"])
             if k == "bgmNewSong":
                 return (k, r["step"], r["bgm"])
+            # W181 (S3/BGM): the sticky map-header write's twin sig
+            if k == "songChange":
+                return (k, r["step"], r["bgm"])
             if k == "rumble":
                 return (k, r["lo"], r["hi"])
+            if k == "vibPlay":
+                return (k, r["step"], r["scriptIdx"], r["strength"])
             if k == "stepInc":
                 return (k, r["step"])
             if k == "stepReset":
@@ -3515,6 +5328,12 @@ def main():
                         r["form"])
             if k == "timerSet":
                 return (k, r["step"], r["valueQ12"], r.get("guard"))
+            # W179: the chara-transparency rows' twin sigs
+            if k == "charaTransparent":
+                return (k, r["step"], r.get("chara"), r.get("set"))
+            if k == "charaMaterialSet":
+                return (k, r["step"], r.get("chara"),
+                        r.get("blendMode"))
             # W134-A7: the new classes
             if k in ("modelLoad", "slotSpawn"):
                 return (k, r["step"], r.get("charaId"), r.get("slot"))
@@ -3553,13 +5372,56 @@ def main():
                 return (k, r["step"], r.get("deltaQ12"))
             if k == "lookAtPointAlt":
                 return (k, r["step"])
+            # W179 (AQRM fire audit): the cutscene fire lit/kill rows
+            if k == "fireStart":
+                return (k, r["step"], r.get("cfg"), r.get("mode"))
+            if k == "fireKill":
+                return (k, r["step"])
+            # W197 (vfxwire): the smoke stage rows dedupe on the site
+            # identity (the step + the stage; the follow target rides the
+            # stage)
+            if k == "smokeStage":
+                return (k, r["step"], r.get("stage"))
+            # W207 (ENDSNOW): the weather rows dedupe on the full site
+            # identity (the form + the step + the args — the twin-overlay
+            # drivers would double-carry the same fn's rows)
+            if k == "weather":
+                return (k, r["step"], r.get("form"), r.get("arg0"),
+                        r.get("arg1"), r.get("stepGe", -1))
+            # W181 (S6): the blood rows dedupe on the full site identity
+            # (the step + the args + the position semantics)
+            if k == "bloodSplash":
+                return (k, r["step"], r.get("size"), r.get("type"),
+                        r.get("posMode"), r.get("repeat"))
+            if k == "bloodPool":
+                return (k, r["step"], r.get("x"), r.get("z"),
+                        r.get("radius"), r.get("colorArg"),
+                        r.get("growthArg"))
+            if k == "bloodClear":
+                return (k, r["step"], r.get("filtered"))
+            # W199: the UFO spawn rows dedupe on the full site identity
+            # (the step + the args + the emitter count; the tail rows
+            # carry their step per the equality fan-out)
+            if k == "ufoSpawn":
+                return (k, r["step"], r.get("sizeQ12"),
+                        r.get("jitterQ12"), r.get("flags"),
+                        r.get("emitters"), r.get("tail", 0))
+            # W201: the hum rows dedupe on the full law identity (the
+            # envelope constants + the wobble form + the key-off)
+            if k == "humLoop":
+                return (k, r.get("sfxId"), r.get("fadeForm"),
+                        r.get("wobble"), r.get("keyOff"),
+                        r.get("initAtt"), r.get("rampUpRateQ12"),
+                        r.get("rampUpCapQ12"), r.get("rampDownRateQ12"),
+                        r.get("timerPhase"), r.get("doubleDt"))
             return (k, r["step"])
         fn_sigs = {}          # canonical content sig -> group idx
         fn_twin_sigs = {}     # (overlay, twin sig) -> group idx
         for okey, fname, fn, dsteps in drivers[base]["fns"]:
             ov = overlays[okey]
             rows, resets, err = sweep_driver(
-                ov, fname, fn, file_enums.get(fname, {}), sfx_enum)
+                ov, fname, fn, file_enums.get(fname, {}), sfx_enum,
+                vib_enum)
             if rows is None:
                 entry["gaps"].append("%s: %s" % (fn, err))
                 errors.append("%s/%s: %s" % (okey, base, err))
@@ -3662,6 +5524,10 @@ def main():
                     iv = r.get("audioIdxVar")
                     if iv in resets:            # the `= 0` reset cite
                         r["audioIdxReset"] = resets[iv]
+                    # W161-F3 scope: the guard is emitted for AMUSE1 only
+                    if base != "AMUSE1":
+                        r.pop("timerGuardQ12", None)
+                        r.pop("timerGe", None)
                     entry["msgs"].append(r)
                 elif k == "sfxCall":
                     entry["sfxCalls"].append(r)
@@ -3673,6 +5539,8 @@ def main():
                     entry["waits"].append(r)
                 elif k == "timer":
                     entry["timerSteps"].append(r)
+                elif k == "animTimer":
+                    entry["animTimers"].append(r)
                 elif k == "stepInc":
                     entry["stepInc"].append(r)
                 elif k == "fade":
@@ -3681,8 +5549,12 @@ def main():
                     entry["crossfades"].append(r)
                 elif k == "bgmNewSong":
                     entry["newSongs"].append(r)
+                elif k == "songChange":
+                    entry["songChanges"].append(r)
                 elif k == "rumble":
                     entry["rumbles"].append(r)
+                elif k == "vibPlay":
+                    entry["vibPlays"].append(r)
                 elif k == "stepReset":
                     entry["stepReset"].append(r)
                 elif k == "stepSet":
@@ -3705,6 +5577,48 @@ def main():
                     entry["awaitAnims"].append(r)
                 elif k == "timerSet":
                     entry["timerSets"].append(r)
+                # W197-LIGHT (lightSets audit): the three families
+                elif k == "lightSet":
+                    entry["lightSets"].append(r)
+                elif k == "lightOrbitParam":
+                    entry["lightOrbitParams"].append(r)
+                elif k == "lightOrbit":
+                    entry["lightOrbits"].append(r)
+                elif k == "animTimerClamp":
+                    entry.setdefault("_animTimerClamps", []).append(r)
+                elif k == "lightIntensity":
+                    entry["lightIntensities"].append(r)
+                elif k == "lensFlare":
+                    entry["lensFlares"].append(r)
+                elif k == "worldEnvPair":
+                    entry["worldEnvPairs"].append(r)
+                elif k == "charaTransparent":
+                    entry["charaTransparents"].append(r)
+                elif k == "charaMaterialSet":
+                    entry["charaMaterialSets"].append(r)
+                elif k == "fireStart":
+                    entry["fireStarts"].append(r)
+                elif k == "fireKill":
+                    entry["fireKills"].append(r)
+                # W197 (vfxwire): the cutscene smoke stage rows
+                elif k == "smokeStage":
+                    entry["smokeStages"].append(r)
+                # W207 (ENDSNOW): the cutscene weather rows
+                elif k == "weather":
+                    entry["weathers"].append(r)
+                # W181 (S6): the cutscene blood family
+                elif k == "bloodSplash":
+                    entry["bloodSplashes"].append(r)
+                elif k == "bloodPool":
+                    entry["bloodPools"].append(r)
+                elif k == "bloodClear":
+                    entry["bloodClears"].append(r)
+                # W199 (the UFO spawn audit): the per-frame saucer rows
+                elif k == "ufoSpawn":
+                    entry["ufoSpawns"].append(r)
+                # W201 (hum): the saucer-hum envelope rows (one per fn)
+                elif k == "humLoop":
+                    entry["humLoops"].append(r)
                 # W134-A7: the new classes
                 elif k in ("modelLoad", "slotSpawn", "anmSwap", "anmRestore",
                            "slotDespawn"):
@@ -3766,6 +5680,51 @@ def main():
                     entry["gaps"].append(
                         "%s: neither a g_MapEventFuncs entry nor a called "
                         "fn (dispatch unattributed)" % fn_short)
+        # W181 (the S3/BGM family remainder): THE EVENT-CHAIN CLASS —
+        # the row's eventChain evidence (room_cutscene_table.json) names
+        # the DETERMINISTIC scanner hand-offs: a link's fromFn ends with
+        # its savegame flag set, and the very next gameplay tick's
+        # MAP_EVENTS scan fires the link's toFn (EventTriggerType_Tick —
+        # events_main.c:203-206; the UFO ending's fn0 default clause
+        # flag-469 gate at map6_s02_2.c:558-561 -> MAP_EVENTS[10] ->
+        # func_800D0500, whose :954 flag 588 -> MAP_EVENTS[8] ->
+        # func_800D32D0 — the back-to-back ending sequence the engine
+        # never interrupts). The class is a THIRD dispatch verdict:
+        # "event-chain" — the fns ARE separate g_MapEventFuncs rows
+        # (the "event" evidence above stays on the group) but the chain
+        # is deterministic on the ending path, so the compiled class is
+        # the SEQUENTIAL hand-off for EVERY member of the chain, the
+        # terminal toFn included (the walk chains fn0 -> fn1 -> fn2 —
+        # gen_cutscene_drivers compiles disp 0; a terminal left "event"
+        # would END the walk at its predecessor's END and never run the
+        # chain's own last cases, e.g. the aftermath's Track5 row). The
+        # chainLink rides each fromFn with its OUTGOING hand-off and
+        # each terminal toFn with its incoming one; a fn of the driver
+        # row that is NO link's endpoint stays "event" (PARK's four
+        # independent events carry no eventChain).
+        ech = event_chains.get(base)
+        if ech:
+            links = {l.get("fromFn"): l for l in (ech.get("links") or [])}
+            inlinks = {l.get("toFn"): l for l in (ech.get("links") or [])}
+            for g in entry["fnGroups"]:
+                fn_short = g["fn"].split(":")[1]
+                if fn_short in links:
+                    l = links[fn_short]
+                    g["dispatch"] = "event-chain"
+                    g["chainLink"] = {
+                        "flag": l.get("flag"),
+                        "setCite": l.get("setCite"),
+                        "handoffCite": l.get("handoffCite"),
+                        "toFn": l.get("toFn"),
+                    }
+                elif fn_short in inlinks:
+                    l = inlinks[fn_short]
+                    g["dispatch"] = "event-chain"
+                    g["chainLink"] = {
+                        "enteredBy": l.get("fromFn"),
+                        "flag": l.get("flag"),
+                        "handoffCite": l.get("handoffCite"),
+                    }
         # W134-A7 (gap 1): THE MASTER-CHAIN field — every driver of an
         # overlay with a D_800F4805 dispatch machine carries the whole
         # ending-chain graph (the master + the dispatchers + the flag
@@ -3774,6 +5733,66 @@ def main():
             if okey in chains:
                 entry["chain"] = chains[okey]
                 break
+        # W181 (S3, sub-bug 3): THE CHAIN-MASTER CROSSFADE COMPILES ONTO
+        # THE VIAL-BRANCH DRIVER as a DEFAULT-CLAUSE row (step -1, law 2).
+        # The engine (map7_s03_3.c): the master func_800E3390's case-6
+        # Bgm_CrossfadeToTrack(BgmCmd_Track40) (:5365) sits PAST the
+        # finale — the plain walk NEVER reaches it (case 3's vial leg
+        # runs func_800E514C = LAST3, whose own default bumps D_800F4805
+        # 3 -> 4 (:6571-6572), and state 4 matches no case label -> the
+        # master default :5520 ENDS the chain); the row is the SKIP
+        # path's own form — the pre-switch gate (:5261-5267, 0 < state <
+        # 4 -> = 5) jumps to case 5, whose vial leg ++ -> 6 (:5356)
+        # FALLS THROUGH into the crossfade with Track40 already active
+        # from LAST3's own case-21 Bgm_NewSongPlay (:6262) -> the
+        # Sd_ActiveBgmCheck-false no-op (bgm_utils.c:34-38). The no-vial
+        # default (case 3 else -> func_800E70F0) never reaches 6 either.
+        # The port therefore rides the row on the VIAL driver (the
+        # branch's true-leg fn's OWN fn group) as the walk-END default
+        # clause (step -1 — the same -1 form the sub-driver default bump
+        # and the sem default-clause SD_Call rows ride), a THIRD law
+        # class: law 0 = Bgm_CrossfadeToTrack, law 1 =
+        # Bgm_NewSongPlay, law 2 = the chain-master class (a crossfade
+        # the WALK fires at its END). The conditions, both verbatim:
+        # (a) a chain branch whose TRUE leg is one of THIS driver's own
+        # fns (LAST3's func_800E514C — the branch's state-3 vial leg),
+        # (b) the master's own write INTO the crossfade's state is that
+        # same flag's "++" (case 5's vial ++ -> 6) — the walk-END
+        # placement follows the leg that increments into the row.
+        ch = entry.get("chain") or {}
+        if ch.get("crossfades"):
+            own = [g["fn"].split(":")[1]
+                   for g in entry["fnGroups"]]
+            for cf in ch["crossfades"]:
+                st = cf.get("step")
+                if st is None:
+                    continue
+                for br in (ch.get("branches") or []):
+                    if br.get("true") not in own:
+                        continue
+                    flag = br.get("flag") or ""
+                    into = [m for m in (ch.get("machineSets") or [])
+                            if m.get("machine") == ch.get("master")
+                            and m.get("step") == st - 1
+                            and m.get("write") == "++"
+                            and flag in (m.get("guard") or "")]
+                    if not into:
+                        continue
+                    fg = own.index(br["true"])
+                    entry["crossfades"].append({
+                        "bgm": cf.get("bgm", ""),
+                        "cite": cf.get("cite", ""),
+                        "fn": br["true"],
+                        "fnGroup": fg,
+                        "kind": "crossfade",
+                        "law": 2,
+                        "machine": cf.get("machine",
+                                          ch.get("master", "")),
+                        "overlay": entry["overlays"][0]
+                        if entry["overlays"] else None,
+                        "step": -1,
+                    })
+                    break
         # W134-A7 (gap 1): the per-driver DMS-load flag pairs — the
         # sub-drivers' own guarded loads (func_800E62CC case 38's
         # ENDAA/ENDBA by EventFlag_449, func_800E4714 case 29's
@@ -3959,6 +5978,47 @@ def main():
                                 rr["fnGroup"] = g
                                 rr["overlay"] = okey0
                                 entry["camSets"].append(rr)
+        # W187: THE ANIM-TIMER FOLD — KITCHEN1's own clock rows take the
+        # case's cap-if over (the engine's advance sits INSIDE the cap-if of
+        # the SAME case: `if (g_Cutscene_Timer > Q12(N)) { [clamp] [SD_Call]
+        # SysWork_StateStepIncrement(0); }`, map7_s02_2.c:1490-1493/:1543-
+        # 1546/:1552-1555). The folded stepInc row is DROPPED (the same law
+        # as the timer autoAdvance's own paired-stepInc drop), the clamp
+        # record folds into clampToEnd, and an sfxCall row whose cite sits
+        # AFTER the anim write inside the same case folds into sfxId (the
+        # corpus's one site: case 7's SD_Call(Sfx_XaAudio635) :1554).
+        clamps = entry.pop("_animTimerClamps", [])
+        if entry["animTimers"]:
+            for at in entry["animTimers"]:
+                at_line = int(re.search(r":(\d+)", at["cite"]).group(1))
+                at["capQ12"] = -1
+                at["clampToEnd"] = 0
+                at["sfxId"] = -1
+                for si in list(entry["stepInc"]):
+                    if (si["fnGroup"] != at["fnGroup"] or
+                            si["step"] != at["step"] or
+                            not si.get("guard") or
+                            "g_Cutscene_Timer >" not in si["guard"]):
+                        continue
+                    m = re.search(r"g_Cutscene_Timer > Q12\(\s*([\-\d.]+)f?\s*\)",
+                                  si["guard"])
+                    if not m:
+                        continue
+                    at["capQ12"] = q12_of(float(m.group(1).rstrip("f")))
+                    entry["stepInc"].remove(si)
+                    for cl in clamps:
+                        if (cl["fnGroup"] == at["fnGroup"] and
+                                cl["step"] == at["step"] and
+                                cl["capQ12"] == at["capQ12"]):
+                            at["clampToEnd"] = 1
+                for sx in list(entry["sfxCalls"]):
+                    if (sx["fnGroup"] != at["fnGroup"] or
+                            sx["step"] != at["step"]):
+                        continue
+                    sx_line = int(re.search(r":(\d+)", sx["cite"]).group(1))
+                    if sx_line > at_line:
+                        at["sfxId"] = sx["sfxId"]
+                        entry["sfxCalls"].remove(sx)
         sem[base] = entry
         census.append({
             "dms": base, "overlays": entry["overlays"],
@@ -3972,11 +6032,15 @@ def main():
             "spawns": len(entry["spawns"]),
             "waits": len(entry["waits"]),
             "timerSteps": len(entry["timerSteps"]),
+            "animTimers": len(entry["animTimers"]),
             "stepInc": len(entry["stepInc"]),
             "fades": len(entry["fades"]),
             "crossfades": len(entry["crossfades"]),
             "newSongs": len(entry["newSongs"]),
+            # W181 (S3/BGM): the sticky map-header write rows
+            "songChanges": len(entry["songChanges"]),
             "rumbles": len(entry["rumbles"]),
+            "vibPlays": len(entry["vibPlays"]),
             "stepReset": len(entry["stepReset"]),
             "stepSet": len(entry["stepSet"]),
             "skipGates": len(entry["skipGates"]),
@@ -4000,6 +6064,19 @@ def main():
             "camShifts": len(entry["camShifts"]),
             "heroRotYs": len(entry["heroRotYs"]),
             "lookAtPointAlts": len(entry["lookAtPointAlts"]),
+            # W179 (AQRM fire audit): the cutscene fire rows
+            "fireStarts": len(entry["fireStarts"]),
+            "fireKills": len(entry["fireKills"]),
+            "smokeStages": len(entry["smokeStages"]),
+            "weathers": len(entry["weathers"]),
+            # W181 (S6): the cutscene blood rows
+            "bloodSplashes": len(entry["bloodSplashes"]),
+            "bloodPools": len(entry["bloodPools"]),
+            "bloodClears": len(entry["bloodClears"]),
+            # W199 (the UFO spawn audit): the per-frame saucer rows
+            "ufoSpawns": len(entry["ufoSpawns"]),
+            # W201 (hum): the saucer-hum envelope rows
+            "humLoops": len(entry["humLoops"]),
             "gaps": len(entry["gaps"]),
         })
     # ---- W159: THE NPC ROSTER IS GLOBAL PER DRIVER FUNCTION ------------
@@ -4095,8 +6172,9 @@ def main():
     doc = {
         "schema": "SH1X-DRIVERSEMANTICS",
         "version": 3,
-        "source": ("silent-hill-decomp sweep of the 51 table rows / 53 "
-                   "driver functions in tools/room_cutscene_table.json "
+        "source": (("silent-hill-decomp sweep of the 51 table rows / %d "
+                    "driver functions in tools/room_cutscene_table.json "
+                    % sum(len(v["fns"]) for v in drivers.values())) +
                    "(+ the W134-A7 master-chain machines) + the overlay "
                    "BIN reads (audioCmds u16 arrays + MAP_MESSAGES "
                    "strings at VA-0x800C9578, the W120 overlay-base law). "
@@ -4136,7 +6214,8 @@ def main():
                    "case carries the gate's guard. W127/F3: fnGroups[] = "
                    "the ordered content-deduped driver-fn groups (the "
                    "sequential sub-drivers AQRM 2 / LAST5 2 / PARK 4 / "
-                   "LAST12 2 — twin overlays collapse); every row "
+                   "LAST12 2 — twin overlays collapse; W181: UFO5 3 — "
+                   "the event-chain class); every row "
                    "carries fnGroup = its group. W134-A7: each fnGroup "
                    "carries `dispatch` = event (the fn is in the "
                    "overlay's g_MapEventFuncs[] — entered by the "
@@ -4144,6 +6223,32 @@ def main():
                    "fns are FOUR separate map events) or sequential "
                    "(called directly from another fn — the ending "
                    "master's dispatch; the cite is the call site). "
+                   "W181: a THIRD class event-chain — the row's "
+                   "eventChain evidence (room_cutscene_table.json) "
+                   "names the DETERMINISTIC scanner hand-offs (a link's "
+                   "fromFn ends with its savegame flag set; the next "
+                   "gameplay tick's MAP_EVENTS scan fires the link's "
+                   "toFn — the UFO ending's flag-469/flag-588 Tick "
+                   "chain, map6_s02_2.c:558-561/:954): the fns stay "
+                   "their own map events but the ending path chains "
+                   "them back-to-back, so the compiled class is the "
+                   "sequential hand-off (disp 0); chainLink{} carries "
+                   "the link's flag + cites. "
+                   "W199: ufoSpawns[] = the five Channeling-Stone drivers' per-frame Particle_UfoSpawn rows (ufo.c:13-29; the draw is ONE-SHOT, ufo.c:65, so the case body re-spawns EVERY game frame the step holds — sizeQ12/jitterQ12 = the arg1/arg2 Q12 ints, flags = the arg3 form (0 / 1 the beam / 2 the i == 0 first-saucer beam, map6_s01_2.c:795), emitters = the loop's count, tail = UFO5's POST-SWITCH rows under steps 10/12/13 whose equality fan-out the extractor runs on the guard). ""W181 (sub-bug 3): a crossfades[] row may carry "
+                   "`law` — 0 = Bgm_CrossfadeToTrack (the default), 1 "
+                   "= Bgm_NewSongPlay (newSongs[]), 2 = the CHAIN-"
+                   "MASTER class: the master's own crossfade past the "
+                   "finale (func_800E3390 case 6's Track40, map7_s03_"
+                   "3.c:5365), compiled onto the VIAL-BRANCH driver "
+                   "(the branch true-leg fn's own fn group) as a "
+                   "default-clause row (step -1) the walk fires at its "
+                   "END — the engine's plain walk never reaches the "
+                   "master's state 6 (LAST3's own default bumps "
+                   "D_800F4805 3->4, :6571-6572; state 4 matches no "
+                   "case -> the master default :5520 ends the chain); "
+                   "the row's runtime form is the engine's own "
+                   "already-active no-op (Track40 active from LAST3's "
+                   "case-21 Bgm_NewSongPlay :6262, bgm_utils.c:34-38). "
                    "W127/F5: dmsReads[] = the drivers' own Dms_"
                    "CharacterTransformGet(&NPC_CHARA(n), ..., \"NAME\") "
                    "slot attributions (+ the shared Map_CutsceneObjects-"
@@ -4166,7 +6271,10 @@ def main():
                    "window). W127/F11: timerSets[] = the direct "
                    "g_Cutscene_Timer = Q12(x) case-body writes (+ the "
                    "W134-A7 NO_VALUE writes — the DMS-sampling off-"
-                   "window, valueQ12 -1). W128-C: driverSteps[] = the "
+                   "window, valueQ12 -1; + the W201 bare-int writes — "
+                   "g_Cutscene_Timer = 0, the raw q19_12 with no TO_"
+                   "FIXED scale, UFO3 case 3 map5_s01.c:857 + HSPTL3 "
+                   "case 0 map3_s04_2.c:304). W128-C: driverSteps[] = the "
                    "per-DMS case ranges of the INTERLEAVED fn chains "
                    "(one fn driving TWO DMS files in sequence — the "
                    "D_800F4806 index flips + the mid-fn Dms_HeaderFix-"
