@@ -801,15 +801,27 @@ public class Sh1WallpaperService extends WallpaperService {
    * present, else the model env's (models[].env.weatherTarget), else the
    * engine's map0 default. This is what "Scene default" means at RUNTIME:
    * the value the engine boots with when no user override is passed — the
-   * same resolution the engine's own camdat fold performs (track > model),
-   * so the Java bookkeeping (sAppliedWeather, the weather pickers' "Scene
-   * default" rows) always mirrors the engine.
+   * same resolution the engine's own camdat fold performs (track >
+   * model). W213 (scope): the engine's ABSENT-override boot does NOT
+   * stop at the map0 default — after the camdat fold it walks the
+   * recipe channel: the env's own bootWeather recipe tier
+   * (sh1_main.c:7198-7208, gated by the GLB's per-overlay
+   * particle-compile bits), then the GLB's ROOM-ORIGINAL field_17
+   * (sh1_main.c:7218-7224, load_screen.c:35-36 — e.g. 5 the sewer
+   * rain). NEITHER tier is readable from camdat.json, so this
+   * bookkeeping cannot mirror them: for a hand-edited camdat with no
+   * weatherTarget on a rain-room GLB the engine boots rain while this
+   * resolves 2 (snow) — the bundled corpus is unaffected (every
+   * shipped model carries env.weatherTarget in {0,1,2,5,6}). A full
+   * mirror needs the GLB SH1X extras surfaced to Java — an owner
+   * decision recorded in the W213 worklog.
    * v6 FIX: models is a JSON ARRAY (the v5 code used
    * getJSONObject and always fell into the catch block).
-   * v9.4 FIX (retained): when no weatherTarget applies the engine boots
-   * the map0_s00 default (EnvironmentSet(2,1) = snow wind 1 = the
-   * D0B18-arg equivalent 2 — D0B18(2) repacks to the exact map0 boot
-   * packing 0x5B40), so an absent field resolves to 2 everywhere.
+   * v9.4 FIX (retained, W213-scoped): when no weatherTarget applies
+   * THIS BOOKKEEPING resolves the map0_s00 default (EnvironmentSet(2,1)
+   * = snow wind 1 = the D0B18-arg equivalent 2 — D0B18(2) repacks to
+   * the exact map0 boot packing 0x5B40); the ENGINE may instead have
+   * booted a recipe tier above (see the W213 scope note).
    */
   public static int getSceneWeather(Context context) {
     try {
