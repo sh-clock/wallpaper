@@ -549,7 +549,19 @@ static int run_window_android(LiveApp *A) {
     free(g_stat_frame);
     g_stat_frame = (uint32_t *)malloc(
         (size_t)A->fb.w * (size_t)A->fb.h * sizeof(uint32_t));
-    g_stat_w = A->fb.w;  g_stat_h = A->fb.h;
+    /* W213: w/h stay 0 until the FIRST PRESENT publishes them below —
+     * the presented-frame contract both Java seams document (stats()
+     * "all zeros when the engine has not presented a frame",
+     * grabFrame() "Null when the engine has not presented anything
+     * yet": the JNI grab gate keys on w <= 0, sh1_jni.c:704). The old
+     * form set the raster size at loop ENTRY, so an engine booted
+     * invisible (the unbounded !g_and_visible skip window, :713) served
+     * grab_frame the UNINITIALIZED malloc — saveThumbnail cached a
+     * garbage PNG and the F6 watchdog's "nothing presented at all" arm
+     * (px == null, Sh1WallpaperService.java:2423) could never fire. The
+     * present paths (the live blit :817 + the frozen one-shot :697)
+     * re-publish w/h with the snapshot under this same lock. */
+    g_stat_w = 0;  g_stat_h = 0;
     g_stat_fps = 0.0;  g_stat_frame_ms = 0.0;  g_stat_frozen = 0;
     pthread_mutex_unlock(&g_stat_lock);
     int    stat_frames = 0;
