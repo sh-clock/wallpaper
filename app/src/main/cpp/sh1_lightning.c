@@ -1942,7 +1942,17 @@ static int32_t ln_rand_range(int32_t min, int32_t max) {
         range = min; min = max; max = range;
     }
     range = max - min;
-    if (range == 0) return min;        /* the R3000A div-0 undefined law */
+    /* W211-C: the decomp draws UNCONDITIONALLY (map7_s03_3.c:2473 —
+     * min += Rng_Rand16() / ((0x7FFF/range)+1). range==0 is a divide by
+     * zero on the R3000A: LO = -1 for a non-negative numerator
+     * (swanstation divide_constants, cpu_recompiler_code_generator.c:1455-1457); the
+     * old port returned min WITHOUT the draw, shifting every later RNG
+     * consumer (the D_800CC5C8 row's field_14/field_18 pair is the live
+     * range-0 case). The draw must happen; the result is min-1. */
+    if (range == 0) {
+        (void)ln_rng16();
+        return min - 1;               /* the R3000A div-0 LO law */
+    }
     min += ln_rng16() / ((LN_SHRT_MAX / range) + 1);
     return min;
 }
