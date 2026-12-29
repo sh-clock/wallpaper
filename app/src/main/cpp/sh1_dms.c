@@ -8910,6 +8910,16 @@ static const Sh1SemLnHook k_semLnHooks[] = {
      * case 4 (:4830-4847 + :7043-7045) */
     { "LAST5", 0, 4, 0, 5 },
     { "LAST5", 0, 4, 1, 1 },
+    /* W211-D: the DB154 static-on-Harry walk is gated on the global
+     * step 5..7 (map7_s03_3.c:7072-7075: step >= 5 && step < 8). The
+     * fn0 case-4 row arms it at step 4; the draw must not start
+     * until step 5, so the arm is cleared at step 4 and re-armed at
+     * step 5; the E7380 fn1 walk continues past 7, so the arm is
+     * cleared again at step 8 — without it the port drew the 17 sprites
+     * every tick until sh1_lightning_reset. */
+    { "LAST5", 0, 4, 1, 0 },
+    { "LAST5", 1, 5, 1, 1 },
+    { "LAST5", 1, 8, 1, 0 },
     /* E36: the death strikes state 7, the E7380 case 0 (:7107) */
     { "LAST5", 1, 0, 0, 7 },
     /* E37: state 8 + the epilogue dolly, case 5 (:7141 + :7196-7220) */
