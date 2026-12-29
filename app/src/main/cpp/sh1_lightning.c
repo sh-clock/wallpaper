@@ -658,9 +658,15 @@ static void ln_blit_sprite(int x0, int y0, int x1, int y1, int x2, int y2,
             double a = ((double)xx - X[0]) * by - bx * ((double)yy - Y[0]);
             double b = ax * ((double)yy - Y[0]) - ((double)xx - X[0]) * ay;
             double fa = a / det, fb2 = b / det;
-            int u = u0 + (int)((double)(u1 - u0) * fa);
-            int v = v0 + (int)((double)(v1 - v0) * fb2);
-            if (u < u0 || u >= u1 || v < v0 || v >= v1) continue;
+            /* W117/W125-R1: the GPU's texel read is floor(u_plane + 0.5)
+             * (the DDA's +2048 init bias, gpu_sw_backend.cpp:491-492);
+             * the old plain floor sampled one texel lower on every pixel
+             * whose plane value had frac >= 0.5 (the static sprite's
+             * 64-texel sheet: 5 of 11 columns off at 5 m). The window is
+             * the engine's inclusive [u0,u1] (setUV4, map7_s03_3.c:2807). */
+            int u = u0 + (int)((double)(u1 - u0) * fa + 0.5);
+            int v = v0 + (int)((double)(v1 - v0) * fb2 + 0.5);
+            if (u < u0 || u > u1 || v < v0 || v > v1) continue;
             unsigned char byte = idxPlane[v][u >> 1];
             int nib = (u & 1) ? (byte >> 4) : (byte & 0xF);
             uint16_t entry = clut[nib];
