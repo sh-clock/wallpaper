@@ -963,7 +963,7 @@ static void ln_build_mesh(int16_t grid[6][16][2], uint8_t gridCol[6][16][3],
                           const int32_t sp0[2], const int32_t sp1[2],
                           int32_t arg5, int32_t arg6, int32_t angle0,
                           int32_t angle1, const uint8_t color[3],
-                          int32_t arg10, int32_t arg11) {
+                          int32_t arg10, uint8_t arg11) {
     const int colCount = 16, rowCount = 6;
     for (int i = 0; i < rowCount; i++) {
         int32_t temp_lo = LN_Q12(i) / (rowCount - 1);
@@ -974,6 +974,8 @@ static void ln_build_mesh(int16_t grid[6][16][2], uint8_t gridCol[6][16][3],
         uint8_t col[3];
         for (int ch = 0; ch < 3; ch++) {
             int32_t colorComp = LN_Q12_MULT(arg10, LN_Q12_MULT(color[ch], temp_v0));
+            /* the decomp's arg11 is u8 (map7_s03_3.c:5073) — the
+             * brightness cap is field_14 & 0xFF, not the raw s16. */
             col[ch] = (uint8_t)(colorComp < arg11 ? colorComp : arg11);
         }
         for (int j = 0; j < colCount; j++) {
@@ -1052,7 +1054,8 @@ static void ln_beam_draw(int bi) {
     static const uint8_t colors[3] = { 250, 200, 150 };   /* field_18 */
     int32_t sp0[2] = { sx0, sy0 }, sp1[2] = { sx1, sy1 };
     ln_build_mesh(grid, gridCol, sp0, sp1, 0, width, LN_Q12(0.0f),
-                  LN_Q12(1.0f), colors, beam->field_12, beam->field_14);
+                  LN_Q12(1.0f), colors, beam->field_12,
+                  (uint8_t)beam->field_14);
     g_lnBeamQuads += ln_draw_mesh(grid, gridCol);
 }
 
