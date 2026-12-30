@@ -3067,6 +3067,9 @@ static int run_window_x11(LiveApp *A) {
 }
 #endif /* platform backends */
 
+/* ------------------------------------------------------------------ */
+/* realtime dispatcher + headless benchmark                            */
+/* ------------------------------------------------------------------ */
 #ifdef __ANDROID__
 /* W173 (the Android graft re-home — the twin's documented android
  * seam): the wallpaper's surface backend is defined in
@@ -3077,9 +3080,6 @@ static int run_window_x11(LiveApp *A) {
 static int run_window_android(LiveApp *A);
 #endif
 
-/* ------------------------------------------------------------------ */
-/* realtime dispatcher + headless benchmark                            */
-/* ------------------------------------------------------------------ */
 static int run_realtime(LiveApp *A, int winW, int winH) {
 #if defined(_WIN32)
     return run_window_win32(A, winW, winH);
@@ -7900,10 +7900,14 @@ int main(int argc, char **argv) {
         memset(&cpBody, 0, sizeof(cpBody));
         int haveCp = 0;
         double tSim = 0;
+        double lnDebt = 0.0;   /* W219: the family's per-tick advance debt (see the shots loop) */
         int32_t tgtYawQ = (int32_t)llround(r2Shot.panYawDeg / 360.0 * 4096.0);
         int32_t tgtPitchQ = (int32_t)llround(r2Shot.panPitchDeg / 360.0 * 4096.0);
 sh1_worldobj_scene_bind(&sc);   /* W183-E1c: the gameplay-tick event machine's scene */
                 while (tSim < r2Shot.t - 1e-12) {
+            if (lnDebt > 0.0 && sh1_lightning_active())
+                sh1_lightning_tick_sim((float)lnDebt);
+            lnDebt = 0.0;
             /* W181: the domain-aware tick — a cutscene session (ovr.cut)
              * runs the PER-STEP cadence walk (the measured per-driver
              * grid through the engine's own ladder — the step the tick
@@ -7967,6 +7971,7 @@ sh1_worldobj_scene_bind(&sc);   /* W183-E1c: the gameplay-tick event machine's s
             fx_water_scroll_sync(&R.sc->sh1x, &Es, &cp); /* v34: scroll per tick */
             sh1x_water_ripple_tick((Sh1x *)&R.sc->sh1x, &Es, &cp); /* v37: ripple walk per tick */
             sh1x_waterfall_tick((Sh1x *)&R.sc->sh1x, &cp, tSim); /* v39 */
+            lnDebt = tickDt;   /* W219: this tick's family advance — flushed at the next top */
             haveCp = 1;
         }
         if (!haveCp) {
@@ -7980,6 +7985,7 @@ sh1_worldobj_scene_bind(&sc);   /* W183-E1c: the gameplay-tick event machine's s
         sh1x_anims_sync((Sh1x *)&R.sc->sh1x, tSim, &cp.pos); /* v43: hold at the final session time (the in-loop call is post-advance, live parity; the V44 C-6 3rd arg kept) */
         Frame fb2; frame_alloc(&fb2, w, h);
         render_frame(&fb2, &R, &cp);
+        lnDebt = 0.0;   /* W219: the bridge advanced the boundary tick — the debt is consumed */
         /* THE RESTRICTION PROOF (all values from the verbatim pipeline) */
         {
             int32_t hy = Vr.headYaw, hp = Vr.headPitch;
@@ -8233,8 +8239,27 @@ sh1_worldobj_scene_bind(&sc);   /* W183-E1c: the gameplay-tick event machine's s
          * authentic across the wrap, and the env/snow systems carry their
          * own wrap guards.                                                */
         double tSim = 0;                /* monotonic session seconds */
+        /* W219 (render-freeze #2): the lightning family's per-tick advance
+         * debt. The engine ticks the family's hook on EVERY game frame
+         * (func_800E9874, map7_s03_3.c:8233-8252 — the walk's tick k
+         * feeds the D_800ED8B0 rows, the hook advances the static family
+         * for the SAME frame), but this fast-forward renders only the
+         * shot boundary — the family advanced once per RUN at the old
+         * render-bridge-only site, freezing every epilogue frame (the
+         * world list never filled). The debt form: each whole tick's
+         * advance is flushed at the NEXT iteration's top (the engine's
+         * walk(k) -> family(k) -> walk(k+1) order preserved — the flush
+         * lands after the previous tick's playback_step and before this
+         * one); the loop's FINAL tick stays pending — the render bridge
+         * (render_frame below) consumes it with the walk's stored clock
+         * (sh1_lightning_set_dt), advancing+painting the boundary frame
+         * exactly once, then the debt resets. */
+        double lnDebt = 0.0;
 sh1_worldobj_scene_bind(&sc);   /* W183-E1c: the gameplay-tick event machine's scene */
                 while (tSim < shots[i].t - 1e-12) {
+            if (lnDebt > 0.0 && sh1_lightning_active())
+                sh1_lightning_tick_sim((float)lnDebt);
+            lnDebt = 0.0;
             const double tickDt = sh1_dms_cutscene_domain(ovr.cut) ?
                                   sh1_dms_cutscene_step_dt(ovr.cut) : (1.0 / 30.0);
             if (tSim + tickDt > shots[i].t + 1e-12)
@@ -8288,6 +8313,7 @@ sh1_worldobj_scene_bind(&sc);   /* W183-E1c: the gameplay-tick event machine's s
             fx_water_scroll_sync(&R.sc->sh1x, &Es, &cp); /* v34: scroll per tick */
             sh1x_water_ripple_tick((Sh1x *)&R.sc->sh1x, &Es, &cp); /* v37: ripple walk per tick */
             sh1x_waterfall_tick((Sh1x *)&R.sc->sh1x, &cp, tSim); /* v39 */
+            lnDebt = tickDt;   /* W219: this tick's family advance — flushed at the next top */
             haveCp = 1;
         }
         if (!haveCp)
@@ -8329,6 +8355,7 @@ sh1_worldobj_scene_bind(&sc);   /* W183-E1c: the gameplay-tick event machine's s
                     cp.forward.x, cp.forward.y, cp.forward.z, cp.fovDeg);
         }
         render_frame(&fb, &R, &cp);
+        lnDebt = 0.0;   /* W219: the bridge advanced the boundary tick — the debt is consumed */
         char out[1024];
         if (cli_path_is_abs(shots[i].file)) snprintf(out, sizeof(out), "%s", shots[i].file);
         else snprintf(out, sizeof(out), "%s/%s", outdir, shots[i].file);
