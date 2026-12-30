@@ -623,9 +623,10 @@ public class CamtrackDocTest {
   @Test
   public void serializeExtremeCoordinatesStayEngineParseable() {
     // v9.8 fix: |v| >= 1e21 must serialize in the ECMAScript exponential
-    // form ("1e+308") — the previous plain-decimal expansion of 1e308
-    // emitted a 309-digit literal that the ENGINE's 64-byte JSON number
-    // scanner cannot tokenise (the WHOLE camdat failed to load).
+    // form ("1e+308") — the ECMAScript shape is the reference editor's
+    // export format, and a 309-digit plain literal was also hostile to
+    // the engine's pre-W120 63-char token buffer (the current scanner,
+    // sh1_json.c:283-306, grows unbounded and scans such a literal whole).
     String json = "{\"format\":\"camdat\",\"version\":1,\"models\":[{\"file\":"
         + "\"X.glb\",\"tracks\":[{\"id\":\"t1\",\"name\":\"t\",\"type\":\"line\","
         + "\"enabled\":true,\"fovDeg\":60,\"loopMode\":\"loop\","
@@ -635,7 +636,8 @@ public class CamtrackDocTest {
     String out = doc.serialize();
     Assert.assertTrue("exponential form expected: " + out,
         out.contains("1e+308") && out.contains("-1e+308"));
-    // NO number literal may exceed the engine's 63-char token budget
+    // NO number literal exceeds 63 chars (the engine's pre-W120 token
+    // budget — a conservative invariant; the current scanner is unbounded)
     for (String token : out.split("[^0-9eE+.-]")) {
       if (token.matches("-?[0-9][0-9.eE+\\-]*")) {
         Assert.assertTrue("engine-unparseable number token: " + token,

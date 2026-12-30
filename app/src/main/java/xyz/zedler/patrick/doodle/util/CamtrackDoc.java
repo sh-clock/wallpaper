@@ -1512,7 +1512,7 @@ public final class CamtrackDoc {
   }
 
   /**
-   * ECMA-262 ToInt32 (the engine's js_toint32, cpp/sh1_json.c:288) — wrap
+   * ECMA-262 ToInt32 (the engine's js_toint32, cpp/sh1_json.c:443-452) — wrap
    * mod 2^32, non-finite -> 0. Java's (int) double cast SATURATES (JLS
    * 5.1.3) where JS `| 0` WRAPS, so an imported huge value round-tripped
    * to the clamp bound where the web editor writes the wrapped value.
