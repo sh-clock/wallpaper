@@ -949,7 +949,8 @@ double sh1_bgm_loop_end_time(void) {
 }
 
 int sh1_bgm_event_get(int i, double *time, int *type, int *channel,
-                      int *note, int *vel, int *nVoices, int *cc7) {
+                      int *note, int *vel, int *nVoices, int *cc7,
+                      int *express) {
     if (i < 0 || i >= g_bgmEventCount || !g_bgmEvents) return 0;
     const BgmEvent *e = &g_bgmEvents[i];   /* the time-sorted stream slot */
     if (time)    *time    = e->time;      /* the ABSOLUTE tempo second   */
@@ -959,6 +960,8 @@ int sh1_bgm_event_get(int i, double *time, int *type, int *channel,
     if (vel)     *vel     = e->vel;
     if (nVoices) *nVoices = e->nVoices;   /* noteOn only; 0 otherwise   */
     if (cc7)     *cc7     = e->cc7;   /* W137: -1 = not a CC7 event     */
+    if (express) *express = e->express;   /* W219: -1 = not a CC11 event
+                                             (the express_5 law)       */
     return 1;
 }
 
