@@ -546,6 +546,14 @@ public final class CamtrackJson {
         default:
           if (c < 0x20) {
             sb.append(String.format("\\u%04x", (int) c));
+          } else if (Character.isHighSurrogate(c)
+              && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
+            sb.append(c).append(s.charAt(++i));   /* valid pair: raw */
+          } else if (c >= 0xD800 && c <= 0xDFFF) {
+            /* lone surrogate — ES2019 JSON.stringify escapes it (the
+             * reference editor's export carries the escaped form); a
+             * raw emit would corrupt to '?' through a UTF-8 file */
+            sb.append(String.format("\\u%04x", (int) c));
           } else {
             sb.append(c);    /* non-ASCII emitted raw, like JSON.stringify */
           }
