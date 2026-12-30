@@ -358,7 +358,7 @@ public final class Sh1Native {
      * owns the noteOn/noteOff wall-clock timing + the loop wrap) ---- */
 
     /** the BGMEV_* event kinds (sh1_bgm.c's own enum — the "type" field
-     *  of {@link #nativeBgmEvent(int)}'s double[7]) */
+     *  of {@link #nativeBgmEvent(int)}'s double[8] (W219: e[7] = the CC11 express payload)) */
     public static final int BGM_EV_NOTEON = 0;   /* carries the voices[] */
     public static final int BGM_EV_NOTEOFF = 1;
     public static final int BGM_EV_KEYOFF = 2;

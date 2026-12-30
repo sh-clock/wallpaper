@@ -116,7 +116,8 @@ extern const char *sh1_bgm_kdt_name(void);
 extern double sh1_bgm_loop_start_time(void);
 extern double sh1_bgm_loop_end_time(void);
 extern int  sh1_bgm_event_get(int i, double *time, int *type, int *channel,
-                              int *note, int *vel, int *nVoices, int *cc7);
+                              int *note, int *vel, int *nVoices, int *cc7,
+                              int *express);
 extern int  sh1_bgm_event_voice_get(int ev, int v, int *vag, int *pitch,
                                     double *rate, double *gain);
 extern const short *sh1_bgm_voice_pcm(int ev, int v, int *frames,
@@ -1044,16 +1045,19 @@ JNIEXPORT jdoubleArray JNICALL
 SH1_JNI_FN(nativeBgmEvent)(JNIEnv *env, jclass clz, jint i) {
     (void)clz;
     double time;
-    int type, channel, note, vel, nVoices, cc7;
+    int type, channel, note, vel, nVoices, cc7, express;
     if (!sh1_bgm_event_get((int)i, &time, &type, &channel, &note, &vel,
-                           &nVoices, &cc7))
+                           &nVoices, &cc7, &express))
         return NULL;
-    double f[7] = { time, (double)type, (double)channel, (double)note,
-                    (double)vel, (double)nVoices, (double)cc7 };
-    jdoubleArray arr = (*env)->NewDoubleArray(env, 7);
+    /* W219: e[7] = the stream CC11 (express_5) payload — the Java twin's
+     * express law rides the same event array */
+    double f[8] = { time, (double)type, (double)channel, (double)note,
+                    (double)vel, (double)nVoices, (double)cc7,
+                    (double)express };
+    jdoubleArray arr = (*env)->NewDoubleArray(env, 8);
     if (arr == NULL)
         return NULL;
-    (*env)->SetDoubleArrayRegion(env, arr, 0, 7, (const jdouble *)f);
+    (*env)->SetDoubleArrayRegion(env, arr, 0, 8, (const jdouble *)f);
     return arr;
 }
 

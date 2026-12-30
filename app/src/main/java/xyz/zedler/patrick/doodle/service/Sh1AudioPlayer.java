@@ -880,15 +880,20 @@ final class Sh1AudioPlayer {
     final int vel;
     final int cc7;                      /* W137: the stream CC7 payload
                                           * (-1 = not a CC7 event) */
+    final int express;                  /* W219: the stream CC11 (express_5)
+                                          * payload, RAW — the engine latches
+                                          * c2 unmasked (smf_io.c:1568-1569);
+                                          * -1 = not a CC11 event */
     BgmVoice[] voices;                 /* non-empty for the noteOn kind */
     BgmEvent(double time, int type, int channel, int note, int vel,
-        int cc7) {
+        int cc7, int express) {
       this.time = time;
       this.type = type;
       this.channel = channel;
       this.note = note;
       this.vel = vel;
       this.cc7 = cc7;
+      this.express = express;
       this.voices = new BgmVoice[0];
     }
   }
@@ -899,10 +904,16 @@ final class Sh1AudioPlayer {
     final int channel;
     final int note;
     final int[] pool;
-    BgmNote(int channel, int note, int[] pool) {
+    /* W219: the note's own RAW per-pool gains (the engine's key-on-
+     * constant pvol/tvol/vel — the gainBase law: the vol_flag
+     * re-volume recomputes the whole product from these, never
+     * compounding) */
+    final double[] gains;
+    BgmNote(int channel, int note, int[] pool, double[] gains) {
       this.channel = channel;
       this.note = note;
       this.pool = pool;
+      this.gains = gains;
     }
   }
 
@@ -936,6 +947,12 @@ final class Sh1AudioPlayer {
      * events at fire) */
     int[] cc7Row = null;
     final int[] cc7 = new int[16];
+    /* W219: the CC11 express_5 tracker — seeded 127 beside the CC7 pair
+     * (the smf_midi init, smf_io.c:705/:700); written by the stream's
+     * CC11 events, consumed at every key-on AND the held re-volume (the
+     * express law applies to EVERY channel — a separate product term
+     * the layer never writes) */
+    final int[] express = new int[16];
   }
 
   /**
@@ -1015,7 +1032,8 @@ final class Sh1AudioPlayer {
         }
         BgmEvent ev = new BgmEvent(e[0], (int) e[1], (int) e[2],
             (int) e[3], (int) e[4],
-            e.length >= 7 ? (int) e[6] : -1);  /* W137: the CC7 payload */
+            e.length >= 7 ? (int) e[6] : -1,  /* W137: the CC7 payload */
+            e.length >= 8 ? (int) e[7] : -1); /* W219: the express payload */
         int nVoices = (int) e[5];
         if (ev.type == Sh1Native.BGM_EV_NOTEON && nVoices > 0) {
           ArrayList<BgmVoice> voices = new ArrayList<>(nVoices);
@@ -1206,6 +1224,11 @@ final class Sh1AudioPlayer {
        * (the mvol_3 default 127, smf_io.c:700; sh1_bgm.c:1479-1483) */
       for (int c = 0; c < 16; c++) {
         song.cc7[c] = 127;
+      }
+      /* W219: the express tracker seeds with the CC7 pair (the engine's
+       * smf_midi init — express_5 127 at smf_io.c:705) */
+      for (int c = 0; c < 16; c++) {
+        song.express[c] = 127;
       }
       long now = SystemClock.uptimeMillis();
       song.wallBase = now;
@@ -1544,6 +1567,19 @@ final class Sh1AudioPlayer {
     return (double) song.cc7[channel & 0xF] / 127.0;
   }
 
+  /** W219: the CC11 express_5 factor — the engine multiplies it into
+   *  EVERY channel's key-on volume product (smf_io.c:310: l_vol = mvol
+   *  * master_vol * express_5 * mvol_3 >> 14). Unlike CC7 (the layer's
+   *  per-frame Sd_MidiChannelsVolumeSet owns the managed channels'
+   *  mvol_3), express_5 is a SEPARATE product term the layer never
+   *  writes — the factor applies to managed channels too (the C twin's
+   *  bgm_express_factor, sh1_bgm.c). The corpus census: ALL 40 KDTs
+   *  carry CC11 rows (B.KDT 652 / 636 mid-song) — the expression
+   *  dynamics were unmodeled and every note played at full volume. */
+  private static double bgmExpressLocked(BgmSong song, int channel) {
+    return (double) song.express[channel & 0xF] / 127.0;
+  }
+
   /** W109: the two together — the per-voice layer gain every retrigger
    *  and the master-volume re-apply multiply in (read at the call's own
    *  moment: the fire moment / the re-apply moment — the fade is live) */
@@ -1592,6 +1628,39 @@ final class Sh1AudioPlayer {
          * below); every corpus CC7 precedes every note — all at t=0
          * (sh1_bgm.c:440-445) */
         song.cc7[ev.channel & 0xF] = ev.cc7;
+      } else if (ev.type == Sh1Native.BGM_EV_OTHER && ev.express >= 0) {
+        /* W219: the stream's CC11 (expression) event — the engine's
+         * control_change case 0xB (smf_io.c:1568-1572: express_5 = c2,
+         * RAW) + the vol_flag re-volume (smf_io.c:1783-1793): the
+         * channel's HELD voices — stat_16 != 0, key_off clears it at
+         * :1245, so a release-tail voice keeps its pre-CC11 volume —
+         * re-run the whole smf_io.c:310 product with the CURRENT
+         * trackers and smf_vol_set writes it live. The Java mirror:
+         * the tracker latch + the live notes of the channel re-baking
+         * each pooled track's volume from the note's own raw gains
+         * (the C's gainBase law — never compounding); song.live IS the
+         * held set (the noteOff's immediate stop removes the note —
+         * the documented simplification — so no release tails exist
+         * here to exclude). */
+        int ch = ev.channel & 0xF;
+        song.express[ch] = ev.express;
+        for (BgmNote note : song.live) {
+          if (note.channel != (ev.channel & 0xF)) {
+            continue;
+          }
+          for (int k = 0; k < note.pool.length; k++) {
+            BgmTrack tone = song.pool.get(note.pool[k]);
+            double baked = note.gains[k] * bgmStreamCc7Locked(song, ch)
+                * bgmExpressLocked(song, ch);
+            tone.lastGain = baked;
+            try {
+              tone.track.setVolume((float) (baked * sMasterVol
+                  * bgmVoiceLayerGainLocked(song, ch)));
+            } catch (IllegalStateException e) {
+              /* a released/failed track — the next key-on re-arms it */
+            }
+          }
+        }
       }
       /* the other data-only kinds ride the stream untouched */
     }
@@ -1643,10 +1712,12 @@ final class Sh1AudioPlayer {
       startPoolLocked(song, start.get(k), gains.get(k), ev.channel, play);
     }
     int[] pools = new int[start.size()];
+    double[] poolsGain = new double[start.size()];   /* W219: the raw bases */
     for (int k = 0; k < pools.length; k++) {
       pools[k] = start.get(k);
+      poolsGain[k] = gains.get(k);
     }
-    song.live.add(new BgmNote(ev.channel, ev.note, pools));
+    song.live.add(new BgmNote(ev.channel, ev.note, pools, poolsGain));
   }
 
   /**
@@ -1701,7 +1772,10 @@ final class Sh1AudioPlayer {
        * every live re-apply site inherits it (the C's v->gain IS the
        * baked voice gain — the mix multiplies master x layer on top,
        * sh1_bgm.c:1413) */
-      double baked = gain * bgmStreamCc7Locked(song, channel);
+      double baked = gain * bgmStreamCc7Locked(song, channel)
+          * bgmExpressLocked(song, channel);   /* W219: the express_5
+          product term — smf_io.c:310, EVERY channel (a separate term
+          the layer never writes) */
       float vol = (float) (baked * sMasterVol
           * bgmVoiceLayerGainLocked(song, channel));  /* W107 x the bus,
                                                           W109 x the law,
