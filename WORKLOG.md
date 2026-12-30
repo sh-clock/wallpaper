@@ -441,3 +441,62 @@ documented skip state).
 REMAINS: unchanged from the W207 list (the gen_map_anim_infos.py
 generator adaptation PR; the corpus re-pin when the PoC-side re-rip
 lands).
+
+## SESSION W218 RECORD (2026-12-30) — THE W218 TWIN CARRY (PoC main 686f154, v33.387 — the post-W214 engine wave)
+
+THE DELTA: the twin's last engine carry was W214 (PoC-main b5a5e0d,
+v33.386). Since then the PoC landed the W215-W218 waves (58
+merge-side commits on main): the W215 glass-family visual break
+(#1145/#1146 — the glassBreak sem family + the dump-path tick + the
+W215 glassvis holds in sh1_main.c), the camdat speedMS double-domain
+floor + the empty-tracks leak (#1141/#1142), the W189-M OOM alloc
+family (sh1_sh1x_ot.c), the W215 math cite wave (30 anchors re-pointed
+— sh1_math.c/sh1_vcam.c/sh1_camera.c), the slerp lerp-tail r170 twin
+(#1149), the UFO pentagon precision (#1150), the billboard
+tilt-gloss corrections, the W217 cutscene-timing family (#1153-#1157
+— the 7 Q12 reverse-play wrap rates, the bloodPools truncation, the
+CAFE2 maxlift, the pre-advance timer reads, the kind-2 skip gate:
+sh1_dms.c + the regenerated sh1_dms_dr_tab.h), the anm-docs wave +
+the #1163 cull pre-pass (the player TRS read moved to the engine's
+updateWorldObjects-before-Game_NpcUpdate order — the LAST5 god-birth
+root cause; sh1_anm.c + the regenerated anm_map_infos/anm_npc_infos
+tables), the w217 skipgate-stub finisher (#1164). Pre-carry md5
+audit: 14 shared TUs drifted; all 14 pure historical PoC blobs at
+b5a5e0d (pure carry lag, 0 twin-side edits) apart from the twin's
+own documented seam states.
+
+CARRIED: 14 engine TUs into app/src/main/cpp/ — 12 byte-copies
+(md5 == PoC main 686f154, the table in the PR): sh1_anm.c,
+sh1_anm_map_infos.h, sh1_anm_npc_infos.h, sh1_camdat.c, sh1_camera.c,
+sh1_dms.c, sh1_dms_dr_tab.h, sh1_glass.c, sh1_math.c, sh1_sh1x_ot.c,
+sh1_ufo.c, sh1_vcam.c.
+
+THE TWIN'S OWN SEAMS RE-GRAFTED (the PoC changed both seam bases this
+wave — 3-way grafts, each verified seam-only): sh1_main.c = the new
+PoC-current base + the W173 Android dispatch seam (the same 12-line
+fwd-decl + dispatch-arm graft, the seam content byte-identical to the
+pre-carry seam — the W215 glassvis hunks land outside the seam
+region); sh1_billboard.c = the new PoC-current base + the 3 S32
+grafts (the clz/progress-weight helpers, the primType blend arm, the
+reset clear — the graft content unchanged). VERIFIED INTACT:
+fog_poc.c's W173 EOF graft (+22/-0, untouched); sh1_env.c's 2 S32
+grafts (the PoC's sh1_env.c is UNCHANGED this wave — the twin's
+grafted copy stands as-is); sh1_android_glue.c/sh1_jni.c/sh1_hw_*
+untouched; the Java layer untouched (the branch base is origin/main
+56a564a — the W215 Java PRs #379-#381 ride along in the base).
+
+PROOFS: bench/android_host_compile.sh ALL 4 GATES PASS (18/18
+sh1_android_ bridges, the graft statics + HW seam on the object,
+10/10 + 8/8 + 10/10 audio/bgm surfaces, 13/13 + 11/11 + 44 JNI
+bridges; the gate-3 notes are the expected pre-existing PoC-side
+sites); bench/build_host_engine.sh BUILD OK; the desktop unity check
+cc -fsyntax-only -std=c99 rc=0 zero diagnostics; the plain gcc build
+rc=0 0 warnings with the md5-law proof: the PoC HEAD build at 686f154
+with ONLY the twin's grafted sh1_env.c/sh1_billboard.c substituted ==
+the twin's own binary, byte-identical (452bf9d343ce0593a132d608853086a5
+both sides — the twin's binary differs from the PoC's 4339cef4… by
+exactly the documented env/billboard S32 seam); the PoC clean build
+at 686f154 rc=0, 0 warnings.
+
+REMAINS: unchanged from the W214 list (the gen_map_anim_infos.py
+generator adaptation PR; the corpus re-pin).
