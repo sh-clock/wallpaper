@@ -34,11 +34,17 @@ import java.util.Map;
  * {@code JSON.stringify(docToJSON(), null, 2)} byte formatting — 2-space
  * indent, insertion-ordered keys, ECMAScript number formatting — so a
  * camdat saved by the native editor is byte-compatible with the reference
- * editor's export; (3) parsing accepts exactly the grammar the engine's
+ * editor's export (the one documented caveat: sub-1e-6 magnitudes, which
+ * r4'd track values cannot produce but raw passthroughs — bounds and the
+ * light vec3s — theoretically can; see formatNumber); (3) parsing
+ * accepts exactly the grammar the engine's
  * own MINI JSON PARSER (cpp/sh1_json.c — the post-split home; the number
- * grammar itself at json_number_valid, :155-161) accepts: standard JSON with
+ * grammar itself at json_number_valid, :180-201) accepts: standard JSON with
  * objects, arrays, strings (incl. escapes and 4-hex unicode escapes),
- * numbers, true/false/null.</p>
+ * numbers, true/false/null. The one documented exception: the NUL escape
+ * (backslash-u0000) — the engine's char* model rejects it (sh1_json.c:140,
+ * W120/#486); this parser and JSON.parse keep it (Java strings can hold
+ * NUL).</p>
  *
  * <p>Values map to: {@code LinkedHashMap<String,Object>} for objects
  * (insertion order preserved — duplicate keys resolve LAST-wins like
@@ -208,12 +214,12 @@ public final class CamtrackJson {
     }
 
     /* v9.8 fix (Phase H malformed-JSON battery): the ENGINE's own JSON
-     * parser caps nesting at depth 64 (fog_poc.c jparse_value:
-     * "if (p->failed || p->depth > 64) { p->failed = 1; }") — the port
-     * previously recursed without a cap, so a hostile/corrupted camdat
-     * with thousands of nested arrays crashed the editor with a
-     * StackOverflowError instead of a clean ParseException. Same limit,
-     * same semantics (reject the whole document). */
+     * parser caps nesting at depth 64 (sh1_json.c jparse_value :204:
+     * "if (p->failed || p->depth > 64) { p->failed = 1; return NULL; }")
+     * — the port previously recursed without a cap, so a hostile or
+     * corrupted camdat with thousands of nested arrays crashed the editor
+     * with a StackOverflowError instead of a clean ParseException. Same
+     * limit, same semantics (reject the whole document). */
     private static final int MAX_DEPTH = 64;
 
     void ws() {
@@ -571,9 +577,11 @@ public final class CamtrackJson {
    * <p><b>v9.8 fix (Phase H harness finding):</b> ECMAScript switches to
    * the exponential form for {@code |v| >= 1e21} ("1e+308", not a
    * 309-digit plain integer). The previous plain-decimal expansion was
-   * valid JSON semantically, but the ENGINE's JSON number scanner
-   * tokenises into a 64-byte buffer — a 309-digit literal overflows it
-   * and made the WHOLE camdat fail to load ("JSON parse error"). Java's
+   * valid JSON semantically, but ECMAScript's Number::toString is the
+   * reference editor's export format — and a 309-digit literal was
+   * also hostile to the engine's pre-W120 63-char token buffer (the
+   * current scanner, sh1_json.c:283-306, grows unbounded and scans such
+   * a literal whole, to its nearest double). Java's
    * {@code Double.toString} digits are exact-round-trip on every JDK
    * (shortest on JDK 19+), reformatted to the ECMAScript shape: mantissa
    * without a trailing {@code .0}, {@code e} with an explicit exponent
@@ -622,7 +630,7 @@ public final class CamtrackJson {
 
   /* ------------------------------------------------------------------ */
   /* typed accessors — the jstr()/jnum()/jbool()/jget() lookup helpers   */
-  /* mirror the ENGINE's own semantics (fog_poc.c): wrong-typed values   */
+  /* mirror the ENGINE's own semantics (sh1_json.c): wrong-typed values  */
   /* degrade to the DEFAULT, exactly like the engine's parser            */
 
   static Object jget(Map<String, Object> obj, String key) {
