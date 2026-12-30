@@ -668,11 +668,15 @@ public final class CamtrackJson {
     return def;
   }
 
-  /** engine jint(): the number truncated toward zero, else def */
+  /** engine jint() (sh1_json.c:390-393 via jd2i :386-389): truncate toward
+   *  zero in range; INT_MIN for every non-fitting value (NaN/-inf/+inf/out
+   *  of int32 — the x86-64 cvttsd2si "integer indefinite" law), else def */
   static int jint(Map<String, Object> obj, String key, int def) {
     Object v = jget(obj, key);
     if (v instanceof Double) {
-      return (int) (double) (Double) v;
+      double d = (Double) v;
+      if (!(d > -2147483649.0 && d < 2147483648.0)) return Integer.MIN_VALUE;
+      return (int) d;
     }
     return def;
   }
