@@ -555,11 +555,11 @@ static int run_window_android(LiveApp *A) {
      * grabFrame() "Null when the engine has not presented anything
      * yet": the JNI grab gate keys on w <= 0, sh1_jni.c:704). The old
      * form set the raster size at loop ENTRY, so an engine booted
-     * invisible (the unbounded !g_and_visible skip window, :713) served
+     * invisible (the unbounded !g_and_visible skip window, :725) served
      * grab_frame the UNINITIALIZED malloc — saveThumbnail cached a
      * garbage PNG and the F6 watchdog's "nothing presented at all" arm
-     * (px == null, Sh1WallpaperService.java:2423) could never fire. The
-     * present paths (the live blit :817 + the frozen one-shot :697)
+     * (px == null, Sh1WallpaperService.java:2460) could never fire. The
+     * present paths (the live blit :806 + the frozen one-shot :698)
      * re-publish w/h with the snapshot under this same lock. */
     g_stat_w = 0;  g_stat_h = 0;
     g_stat_fps = 0.0;  g_stat_frame_ms = 0.0;  g_stat_frozen = 0;

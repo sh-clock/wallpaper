@@ -807,9 +807,9 @@ public class Sh1WallpaperService extends WallpaperService {
    * model). W213 (scope): the engine's ABSENT-override boot does NOT
    * stop at the map0 default — after the camdat fold it walks the
    * recipe channel: the env's own bootWeather recipe tier
-   * (sh1_main.c:7198-7208, gated by the GLB's per-overlay
+   * (sh1_main.c:7224-7249, gated by the GLB's per-overlay
    * particle-compile bits), then the GLB's ROOM-ORIGINAL field_17
-   * (sh1_main.c:7218-7224, load_screen.c:35-36 — e.g. 5 the sewer
+   * (sh1_main.c:7259-7261+, load_screen.c:35-36 — e.g. 5 the sewer
    * rain). NEITHER tier is readable from camdat.json, so this
    * bookkeeping cannot mirror them: for a hand-edited camdat with no
    * weatherTarget on a rain-room GLB the engine boots rain while this
@@ -835,7 +835,7 @@ public class Sh1WallpaperService extends WallpaperService {
        * useWeather gate), and the engine resolves the model by the
        * RUNNING GLB (camdat_load's basename match + the FIRST-MODEL
        * fallback, sh1_camdat.c:602-624) and the track by the boot's
-       * --track N (else its playTarget, :728-732). The prefs
+       * --track N (else its playTarget, sh1_camdat.c:941-945). The prefs
        * resolution stays the pre-boot fallback (a wallpaper that
        * never booted shows the selection it WILL boot). */
       String running = sAppliedScene;
@@ -857,10 +857,10 @@ public class Sh1WallpaperService extends WallpaperService {
    * booted GLB matches no model: the bundled default scene / the cutscene
    * GLB / a GLB dropped from the camdat, sh1_camdat.c:602-624) and the
    * track the boot selected (the --track N index — the engine hard-errors
-   * an out-of-range one at sh1_main.c:6366-6370, the app's stale-index
+   * an out-of-range one at sh1_main.c:6393-6400, the app's stale-index
    * fallback is the playTarget — else the engine's playTarget law: the
    * first ENABLED kept track, track 0 when none is enabled,
-   * sh1_camdat.c:893-897/:898).
+   * sh1_camdat.c:941-946).
    */
   private static int runningSceneWeather(JSONObject root, String glbFile, int trackIdx) {
     try {
@@ -872,7 +872,7 @@ public class Sh1WallpaperService extends WallpaperService {
       java.util.ArrayList<JSONObject> kept = keptTracksOf(model);
       if (kept.isEmpty()) {
         /* the engine's fallback to a model with zero kept tracks makes
-         * camdat_load itself fail (:884/:898 — trackCount 0 -> return 0,
+         * camdat_load itself fail (:908-910/:936-940 — trackCount 0 -> return 0,
          * no camdat at all) — the MAP0 boot recipe stands. */
         return MAP0_DEFAULT_WEATHER;
       }
@@ -1046,7 +1046,7 @@ public class Sh1WallpaperService extends WallpaperService {
       JSONObject track = null;
       /* W121 (the W5-2 kept-space law): the KEPT track list — the
        * engine compacts camdat_load_track's survivors
-       * (sh1_camdat.c:887-891) and Sh1Camdat's parse enumerates the
+       * (sh1_camdat.c:913-917) and Sh1Camdat's parse enumerates the
        * same kept list (Sh1Camdat.java:302-324); SH1_TRACK indexes
        * THAT list, so the raw-array read was one track off on every
        * camdat carrying a dropped track (unknown type / a
@@ -1143,7 +1143,7 @@ public class Sh1WallpaperService extends WallpaperService {
        * usable track, Sh1Camdat.java:352-354). The old raw-array read
        * indexed a DIFFERENT model on every camdat carrying a dropped
        * model; out-of-range now RESETS TO 0 like every other reader of
-       * the pref (resolveBootScene :1627/:1641-1643, OtherFragment). */
+       * the pref (resolveBootScene:1653-1656, OtherFragment). */
       JSONObject model = keptModelAt(models, modelIndex);
       if (model == null) {
         return modelEnvWeather(root, modelIndex);
@@ -1151,11 +1151,11 @@ public class Sh1WallpaperService extends WallpaperService {
       java.util.ArrayList<JSONObject> tracks = keptTracksOf(model);
       // v46 (W5-7): a negative/out-of-range SH1_TRACK (the -1 default after
       // every scene switch) resolves to the FIRST ENABLED track at boot —
-      // the engine's own rule (sh1_camdat.c:893-897, playTarget) applies
+      // the engine's own rule (sh1_camdat.c:941-946, playTarget) applies
       // the ACTIVE track's weatherTarget for exactly this state; resolve
       // the display tier the same way instead of skipping it. W121: the
       // walk is over the KEPT list — the engine compacts exactly the
-      // same way (camdat_load_track's `continue', sh1_camdat.c:887-891)
+      // same way (camdat_load_track's `continue', sh1_camdat.c:913-917)
       // and the pref indexes that compacted list.
       if (!tracks.isEmpty() && (trackIndex < 0 || trackIndex >= tracks.size())) {
         trackIndex = 0;
@@ -1254,7 +1254,8 @@ public class Sh1WallpaperService extends WallpaperService {
   /* ---- W121: the strict camdat readers (the W120 #135 law family,
    * Sh1Camdat.java:404-445) — this service's parallel org.json walk
    * reads the SAME camdat fields the engine parses with the JV_STR/
-   * JV_BOOL/JV_NUM gates (sh1_json.c:325-331) and the editor with
+   * JV_BOOL/JV_NUM gates (the JV_* enum, sh1_json.c:4, and the accessor
+ * gates :477-484) and the editor with
    * typeof gates (camtrack.html sanitizeTrack/sanitizeEnv), but it
    * used org.json's COERCING accessors — the display/boot tiers then
    * disagreed with the engine on every hand-edited camdat (a numeric
@@ -1333,7 +1334,7 @@ public class Sh1WallpaperService extends WallpaperService {
 
   /* ---- W121: the kept-space enumeration (the v46 W5-2 law,
    * Sh1Camdat.java:302-324 + the engine's own compaction,
-   * sh1_camdat.c:887-891) — the app writes SH1_TRACK/SH1_SCENE in
+   * sh1_camdat.c:913-917) — the app writes SH1_TRACK/SH1_SCENE in
    * Sh1Camdat's KEPT space; these walks enumerate the same space ---- */
 
   /** camdat_parse_type's 8 known types (sh1_camdat.c:165-175) + the
@@ -1393,7 +1394,7 @@ public class Sh1WallpaperService extends WallpaperService {
   }
 
   /** the kept model for a SH1_SCENE index — out-of-range RESETS TO 0,
-   * the app's own rule everywhere else (resolveBootScene :1627/:1641-1643,
+   * the app's own rule everywhere else (resolveBootScene:1653-1656,
    * OtherFragment :1199-1201); the old readers CLAMPED to the last raw
    * model and resolved a model the boot never booted. */
   private static JSONObject keptModelAt(JSONArray models, int index) {
@@ -1407,7 +1408,9 @@ public class Sh1WallpaperService extends WallpaperService {
     return kept.get(index);
   }
 
-  /** the persisted active scene index, clamped to the camdat model list */
+  /** the RAW persisted scene index — consumers clamp/reset to 0 on an
+   * out-of-range value (resolveBootScene, keptModelAt), this returns the
+   * pref unclamped */
   public static int getActiveSceneIndex(SharedPreferences prefs) {
     return prefs.getInt(PREF.SH1_SCENE, DEF.SH1_SCENE);
   }
@@ -1743,7 +1746,7 @@ public class Sh1WallpaperService extends WallpaperService {
       return;  // not running (or the editor preview owns the engine)
     }
     /* w10: the runtime delta must resolve through the SAME override chain
-     * the boot path uses (restartEngine:1394-1405 — the F11 per-track /
+     * the boot path uses (restartEngine:1936-1947 — the F11 per-track /
      * per-scene pins FIRST, then the effective chain) — the old runtime
      * form resolved getEffectiveEnv/getUserWeather alone, so any pinned
      * env/weather silently reverted within a minute (the default Auto
@@ -1781,7 +1784,7 @@ public class Sh1WallpaperService extends WallpaperService {
     // loops) start/stop with it. W182: the BED-ONLY re-assert — the
     // engine keeps the BGM clock and the cutscene timeline through a
     // runtime weather change (sh1_audio_bed_start re-keys ONLY the bed,
-    // sh1_audio.c:3614-3675); the old full scheduleBoot hard-restarted
+    // sh1_audio.c:3663-3724); the old full scheduleBoot hard-restarted
     // the room's song from t=0 and replayed every already-fired XA
     // voiceline against the RUNNING engine.
     if (audioRain(sAppliedWeather) != rainWas) {
@@ -1863,7 +1866,7 @@ public class Sh1WallpaperService extends WallpaperService {
       return;
     }
     /* w10: the runtime delta must resolve through the SAME override chain
-     * the boot path uses (restartEngine:1394-1405 — the F11 per-track /
+     * the boot path uses (restartEngine:1936-1947 — the F11 per-track /
      * per-scene pins FIRST, then the effective chain) — the old runtime
      * form resolved getEffectiveEnv/getUserWeather alone, so any pinned
      * env/weather silently reverted within a minute (the default Auto
@@ -2958,8 +2961,11 @@ public class Sh1WallpaperService extends WallpaperService {
   /**
    * A fresh surface-binding generation for the editor's preview Surface
    * (the native side's newest-live-wins table: the editor's binding is
-   * always newer than any wallpaper engine's, so the preview owns the
-   * raster while the editor is open).
+   * newer than any engine constructed BEFORE the session began, so the
+   * preview owns the raster while the editor is open; a wallpaper engine
+   * constructed DURING the session (e.g. the system picker while the
+   * editor is backgrounded) draws a higher gen and wins the raster —
+   * newest-live-wins, not an enforced editor priority).
    */
   public static int newBindingGen() {
     return sGen.incrementAndGet();
