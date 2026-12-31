@@ -1156,13 +1156,13 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
     /* W89 (item 3): +112 for the water-FX OT entries (40 kind-8 ripple
      * quads + 72 kind-9 sheet quads = the g_fxWater/g_fxSheet caps). */
     PostEnt *post = (PostEnt *)malloc(sizeof(PostEnt) *
-                                      (size_t)(nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX +
+                                      (size_t)(nQuadMax + WEATHER_PARTICLE_COUNT_MAX + FIRE_COUNT_MAX +
                                                nAcidSmokeCap + nDroolCap + nGlassTvCap + 65 + 112));
-    int nPostCap = nQuadMax + SNOW_COUNT_MAX + FIRE_COUNT_MAX +
+    int nPostCap = nQuadMax + WEATHER_PARTICLE_COUNT_MAX + FIRE_COUNT_MAX +
                    nAcidSmokeCap + nDroolCap + nGlassTvCap + 65 + 112;   /* W77: + the fire family; W87: + acid/smoke; W89: + the water fx; W92-n: + glass/TV (PoC #345); W123: + drool (PoC W102 A1-F2) */
     /* v43 (the branch-update, twin fog_poc.c:13203-13204 verbatim): the +65
      * headroom (64 FxPrim slots + 1) is the alloc's own worst-case guard —
-     * the zone collect's pushes must stay under SNOW_COUNT_MAX + 65 like
+     * the zone collect's pushes must stay under WEATHER_PARTICLE_COUNT_MAX + 65 like
      * the SW twin (the TV collect's 24 now ride their own +24 reserve
      * above — the V45 B2-F1 form). */
 
@@ -1187,10 +1187,10 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
     if (R->dbgItem < 0) {
         sh_tvpaint_collect(gteViewP, &sc->sh1x, &viewProj, &view, fb, R,
                            post, &nPost, &seq, g_hwTvq, &g_hwNTvq, 24,
-                           nQuadMax + SNOW_COUNT_MAX + 1);
+                           nQuadMax + WEATHER_PARTICLE_COUNT_MAX + 1);
     }
     if (S && S->enabled && R->dbgItem < 0) {
-        for (int i = 0; i < S->addedCount && i < SNOW_COUNT_MAX; i++) {
+        for (int i = 0; i < S->addedCount && i < WEATHER_PARTICLE_COUNT_MAX; i++) {
             const SnowPart *p = &S->p[i];
             if (p->hide) continue;               /* engine: type_1F >= 240  */
             if (p->state == 0) continue;         /* Spawn state not drawn   */
@@ -1316,7 +1316,7 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
         /* ---- v8: collect the visible RAIN (Particle_RainDraw, pure
          * render) — the pass-1 bank [addedCount, +addedCount1) ---- */
         for (int i = S->addedCount;
-             i < S->addedCount + S->addedCount1 && i < SNOW_COUNT_MAX; i++) {
+             i < S->addedCount + S->addedCount1 && i < WEATHER_PARTICLE_COUNT_MAX; i++) {
             const SnowPart *p = &S->p[i];
             if (p->state == 0) continue;          /* Spawn state not drawn  */
             /* world positions — engine Q12, y-down; glTF y = datum - y.
@@ -2560,7 +2560,7 @@ static int hw_build_batch(Frame *fb, const Renderer *R, const CamPose *cam) {
      * 'lens effect above the water'). */
     fx_lens_exec(fb, R, cam);
     /* W182: the twin's CURRENT form (poc sh1_water.c:4623) passes
-     * nPostCap — the W92-n narrow cap (nQuadMax + SNOW_COUNT_MAX + 65
+     * nPostCap — the W92-n narrow cap (nQuadMax + WEATHER_PARTICLE_COUNT_MAX + 65
      * + 112) was an alignment to the W78-era twin (371a569), and the
      * twin has since grown the cap to the full nPostCap (the fire/
      * acid-smoke/drool/glass-TV reserves). The W92-d drift flag
