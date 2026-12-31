@@ -802,33 +802,34 @@ public final class CamtrackDoc {
         tr.start = vec3(CamtrackJson.jget(raw, "start"),
             new double[]{0, 1, 0});
         tr.end = vec3(CamtrackJson.jget(raw, "end"), new double[]{1, 1, 0});
-        tr.speedMS = Math.max(CamtrackJson.jnum(raw, "speedMS", 1), 0.001);
+        tr.speedMS = Math.max(jnumfin(raw, "speedMS", 1), 0.001);
         tr.lookMode = pickLook(raw, TYPE_LINE);
         tr.lookAt = vec3(CamtrackJson.jget(raw, "lookAt"),
             new double[]{0, 1, 0});
-        tr.yawDeg = CamtrackJson.jnum(raw, "yawDeg", 0);
-        tr.pitchDeg = CamtrackJson.jnum(raw, "pitchDeg", 0);
+        tr.yawDeg = jnumfin(raw, "yawDeg", 0);
+        tr.pitchDeg = jnumfin(raw, "pitchDeg", 0);
         break;
       }
       case TYPE_CIRCLE: {
         tr.center = vec3(CamtrackJson.jget(raw, "center"),
             new double[]{0, 1, 0});
-        tr.radiusX = Math.max(CamtrackJson.jnum(raw, "radiusX", 1), 0.01);
-        double rzDef = CamtrackJson.isNum(CamtrackJson.jget(raw, "radiusZ"))
-            ? (Double) CamtrackJson.jget(raw, "radiusZ") : tr.radiusX;
-        tr.radiusZ = Math.max(rzDef, 0.01);
-        tr.startAngleDeg = CamtrackJson.jnum(raw, "startAngleDeg", 0);
+        tr.radiusX = Math.max(jnumfin(raw, "radiusX", 1), 0.01);
+        /* the JS twin: Math.max(fin(raw.radiusZ, tr.radiusX), 0.01)
+         * (camtrack.html:8603-8604) — a non-finite radiusZ falls to the
+         * radiusX default, exactly fin()'s law */
+        tr.radiusZ = Math.max(jnumfin(raw, "radiusZ", tr.radiusX), 0.01);
+        tr.startAngleDeg = jnumfin(raw, "startAngleDeg", 0);
         tr.direction = pick(CamtrackJson.jstr(raw, "direction", null),
             new String[]{DIR_CW, DIR_CCW}, DIR_CW);
-        tr.speedDegS = Math.max(CamtrackJson.jnum(raw, "speedDegS", 6), 0.001);
+        tr.speedDegS = Math.max(jnumfin(raw, "speedDegS", 6), 0.001);
         tr.arcBounds = boundsRule(raw, "arcMinDeg", "arcMaxDeg");
-        tr.arcMinDeg = CamtrackJson.jnum(raw, "arcMinDeg", -90);
-        tr.arcMaxDeg = CamtrackJson.jnum(raw, "arcMaxDeg", 90);
+        tr.arcMinDeg = jnumfin(raw, "arcMinDeg", -90);
+        tr.arcMaxDeg = jnumfin(raw, "arcMaxDeg", 90);
         tr.lookMode = pickLook(raw, TYPE_CIRCLE);
         double[] centerRef = tr.center;
         tr.lookAt = vec3Or(CamtrackJson.jget(raw, "lookAt"), centerRef.clone());
-        tr.yawDeg = CamtrackJson.jnum(raw, "yawDeg", 0);
-        tr.pitchDeg = CamtrackJson.jnum(raw, "pitchDeg", 0);
+        tr.yawDeg = jnumfin(raw, "yawDeg", 0);
+        tr.pitchDeg = jnumfin(raw, "pitchDeg", 0);
         break;
       }
       case TYPE_CURVE:
@@ -851,67 +852,67 @@ public final class CamtrackDoc {
           pts.add(v != null ? v : new double[]{0, 1, 0});
         }
         tr.points = pts;
-        tr.speedMS = Math.max(CamtrackJson.jnum(raw, "speedMS", 1), 0.001);
+        tr.speedMS = Math.max(jnumfin(raw, "speedMS", 1), 0.001);
         tr.lookMode = pickLook(raw, type);
         tr.lookAt = vec3(CamtrackJson.jget(raw, "lookAt"),
             new double[]{0, 1, 0});
-        tr.yawDeg = CamtrackJson.jnum(raw, "yawDeg", 0);
-        tr.pitchDeg = CamtrackJson.jnum(raw, "pitchDeg", 0);
+        tr.yawDeg = jnumfin(raw, "yawDeg", 0);
+        tr.pitchDeg = jnumfin(raw, "pitchDeg", 0);
         break;
       }
       case TYPE_SPIRAL: {
         tr.center = vec3(CamtrackJson.jget(raw, "center"),
             new double[]{0, 1, 0});
         tr.radiusStart = Math.max(
-            CamtrackJson.jnum(raw, "radiusStart", 2.5), 0.02);
-        tr.radiusEnd = Math.max(CamtrackJson.jnum(raw, "radiusEnd", 1), 0.02);
-        tr.yStart = CamtrackJson.jnum(raw, "yStart", 0);
-        tr.yEnd = CamtrackJson.jnum(raw, "yEnd", 0);
-        tr.startAngleDeg = CamtrackJson.jnum(raw, "startAngleDeg", 0);
+            jnumfin(raw, "radiusStart", 2.5), 0.02);
+        tr.radiusEnd = Math.max(jnumfin(raw, "radiusEnd", 1), 0.02);
+        tr.yStart = jnumfin(raw, "yStart", 0);
+        tr.yEnd = jnumfin(raw, "yEnd", 0);
+        tr.startAngleDeg = jnumfin(raw, "startAngleDeg", 0);
         tr.direction = pick(CamtrackJson.jstr(raw, "direction", null),
             new String[]{DIR_CW, DIR_CCW}, DIR_CW);
         tr.turns = clamp(CamtrackJson.jnum(raw, "turns", 1.25), 0.05, 20);
-        tr.speedDegS = Math.max(CamtrackJson.jnum(raw, "speedDegS", 15), 0.001);
+        tr.speedDegS = Math.max(jnumfin(raw, "speedDegS", 15), 0.001);
         tr.lookMode = pickLook(raw, TYPE_SPIRAL);
         tr.lookAt = vec3Or(CamtrackJson.jget(raw, "lookAt"),
             tr.center.clone());
-        tr.yawDeg = CamtrackJson.jnum(raw, "yawDeg", 0);
-        tr.pitchDeg = CamtrackJson.jnum(raw, "pitchDeg", 0);
+        tr.yawDeg = jnumfin(raw, "yawDeg", 0);
+        tr.pitchDeg = jnumfin(raw, "pitchDeg", 0);
         break;
       }
       case TYPE_ZIGZAG: {
         tr.center = vec3(CamtrackJson.jget(raw, "center"),
             new double[]{0, 1, 0});
-        tr.sizeX = Math.max(CamtrackJson.jnum(raw, "sizeX", 4), 0.05);
-        tr.sizeZ = Math.max(CamtrackJson.jnum(raw, "sizeZ", 3), 0.05);
+        tr.sizeX = Math.max(jnumfin(raw, "sizeX", 4), 0.05);
+        tr.sizeZ = Math.max(jnumfin(raw, "sizeZ", 3), 0.05);
         double lv = CamtrackJson.jnum(raw, "lanes", 3);
         int lanes = (int) (lv >= 0 ? lv + 0.5 : lv - 0.5);   // Math.round
         if (lanes == 0) {
           lanes = 2;                       // the "|| 2" rule
         }
         tr.lanes = Math.max(2, Math.min(64, lanes));
-        tr.speedMS = Math.max(CamtrackJson.jnum(raw, "speedMS", 1), 0.001);
+        tr.speedMS = Math.max(jnumfin(raw, "speedMS", 1), 0.001);
         tr.lookMode = pickLook(raw, TYPE_ZIGZAG);
         tr.lookAt = vec3(CamtrackJson.jget(raw, "lookAt"),
             new double[]{0, 1, 0});
-        tr.yawDeg = CamtrackJson.jnum(raw, "yawDeg", 0);
-        tr.pitchDeg = CamtrackJson.jnum(raw, "pitchDeg", 0);
+        tr.yawDeg = jnumfin(raw, "yawDeg", 0);
+        tr.pitchDeg = jnumfin(raw, "pitchDeg", 0);
         break;
       }
       case TYPE_FIGURE8: {
         tr.center = vec3(CamtrackJson.jget(raw, "center"),
             new double[]{0, 1, 0});
-        tr.semiX = Math.max(CamtrackJson.jnum(raw, "semiX", 2), 0.02);
-        tr.semiZ = Math.max(CamtrackJson.jnum(raw, "semiZ", 1.5), 0.02);
-        tr.startAngleDeg = CamtrackJson.jnum(raw, "startAngleDeg", 0);
+        tr.semiX = Math.max(jnumfin(raw, "semiX", 2), 0.02);
+        tr.semiZ = Math.max(jnumfin(raw, "semiZ", 1.5), 0.02);
+        tr.startAngleDeg = jnumfin(raw, "startAngleDeg", 0);
         tr.direction = pick(CamtrackJson.jstr(raw, "direction", null),
             new String[]{DIR_CW, DIR_CCW}, DIR_CW);
-        tr.speedDegS = Math.max(CamtrackJson.jnum(raw, "speedDegS", 12), 0.001);
+        tr.speedDegS = Math.max(jnumfin(raw, "speedDegS", 12), 0.001);
         tr.lookMode = pickLook(raw, TYPE_FIGURE8);
         tr.lookAt = vec3Or(CamtrackJson.jget(raw, "lookAt"),
             tr.center.clone());
-        tr.yawDeg = CamtrackJson.jnum(raw, "yawDeg", 0);
-        tr.pitchDeg = CamtrackJson.jnum(raw, "pitchDeg", 0);
+        tr.yawDeg = jnumfin(raw, "yawDeg", 0);
+        tr.pitchDeg = jnumfin(raw, "pitchDeg", 0);
         break;
       }
       default: {  // fixed
@@ -924,16 +925,16 @@ public final class CamtrackDoc {
          * and serialize() then PERSISTED the wrong default into camdat.json. */
         tr.position = vec3(CamtrackJson.jget(raw, "position"),
             new double[]{1, 1, 0});
-        tr.yawDeg = CamtrackJson.jnum(raw, "yawDeg", 0);
-        tr.pitchDeg = CamtrackJson.jnum(raw, "pitchDeg", 0);
-        tr.yawSpeedDegS = CamtrackJson.jnum(raw, "yawSpeedDegS", 0);
-        tr.pitchSpeedDegS = CamtrackJson.jnum(raw, "pitchSpeedDegS", 0);
+        tr.yawDeg = jnumfin(raw, "yawDeg", 0);
+        tr.pitchDeg = jnumfin(raw, "pitchDeg", 0);
+        tr.yawSpeedDegS = jnumfin(raw, "yawSpeedDegS", 0);
+        tr.pitchSpeedDegS = jnumfin(raw, "pitchSpeedDegS", 0);
         tr.yawBounds = boundsRule(raw, "yawMinDeg", "yawMaxDeg");
-        tr.yawMinDeg = CamtrackJson.jnum(raw, "yawMinDeg", -45);
-        tr.yawMaxDeg = CamtrackJson.jnum(raw, "yawMaxDeg", 45);
+        tr.yawMinDeg = jnumfin(raw, "yawMinDeg", -45);
+        tr.yawMaxDeg = jnumfin(raw, "yawMaxDeg", 45);
         tr.pitchBounds = boundsRule(raw, "pitchMinDeg", "pitchMaxDeg");
-        tr.pitchMinDeg = CamtrackJson.jnum(raw, "pitchMinDeg", -10);
-        tr.pitchMaxDeg = CamtrackJson.jnum(raw, "pitchMaxDeg", 10);
+        tr.pitchMinDeg = jnumfin(raw, "pitchMinDeg", -10);
+        tr.pitchMaxDeg = jnumfin(raw, "pitchMaxDeg", 10);
         /* v48 WAJ-16 (4): the v45 F-1 round-trip fix — the C parses
          * lookMode BEFORE the type switch (sh1_camdat.c:217) and the
          * JS twin (camtrack.html:7182-7184) parses the trio for fixed too;
@@ -1607,6 +1608,26 @@ public final class CamtrackDoc {
     return !Double.isNaN(d) && !Double.isInfinite(d);
   }
 
+  /* W223 (the W87-H "B-B4 doctrine's completion" — the fin() twin):
+   * a NON-FINITE counts as ABSENT (the field's own default), exactly
+   * the JS editor's fin(v, def) (camtrack.html:8496, `typeof v ===
+   * 'number' && isFinite(v) ? v : def`) and the C's jnumfin
+   * (sh1_camdat.c:269-272, `JV_NUM && isfinite(num)`). The plain jnum
+   * keep is correct ONLY for the two-sided-clamped fields (fovDeg
+   * 5..140, lazyRateDegS 1..720, turns 0.05..20 — and lanes' round-
+   * then-clamp 2..64), whose clamps tame ±Infinity identically on all
+   * three sides; every Math.max(x, floor)-only measurement field and
+   * every bare passthrough (yaw/pitch Degs, startAngleDeg, the arc/
+   * yaw/pitch Min/MaxDeg pairs) leaked a parsed ±Infinity (JSON 1e999
+   * -> Double.POSITIVE_INFINITY, the strtod->inf the C mini parser
+   * also yields) into the model and the export (r4(Infinity) ->
+   * formatNumber -> JSON null), where both references write the field
+   * default. */
+  static double jnumfin(Map<String, Object> raw, String key, double def) {
+    Object v = CamtrackJson.jget(raw, key);
+    return v instanceof Double && isFinite((Double) v) ? (Double) v : def;
+  }
+
   /** pick(v, list, def) — the JS pick() over a string domain */
   static String pick(String v, String[] domain, String def) {
     if (v != null) {
@@ -1626,7 +1647,12 @@ public final class CamtrackDoc {
 
   /**
    * The bounds-flag reconstruction rule: min != null AND max != null AND
-   * num(max, 1) > num(min, 0) — used for arc / yaw / pitch bounds.
+   * fin(max, 1) > fin(min, 0) — used for arc / yaw / pitch bounds. W223:
+   * the fin() twin of the JS rule (camtrack.html:8608/:8755/:8757) — a
+   * non-finite min/max falls to the 0/1 gate defaults, never leaks
+   * ±Infinity into the comparison (arcMinDeg 1e999 + arcMaxDeg 5 is
+   * BOUNDED (fin(5,1) > fin(1e999,0)) with the -90 default, exactly
+   * like both references).
    */
   private static boolean boundsRule(
       Map<String, Object> raw, String minKey, String maxKey) {
@@ -1635,8 +1661,8 @@ public final class CamtrackDoc {
     if (mn == null || mx == null) {
       return false;
     }
-    double mnv = mn instanceof Double ? (Double) mn : 0;
-    double mxv = mx instanceof Double ? (Double) mx : 1;
+    double mnv = isNumFinite(mn) ? (Double) mn : 0;
+    double mxv = isNumFinite(mx) ? (Double) mx : 1;
     return mxv > mnv;
   }
 
