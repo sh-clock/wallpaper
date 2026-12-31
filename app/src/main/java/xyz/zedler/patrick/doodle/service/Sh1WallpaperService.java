@@ -2413,8 +2413,13 @@ public class Sh1WallpaperService extends WallpaperService {
       } catch (InterruptedException e) {
         return;
       }
-      if (gen != sBootGen.get() || !sEngineStarted) {
-        return;   // superseded by a newer boot
+      if (gen != sBootGen.get() || !sEngineStarted || sEditorSession) {
+        return;   // superseded by a newer boot — or the editor preview
+                  // session took the engine over (W228/C-2: it keeps
+                  // sEngineStarted true and never bumps sBootGen, so a
+                  // boot-era observer sleeping into the session would
+                  // cache the EDITOR's frame as the wallpaper's thumbnail
+                  // — and the F6 arm could write prefs mid-session)
       }
       SharedPreferences prefs = getPrefs(context);
       // F9 + v9.2 F30: cache the engine's own presented frame as the
@@ -2437,7 +2442,8 @@ public class Sh1WallpaperService extends WallpaperService {
       } catch (InterruptedException e) {
         return;
       }
-      if (gen != sBootGen.get() || !sEngineStarted || !frameLooksBroken()) {
+      if (gen != sBootGen.get() || !sEngineStarted || sEditorSession
+          || !frameLooksBroken()) {
         return;
       }
       fallbackToBundledScene(context, scene);
