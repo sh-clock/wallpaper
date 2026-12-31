@@ -3254,8 +3254,27 @@ public class Sh1WallpaperService extends WallpaperService {
       // free the native binding even if the surface callbacks were
       // skipped; harmless if the slot is already gone
       Sh1Native.surfaceDestroyed(mGen);
-      // v10.1 BUG 2: this wallpaper engine instance is gone
-      sEngineInstances.decrementAndGet();
+      // v10.1 BUG 2: this wallpaper engine instance is gone — the LAST
+      // one's teardown must not leave the headless engine running (the
+      // 33 ms idle-loop wakeups + the room GLB held in RAM — the exact
+      // state the V49 restart path stops outright). W228/C-3: stop on
+      // the single sExecutor (stop() must stay off the main thread,
+      // Sh1Native.stop's own contract); the run-time re-check keeps an
+      // editor session that began in between the owner of the engine,
+      // and any LATER boot's task is queued behind this one (FIFO), so
+      // the stop can never hit a fresh boot.
+      if (sEngineInstances.decrementAndGet() == 0 && sEngineStarted
+          && !sEditorSession) {
+        sExecutor.execute(() -> {
+          if (sEngineStarted && !sEditorSession) {
+            Sh1AudioPlayer.stop();   // W95-P3: no live engine = silent
+            Sh1Native.stop();
+            sEngineStarted = false;
+            Log.i(TAG, "teardown: last wallpaper engine destroyed — "
+                + "engine stopped (the V49 headless law)");
+          }
+        });
+      }
       // v48 WAJ-8: its visibility no longer counts (anyEngineVisible)
       sLiveEngines.remove(this);
       updateAudioActivity();   // W95-P3: no live engine = silent
