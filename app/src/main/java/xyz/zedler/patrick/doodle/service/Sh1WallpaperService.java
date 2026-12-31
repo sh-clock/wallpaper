@@ -39,6 +39,7 @@ import xyz.zedler.patrick.doodle.Constants.DEF;
 import xyz.zedler.patrick.doodle.Constants.PREF;
 import xyz.zedler.patrick.doodle.Constants.SH1;
 import xyz.zedler.patrick.doodle.util.PrefsUtil;
+import xyz.zedler.patrick.doodle.util.CamtrackJson;
 import xyz.zedler.patrick.doodle.util.Sh1Camdat;
 import xyz.zedler.patrick.doodle.util.Sh1Storage;
 
@@ -1230,7 +1231,24 @@ public class Sh1WallpaperService extends WallpaperService {
     while ((n = in.read(buf)) > 0) {
       bos.write(buf, 0, n);
     }
-    return new JSONObject(bos.toString("UTF-8"));
+    String text = bos.toString("UTF-8");
+    /* W228/C-1: the engine's camdat fold keeps the FIRST duplicate key
+     * (the W137 law, sh1_json.c:349-352 — jget returns the earliest match,
+     * jpush appends both) while org.json keeps the LAST — a hand-edited
+     * camdat with a duplicated key would silently resolve weather/env/
+     * boot fields to a DIFFERENT entry than the engine boots. The doc
+     * layer refuses such files outright (CamtrackDoc.java's parse — the
+     * W205 #367 law); this reader mirrors the refusal: reject the parse
+     * naming the key (the callers' existing catch arms fall back to the
+     * documented defaults / the engine keeps its own first-wins fold). */
+    String dup = CamtrackJson.duplicateKey(text);
+    if (dup != null) {
+      Log.w(TAG, "camdat: duplicate key \"" + dup + "\" — refusing the "
+          + "org.json read (the engine keeps the FIRST entry, "
+          + "sh1_json.c W137; CamtrackDoc refuses this file too)");
+      throw new org.json.JSONException("duplicate key: " + dup);
+    }
+    return new JSONObject(text);
   }
 
   /* ---- W121: the strict camdat readers (the W120 #135 law family,
