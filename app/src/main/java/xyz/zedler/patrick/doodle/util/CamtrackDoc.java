@@ -524,14 +524,19 @@ public final class CamtrackDoc {
       entry.fogon = CamtrackJson.jbool(m, "fogon", false);
       entry.nighton = CamtrackJson.jbool(m, "nighton", false);
       entry.flashlighton = CamtrackJson.jbool(m, "flashlighton", false);
+      /* W223: the reference bounds-presence gate — BOTH min and max must
+       * be arrays (camtrack.html:8780 `m.bounds && Array.isArray(
+       * m.bounds.min) && Array.isArray(m.bounds.max)`) or the model keeps
+       * bounds = null (exported "bounds": null by docToJSON :8419); the
+       * old rule materialized [0,0,0]/[0,0,0] bounds from ANY bounds
+       * object. vec3 then coerces each side exactly like the reference
+       * (a <3-element array falls to the [0,0,0] default, :8781). */
       Map<String, Object> bounds = CamtrackJson.asObj(CamtrackJson.jget(m, "bounds"));
-      if (bounds != null) {
-        double[] mn = vec3(CamtrackJson.jget(bounds, "min"), new double[]{0, 0, 0});
-        double[] mx = vec3(CamtrackJson.jget(bounds, "max"), new double[]{0, 0, 0});
-        if (mn != null && mx != null) {
-          entry.boundsMin = mn;
-          entry.boundsMax = mx;
-        }
+      if (bounds != null
+          && CamtrackJson.asArr(CamtrackJson.jget(bounds, "min")) != null
+          && CamtrackJson.asArr(CamtrackJson.jget(bounds, "max")) != null) {
+        entry.boundsMin = vec3(CamtrackJson.jget(bounds, "min"), new double[]{0, 0, 0});
+        entry.boundsMax = vec3(CamtrackJson.jget(bounds, "max"), new double[]{0, 0, 0});
       }
       List<Object> tracks = CamtrackJson.asArr(CamtrackJson.jget(m, "tracks"));
       if (tracks != null) {
