@@ -107,7 +107,7 @@ public final class Sh1Native {
      * apply an environment preset at runtime (Gfx_MapEnvSet(idx,idx)) —
      * consumed by the engine's realtime loop through its own
      * mode-application path (the first pass consumes any pending slot,
-     * sh1_android_glue.c:585-586); a request landing while no engine
+     * sh1_android_glue.c:596-598); a request landing while no engine
      * runs is HELD in the pending slot and applied by the NEXT
      * engine's first pass — callers must not enqueue while stopped
      * (the boot arguments carry the persisted state instead).
@@ -394,7 +394,7 @@ public final class Sh1Native {
      * of a ctrl-0x07 event (-1 = not a CC7 event — the scheduler's own
      * tracker consumes it at the event's fire moment, mirroring the
      * engine's control_change case 0x7, smf_io.c:1548-1552; the C twin's
-     * bgm_fire BGMEV_OTHER branch, sh1_bgm.c:764-769). Null when
+     * bgm_fire BGMEV_OTHER branch, sh1_bgm.c:821-833). Null when
      * index is out of range (the caller iterates
      * 0 .. {@link #nativeBgmEventCount()}).
      */
