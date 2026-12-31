@@ -1174,15 +1174,21 @@ public final class CamtrackDoc {
        * field, CamtrackDoc :995-996's twin) */
       o.put("lensFlare", (double) clampInt(tr.lensFlare, 0, 5));
     }
-    if (tr.envDay != null) {
-      o.put("envDay", (double) clampInt(tr.envDay, 0, 20));
-    }
     if (tr.fixCam != null && TYPE_FIXED.equals(tr.type)) {
       /* v14 (W70): the C twin clamps -1..999 (sh1_camdat.c
        * camdat_load_track); FIXED-type only — the same gate as the JS
        * twin's trackToJSON (camtrack.html) and the engine's resolver
        * (a non-fixed reference is warned + ignored at playback) */
       o.put("fixCam", (double) clampInt(tr.fixCam, -1, 999));
+    }
+    /* v13: the per-track day/night env overrides — W223: emitted AFTER
+     * fixCam, the reference trackToJSON's construction order
+     * (camtrack.html:8400-8405: fixCam, then envDay/envNight; the old
+     * envDay-before-fixCam insertion exported a fixed track carrying
+     * both in a different key order than the reference — a byte-compat
+     * break, JSON.stringify serializing insertion order) */
+    if (tr.envDay != null) {
+      o.put("envDay", (double) clampInt(tr.envDay, 0, 20));
     }
     if (tr.envNight != null) {
       o.put("envNight", (double) clampInt(tr.envNight, 0, 20));
