@@ -1544,14 +1544,25 @@ public final class CamtrackDoc {
 
   /**
    * vec3(v, def) — the ELEMENT-WISE jvec3 rule (the JS twin,
-   * camtrack.html:6984-6989, mirrors the C, sh1_json.c:314-321): ANY
+   * camtrack.html:8536-8546, mirrors the C, sh1_json.c:486-493): ANY
    * array with >= 3 elements is accepted and read element-wise —
-   * number -> itself, true -> 1, anything else (string / false / null /
-   * array / object) -> 0, exactly the C's calloc'd JValue.num
-   * (sh1_json.c:26-29, 162, 184-186). The old all-or-nothing rule defaulted
+   * finite number -> itself, true -> 1, anything else (string / false /
+   * null / array / object) -> 0, exactly the C's calloc'd JValue.num
+   * (sh1_json.c:26-34, :267). The old all-or-nothing rule defaulted
    * the WHOLE vector when any element was not a finite Double (e.g.
    * end: [5,"x",7] -> JS/C [5,0,7] vs the old Java default); def now
    * applies only when the value is not a >=3-element array.
+   *
+   * <p><b>W223 (W87-H): a NON-FINITE element falls to the junk slot 0.</b>
+   * Both references gate element-wise on finiteness — the JS twin's
+   * {@code el} (camtrack.html:8542, {@code (typeof x === 'number' &&
+   * isFinite(x)) ? x : (x === true ? 1 : 0)}) and the C's jvec3fin
+   * (sh1_camdat.c:276-285, the {@code JV_NUM && isfinite(num) || JV_BOOL}
+   * element gate). The old Java rule kept a parsed ±Infinity (the JSON
+   * {@code 1e999} a hostile/hand-edited camdat carries) verbatim: start
+   * [1e999,0,0] -> [Infinity,0,0] vs both references' [0,0,0] — and
+   * serialize() then exported {@code null} (r4(Infinity) ->
+   * JSON.stringify semantics) where both references write 0.</p>
    */
   static double[] vec3(Object v, double[] def) {
     List<Object> arr = CamtrackJson.asArr(v);
@@ -1562,11 +1573,14 @@ public final class CamtrackDoc {
         jvec3El(arr.get(2))};
   }
 
-  /** the element rule: number -> itself (±Infinity included, like the
-   *  C's strtod JV_NUM), true -> 1, everything else -> 0 */
+  /** the element rule (the W87-H law, both references): finite number ->
+   *  itself, true -> 1, everything else (string / false / null / array /
+   *  object / the non-finite ±Infinity doubles) -> 0 — camtrack.html:8542
+   *  el(), sh1_camdat.c:276-285 jvec3fin */
   private static double jvec3El(Object o) {
     if (o instanceof Double) {
-      return (Double) o;
+      double d = (Double) o;
+      return isFinite(d) ? d : 0;
     }
     return Boolean.TRUE.equals(o) ? 1 : 0;
   }
