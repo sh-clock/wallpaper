@@ -966,6 +966,26 @@ public class CamtrackEditorActivity extends AppCompatActivity
   private void initPlaybar() {
     binding.imageEditorPlay.setOnClickListener(v -> {
       playing = !playing;
+      if (playing) {
+        /* W230 (E3a): a play START at/past the cycle's end restarts from
+           0 — the reference's setPlaying(true) does exactly this
+           (camtrack.html:14674, `if (state.t >= playCycle(tr)) state.t =
+           0;`). Without it a FINITE once track that reached its end
+           never restarted: the ENGINE twin clamps once at T (the end
+           pose holds, sh1_playback_selfview.c:628-629), so un-pausing
+           just resumed a frozen end pose — Play looked dead. The seek
+           rides the scrub's own seam (Sh1NativeSafe.seek, the v13
+           editor's exact-pose-on-seek rule). */
+        CamtrackDoc.Track tr = selectedTrack();
+        if (tr != null) {
+          double playable = playableCycle(CamtrackMath.cycleDuration(tr));
+          if (trackTime >= playable) {
+            trackTime = 0;
+            Sh1NativeSafe.seek(0);
+            updatePoseMarker();
+          }
+        }
+      }
       Sh1NativeSafe.setPaused(!playing);
       updatePlayButtonIcon();
       haptic.click();
@@ -1211,11 +1231,18 @@ public class CamtrackEditorActivity extends AppCompatActivity
   public void onTrackPlay(CamtrackDoc.Track track, int position) {
     selectedTrackId = track.id;
     refreshTrackUi();
-    trackTime = 0;
-    playing = true;
-    Sh1NativeSafe.setPaused(false);
-    Sh1NativeSafe.setRate(rate);
-    commitEdit();     // persists + re-boots the preview on this track
+    /* W230 (E3b): a pure selection/play is NOT a document commit — the
+       reference's row-play handler is selectTrack + t=0 + setPlaying(true)
+       with NO markDirty (camtrack.html:20605-20612; only the row's
+       enable/disable toggle marks dirty, :20603 — onTrackEnabled keeps
+       its commitEdit). The old commitEdit() here armed the Save/Discard
+       exit dialog and persisted the UNCHANGED doc for a mere tap on a
+       row's play button. The preview re-boot rides the existing session
+       path (bootPreview -> updateEditorPreview — the same engine reboot
+       the debounce ended in, minus the persist/dirty flagging) and its
+       own "fresh engine boots playing at 1x from t=0" reset covers the
+       old trackTime = 0 / playing = true / setPaused / setRate lines. */
+    bootPreview(true);
     haptic.click();
   }
 
