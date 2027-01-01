@@ -113,8 +113,10 @@ import xyz.zedler.patrick.doodle.view.CamtrackPathView;
  * <p><b>Accuracy notes</b> (the Authenticity Scale applies): weather
  * changes preview through the ENGINE's authentic runtime transition (the
  * 512-tick D0B18 sine cross-fade — never short-circuited here); env
- * preset changes apply instantly through the engine's own Gfx_MapEnvSet
- * mode path; the Day/Night phase lens is session-only and never
+ * preset changes apply instantly through the engine's own WorldEnv_PresetsSet
+ * pair path (effects.c:301 — the WorldEnv_TransitionStart body; the boot
+ * pair itself rides WorldEnv_MapPresetSet at map load, effects.c:221 /
+ * load_screen.c:35); the Day/Night phase lens is session-only and never
  * serialized (the v13 rule — the ENGINE transitions day/night through its
  * own environment paths). The data layer is {@link CamtrackDoc}: the
  * parse mirrors the engine's camdat parser and the serialization is
@@ -1485,7 +1487,7 @@ public class CamtrackEditorActivity extends AppCompatActivity
 
   private int modelWeather() {
     /* V53 (W58 F2): -1 = nothing authored (the room's boot recipe
-     * persists) — camtrack.html:4496/:5862-5863 (absent -> -1, NOT 2).
+     * persists) — camtrack.html:5496/:5866 (absent -> -1, NOT 2).
      * The old `return 2` displayed/armed a snow default that was never
      * authored; delegates to the unit-tested CamtrackDoc rule. */
     return CamtrackDoc.modelWeatherDefault(model.env);
@@ -1570,7 +1572,7 @@ public class CamtrackEditorActivity extends AppCompatActivity
 
   private static String weatherLabel(int w) {
     switch (w) {
-      /* V53 (W58 F2): weatherName(-1), camtrack.html:4553-4562 — a
+      /* V53 (W58 F2): weatherName(-1), camtrack.html:5558-5566 — a
        * DISTINCT label, never "none" (that is the EXPLICIT D0B18(0)
        * weather-off authoring). -1 = no D0B18 transition armed; the
        * room's boot recipe persists. */
@@ -1589,11 +1591,20 @@ public class CamtrackEditorActivity extends AppCompatActivity
 
   private static String bootWeatherLabel(int b) {
     switch (b) {
-      case -1: return "map0_s00 default (snow, Heavy)";
+      /* the reference's -1 option (camtrack.html:5879): the ROOM's own
+       * GLB map-load recipe is primary (sh1_main.c:7271-7274 — the map
+       * overlay header's field_17 arm); map0_s00's (2,1) snow Heavy is
+       * only the fallback for GLBs without an env */
+      case -1: return "-1 — room original (GLB env; map0 fallback)";
       case 0: return "0 — none";
       case 1: return "1 — snow";
       case 2: return "2 — snow + wind flag";
       case 5: return "5 — rain";
+      /* 3/4 are hand-edit-only: the reference boot-weather <select>
+       * offers -1/0/1/2/5/6 (camtrack.html:5878-5884), so its value sync
+       * matches no option and renders BLANK */
+      case 3:
+      case 4: return "";
       default: return "6 — rain + wind flag";
     }
   }
@@ -1619,11 +1630,12 @@ public class CamtrackEditorActivity extends AppCompatActivity
     int rowLen = 5;
     CamtrackDoc.Track tr = selectedTrack();
     /* V53 (W58 F2): the PoC per-cell "on" rule (syncWeatherUI,
-     * camtrack.html:5531-5543) — the Inherit cell is on ONLY for a
+     * camtrack.html:6658-6675) — the Inherit cell is on ONLY for a
      * selected track WITHOUT its own weather; a weather cell is on for
      * the track's OWN weather, else for the model default ONLY when no
      * track is selected (modelWeather() may be -1 = un-authored -> NO
-     * cell on, like the PoC's blank select). The old single `w ==
+     * cell on — the same un-authored -1 the model-weather select now
+     * shows as its own row, camtrack.html:5866). The old single `w ==
      * current` lit the Inherit cell with no selection once the absent
      * default became -1. */
     boolean own = tr != null && tr.weatherTarget != null;
@@ -1686,7 +1698,7 @@ public class CamtrackEditorActivity extends AppCompatActivity
         // with no selection the grid edits the model default (the v13 rule)
         setModelWeather(w);
       } else {
-        /* V53 (W58 F2): the PoC no-op (camtrack.html:5104-5107 — "nothing
+        /* V53 (W58 F2): the PoC no-op (camtrack.html:6163-6164 — "nothing
          * to inherit — no track selected (the grid edits the model
          * default)"); the old Math.max(0, w) authored a spurious
          * D0B18(0) weather-off from the Inherit cell. */
@@ -2681,12 +2693,15 @@ public class CamtrackEditorActivity extends AppCompatActivity
     for (int w = 0; w <= 8; w++) {
       options.add(new Sh1Option(w, weatherLabel(w), ""));
     }
-    /* V53 (W58 F2): the PoC model-weather <select> offers ONLY 0..8
-     * (camtrack.html:4836-4846) and shows BLANK for the un-authored -1
-     * (mw.value = "-1" matches no option, :5554) — pass current through:
-     * -1 = no row highlighted (PickerSheet's no-selection value, the
-     * same -1 indexOfTitle already produces). The old Math.max(0, …)
-     * coerced the highlight to "0 — none". */
+    /* V53 (W58 F2) -> W64: the reference model-weather <select> NOW
+     * offers the -1 "un-authored (boot recipe)" row first
+     * (camtrack.html:5865-5876, option :5866) and highlights it via
+     * mw.value = String(U.modelWeather) (:6688) — the old V53 state
+     * (only 0..8, blank for -1) is gone. This picker still offers only
+     * the 0..8 rows, so -1 passes through as no row highlighted
+     * (PickerSheet's no-selection value, the same -1 indexOfTitle
+     * already produces). The old Math.max(0, …) coerced the highlight
+     * to "0 — none". */
     PickerSheet.show(getSupportFragmentManager(), title, null, options,
         current, value -> onPick.accept(value));
   }
