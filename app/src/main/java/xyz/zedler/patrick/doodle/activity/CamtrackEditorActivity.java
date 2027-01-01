@@ -2658,8 +2658,8 @@ public class CamtrackEditorActivity extends AppCompatActivity
       String label = (String) pair[2];
       String cite = (String) pair[3];
       // v48 WAJ-4: the adapter matches by VALUE and `a` alone is not a
-      // unique row id ({5,5} and {5,0} share 5, {12,12} and {12,5} share
-      // 12) — the row's position is the unique value, which is exactly
+      // unique row id ({6,3} and {6,6} share 6, {7,4} and {7,7} share 7)
+      // — the row's position is the unique value, which is exactly
       // what the pick callback already indexes `pairs` by
       options.add(new Sh1Option(pos, label, cite));
       if (a == pairSlot(0) && b == pairSlot(1)) {
@@ -2947,33 +2947,50 @@ public class CamtrackEditorActivity extends AppCompatActivity
     }
   }
 
-  /** the 24 authentic env pairs with their decomp citations (SHUI's list) */
+  /** the 24 authentic env pairs with their decomp citations — SH_PAIR_LIST
+   * (camtrack.html:667-693, the SHUI panel's grouped list), rows in its
+   * order: map defaults, event calls, load-screen blend targets. Every
+   * cite opened in the decomp; {0,0} is deliberately absent (it is the
+   * load_screen.c:82 WorldEnv_LoadScreenPresetsSet(0,0) boot call, not a
+   * map pair). */
   static final class Sh1Pairs {
     static final Object[][] PAIRS = {
-        {1, 1, "Day {1,1} — THR day street", "map_info.c D_800A9F80"},
-        {3, 3, "Night {3,3}", "event Gfx_MapEnvSet"},
-        {6, 3, "Night {6,3} — early night street", "map0_s01_events.c:920"},
-        {7, 4, "Nightmare {7,4} — later street", "map0_s02_events.c:102"},
-        {6, 6, "Pure night {6,6}", "event Gfx_MapEnvSet"},
-        {5, 5, "Dynamic fog {5,5}", "load-screen blend"},
-        {2, 2, "Interior day {2,2}", "map_info.c D_800A9F84"},
-        {8, 8, "Lightning {8,8}", "event Gfx_MapEnvSet"},
-        {9, 9, "Nowheres {9,9}", "map7_s03"},
-        {10, 10, "Lighter {10,10}", "event Gfx_MapEnvSet"},
-        {11, 11, "Red darkness {11,11}", "map6_s01"},
-        {12, 12, "Interior flash {12,12}", "map_info.c"},
-        {13, 13, "Dusk {13,13}", "map_info.c"},
-        {14, 14, "Rust {14,14}", "map_info.c"},
-        {15, 15, "Dark red {15,15}", "map_info.c"},
-        {16, 16, "Dim {16,16}", "map_info.c"},
-        {17, 17, "Thick fog {17,17}", "map_info.c"},
-        {18, 18, "Spotlight {18,18}", "map_info.c"},
-        {19, 19, "Blue night {19,19}", "map_info.c"},
-        {20, 20, "map1_s06 {20,20}", "map_info.c"},
-        {4, 4, "Nightmare flash {4,4}", "event Gfx_MapEnvSet"},
-        {0, 0, "Fog-off ambient {0,0}", "map_info.c D_800A9F80[0]"},
-        {5, 0, "Blend {5,0}", "load-screen target"},
-        {12, 5, "Blend {12,5}", "load-screen target"}
+        // map defaults (the effects.c:23-32 D_800A9F80..A4 table)
+        {1, 1, "Day street {1,1}", "effects.c:23 D_800A9F80"},
+        {2, 2, "Interior day (enum-2) {2,2}",
+            "effects.c:24 D_800A9F84; map3_s01.c:428"},
+        {6, 3, "Night street {6,3}",
+            "effects.c:25 D_800A9F88; map0_s01_events.c:979"},
+        {7, 4, "Nightmare street {7,4}",
+            "effects.c:26 D_800A9F8C; map0_s02_events.c:118"},
+        {6, 10, "Night + lighter {6,10}", "effects.c:27 D_800A9F90"},
+        {6, 5, "Night + dynamic fog {6,5}", "effects.c:28 D_800A9F94"},
+        {9, 9, "Nowheres rust {9,9}",
+            "effects.c:29 D_800A9F98; map7_s03_3.c:7481"},
+        {6, 6, "Pure night {6,6}",
+            "effects.c:30 D_800A9F9C; map2_s00.c:1429"},
+        {3, 3, "Flashlight pair {3,3}", "effects.c:31 D_800A9FA0"},
+        {5, 5, "Dynamic-fog pair {5,5}", "effects.c:32 D_800A9FA4"},
+        // event WorldEnv_PresetsSet call sites
+        {18, 18, "Bright spotlight pair {18,18}", "map7_s03_3.c:5274"},
+        {4, 4, "Nightmare flashlight {4,4}",
+            "map6_s02_2.c:1087; map3_s01.c:439"},
+        {16, 16, "Dim flashlight pair {16,16}",
+            "map3_s02_2.c:330; map6_s01_2.c:268"},
+        {13, 13, "Dusk street {13,13}",
+            "map0_s02_events.c:183; map2_s00.c:2346"},
+        {6, 12, "Night + interior fl {6,12}", "map4_s05.c:526"},
+        {15, 15, "Dark red flashlight {15,15}", "map4_s04_2.c:335"},
+        {19, 4, "Blue night + nightmare fl {19,4}", "map1_s06.c:92"},
+        {6, 20, "Night + map4_s03 fl {6,20}", "map4_s03.c:1830"},
+        {14, 14, "Rust/brown flashlight {14,14}", "map4_s01_2.c:1185"},
+        // load-screen blend targets (WorldEnv_TransitionStart)
+        {11, 11, "Red darkness {11,11}", "map4_s01_2.c:854 (blend)"},
+        {17, 17, "THICK fog room {17,17}",
+            "map7_s03_3.c:7452 (blend; also :7779)"},
+        {10, 10, "Lighter-equipped {10,10}", "map0_s00_2.c:934 (blend)"},
+        {7, 9, "Thick -> rust mix {7,9}", "map3_s05.c:443 (blend)"},
+        {7, 7, "Night THICK pair {7,7}", "map3_s02_2.c:372 (blend)"}
     };
   }
 }
