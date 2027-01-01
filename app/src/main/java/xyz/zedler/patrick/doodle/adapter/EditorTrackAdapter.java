@@ -162,7 +162,10 @@ public class EditorTrackAdapter
   /** the v13 renderTrackList sub line: TYPE · dur · speed · geometry */
   private String subLine(CamtrackDoc.Track tr) {
     StringBuilder sb = new StringBuilder();
-    sb.append(tr.type.toUpperCase());
+    /* JS toUpperCase() is locale-invariant; Java's no-arg form follows
+     * the default locale (tr/az render "F\u0130XED") — the ROOT form
+     * matches the reference and the file's own fmt convention (W232-C)  */
+    sb.append(tr.type.toUpperCase(java.util.Locale.ROOT));
     double t = CamtrackMath.cycleDuration(tr);
     if (Double.isFinite(t) && t > 0) {
       sb.append(" · ").append(durationText(t));
