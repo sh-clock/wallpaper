@@ -990,7 +990,13 @@ public class CamtrackEditorActivity extends AppCompatActivity
       }
       double cycle = CamtrackMath.cycleDuration(tr);
       double playable = playableCycle(cycle);
-      if (playable <= 0) {
+      /* W230 (E2): the scrub's own gate mirrors updatePlaybarChrome's
+         setEnabled flip (camtrack.html:14761, `scrub.disabled =
+         !isFinite(T)`) — a non-finite play cycle is not scrubbable; the
+         old `playable <= 0` check alone would map a user drag onto
+         value/1000*Infinity here. A disabled slider emits no user drags,
+         this is the belt to that suspenders. */
+      if (playable <= 0 || !Double.isFinite(playable)) {
         return;
       }
       trackTime = value / 1000.0 * playable;
@@ -1029,11 +1035,15 @@ public class CamtrackEditorActivity extends AppCompatActivity
     return "1x";
   }
 
-  /** playCycle(): the 8 s preview window for static/infinite tracks */
+  /** playCycle(): the 8 s preview window for STATIC tracks only — the
+   *  reference (camtrack.html:14662-14666) maps isFinite(T) && T <= 0 to
+   *  8 and lets a NON-finite cycle pass THROUGH (the label prints "inf",
+   *  camtrack.html:8316; the scrub is disabled, camtrack.html:14761).
+   *  W230 (E2): the old form also folded an infinite cycle into the
+   *  fictional 8 s window, so an unbounded once-circle's clock wrapped
+   *  at 8 s while the engine twin (the isfinite(T) && T>0 gate,
+   *  sh1_playback_selfview.c:607) never wraps it at all. */
   private static double playableCycle(double cycle) {
-    if (Double.isInfinite(cycle)) {
-      return 8;
-    }
     if (Double.isFinite(cycle) && cycle <= 0) {
       return 8;
     }
@@ -1045,10 +1055,28 @@ public class CamtrackEditorActivity extends AppCompatActivity
     if (tr == null) {
       return;
     }
-    double playable = playableCycle(CamtrackMath.cycleDuration(tr));
+    double cycle = CamtrackMath.cycleDuration(tr);
+    double playable = playableCycle(cycle);
     trackTime += dt * rate;
     if (trackTime >= playable) {
-      trackTime %= playable;
+      /* W230 (E2): the wrap law — the reference's tickPlayback
+         (camtrack.html:14741-14746) and the C twin's clamp/wrap block
+         (sh1_playback_selfview.c:607-632), gated on the RAW cycle
+         (finite AND > 0): `once` CLAMPS at T (the end pose holds — no
+         auto-pause since v45 F-5), loop/pingPong wrap modulo T; a
+         STATIC (T <= 0) or INFINITE cycle takes NEITHER branch — t
+         advances unbounded while the constant/one-pass pose holds (the
+         reference prints the static 8 s window / "inf" around the
+         unbounded clock). The old unconditional `%= playable` replayed
+         once tracks in an endless loop and wrapped an infinite cycle
+         at the fictional 8 s window. */
+      if (Double.isFinite(cycle) && cycle > 0) {
+        if (CamtrackDoc.LOOP_ONCE.equals(tr.loopMode)) {
+          trackTime = playable;   /* == cycle here: once stops at the end */
+        } else {
+          trackTime %= playable; /* tickPlayback wrap */
+        }
+      }
     }
   }
 
@@ -1059,9 +1087,19 @@ public class CamtrackEditorActivity extends AppCompatActivity
       return;
     }
     double playable = playableCycle(CamtrackMath.cycleDuration(tr));
+    /* W230 (E2): the duration label follows durText (camtrack.html:8316)
+       — !isFinite(T) prints "inf"; the old "%.1f" printed the fictional
+       8.0 for an infinite cycle. */
+    String dur = Double.isFinite(playable)
+        ? String.format(Locale.ROOT, "%.1f", playable) : "inf";
     binding.textEditorTime.setText(String.format(Locale.ROOT,
-        "%.1f / %.1f s", trackTime, playable));
-    if (!scrubbing) {
+        "%.1f / %s s", trackTime, dur));
+    /* W230 (E2): the scrub law (camtrack.html:14761) — disabled when the
+       play cycle is NOT finite (a static track's 8 s preview window
+       stays scrubbable; an infinite cycle has no window to map a drag
+       onto). Re-evaluated on every chrome pass, both directions. */
+    binding.sliderEditorScrub.setEnabled(Double.isFinite(playable));
+    if (!scrubbing && Double.isFinite(playable)) {
       // v48 WAJ-1: trackTime can exceed the CURRENT track's playable span
       // (a track/model switch or a committed edit that shortens the cycle
       // keeps the old clock running) — BaseSlider only validates a
