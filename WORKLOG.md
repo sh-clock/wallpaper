@@ -500,3 +500,67 @@ at 686f154 rc=0, 0 warnings.
 
 REMAINS: unchanged from the W214 list (the gen_map_anim_infos.py
 generator adaptation PR; the corpus re-pin).
+
+## SESSION W232 RECORD (2027-01-02) — THE W232 TWIN CARRY (PoC main 9ac64bb6 — the W229/W230/W231/W219 waves + the v10_7 env-graft retirement)
+
+THE DELTA: the twin's last engine carry was W228 (PoC-main 2806639,
+v33.412). Since then the PoC landed the W229/W230/W231 waves AND the
+backlogged W219 cutscene-feat family (25 PRs, landed by the W232
+session, every one primary-verified against the live decomp again
+before its merge): the slerp r170 float64 boundaries + the snow
+boot-seed law + the D0B18 case-2 data_190 write; the env
+verbatim-hygiene pair + the EXACT decomp struct widths (s_WorldEnvPreset
+44 / s_WorldEnvState 52, game.h:272-303) + the env-pair double-tick
+cadence (PresetsSet's internal WorldEnv_Update, effects.c:301-305 +
+game_sys_states.c:139/:164); the UFO5 merged-case step guards + the
+double-fade multi-row law + the LAST4 epilogue-static lifecycle + the
+Sfx_WithFalloffAndPitchPlay per-tick row class; the chain-boot
+lensflare Disable (kind 19, map7_s03_3.c:5275) + the chain-boot env
+pair (18,18) (kind 20, :5274) + the Game_TurnFlashlightOn rows (21
+census rows, effects.c:270-274) + the five eased WorldEnv transitions
+(the VERBATIM func_8003F6F0 weight law, effects.c:615-651) + the PARK
+5th consumer fn as fnGroup 4 with the CybilDeath keyframe-gated lock
+rows.
+
+CARRIED: 20 engine TUs into app/src/main/cpp/ — sh1_env.c and
+sh1_billboard.c are now PURE BYTE-COPIES (md5 == PoC 9ac64bb6): the
+engine itself now owns the whole eased-transition law (the W219 #1238
+wave — ShEnv's progressType/progressValPtr/envFrom state, the verbatim
+TransitionStartFromPresets, the func_8003F6F0 clamped-linear weight +
+the func_8003F838 blend shoulders, the set_pair progressType clear at
+effects.c:303), so the twin's v33.8-WP v10_7 graft (the raised-cosine
+approximation: the primType/envEC/progressQ12 fields, the blend arm,
+the reset clear) is RETIRED wholesale. 17 more byte-copies (sh1_anm.c/.h,
+sh1_camdat.c, sh1_camera.c, sh1_dms.c, sh1_dms_dr_tab.h, sh1_drool.c,
+sh1_fog.c, sh1_hud.c, sh1_lightning.c/.h, sh1_math.c,
+sh1_player_state_map.h, sh1_preview.c, sh1_rain.c, sh1_snow.c,
+sh1_water.c) + sh1_main.c three-way grafted (the W173 __ANDROID__
+11-line seam re-grafted, delta == 11 lines exactly).
+
+THE GLUE RE-POINT (sh1_android_glue.c): the Auto-Mode/JNI env switch
+now arms the ENGINE's own machinery — sh1_env_cutscene_transition_apply
+(the verbatim TransitionStart) with the eclipse event's OWN var law
+(map2_s00.c:1429/:1438-1443: D_800F1A24 starts Q12(40.0f), the
+(1-cos(t/12))*Q12(60)+Q12(40) driver, full Q12(100.0f) at the 3 s
+quarter turn — case 2's completion write :1454). The old graft
+conflated the var driver INTO the progress value with min 0 — it
+missed the event's own 40..100 window the engine's normalization
+sees. The per-frame advance (lp_eclipse_advance) rides the render
+loop BEFORE live_advance (the case body writes, WorldEnv_Update reads
+— the engine's own order), verbatim constants (Q12(60)=245760,
+Q12(40)=163840, the 12288 quarter turn).
+
+PROOFS: bench/android_host_compile.sh ALL 4 GATES PASS (18/18
+sh1_android_ bridges incl. sh_env_transition_start, the HW seam
+objects, 10/10+8/8+10/10 audio/bgm surfaces, 13/13+11/11+44 JNI
+bridges); bench/build_host_engine.sh BUILD OK; the plain gcc build
+(gcc -O2 -std=c99 -Wall -Wextra -Wno-unused-parameter) md5-IDENTICAL
+to the PoC HEAD build at 9ac64bb6 (869b03633a903f41f4a95a33d083ba17
+both sides, rc=0, 0 warnings — the same hash the lively twin's W232
+carry recorded); the render byte-identity on the committed corpus
+rooms: THRF9FD --shot t=2.0 md5 cb63be6860a4202cbc987393b606f665,
+DRU0100 --shot t=2.0 md5 1e5538d702a9ee4ff9ef4f43492f3442 — both
+BYTE-IDENTICAL to the PoC HEAD binary's renders.
+
+REMAINS: the Java layer's own surface (the W230 editor wave #397-#404
+landed this same session); the next PoC waves follow.
