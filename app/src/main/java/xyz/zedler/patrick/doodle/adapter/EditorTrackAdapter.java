@@ -163,12 +163,11 @@ public class EditorTrackAdapter
   private String subLine(CamtrackDoc.Track tr) {
     StringBuilder sb = new StringBuilder();
     sb.append(tr.type.toUpperCase());
-    double t = CamtrackMath.cycleDuration(tr);
-    if (Double.isFinite(t) && t > 0) {
-      sb.append(" · ").append(durationText(t));
-    } else if (Double.isInfinite(t)) {
-      sb.append(" · ∞");
-    }
+    /* durText (camtrack.html:8316) rides EVERY row: !isFinite -> "inf",
+     * <= 0 -> "static", else toFixed(1) + " s" — the old form dropped the
+     * static segment entirely, printed the infinity as a glyph and
+     * switched to %.0f at >= 100 s (W232-C).                             */
+    sb.append(" · ").append(durationText(CamtrackMath.cycleDuration(tr)));
     switch (tr.type) {
       case CamtrackDoc.TYPE_LINE:
       case CamtrackDoc.TYPE_CURVE:
@@ -239,9 +238,14 @@ public class EditorTrackAdapter
     return "rain w" + (w - 5);
   }
 
+  /** durText (camtrack.html:8316): !isFinite -> "inf", <= 0 -> "static",
+   *  else the one-decimal form at every magnitude (toFixed(1))          */
   private static String durationText(double t) {
-    if (t >= 100) {
-      return String.format(java.util.Locale.ROOT, "%.0f s", t);
+    if (!Double.isFinite(t)) {
+      return "inf";
+    }
+    if (t <= 0) {
+      return "static";
     }
     return String.format(java.util.Locale.ROOT, "%.1f s", t);
   }
