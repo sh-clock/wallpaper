@@ -170,41 +170,66 @@ public class EditorTrackAdapter
     sb.append(" · ").append(durationText(CamtrackMath.cycleDuration(tr)));
     switch (tr.type) {
       case CamtrackDoc.TYPE_LINE:
+        /* the reference's line row carries the speed only — the pts count
+         * is the curve/polyline rows' own segment (renderTrackList,
+         * camtrack.html:20565-20566; W232-C: the old grouping appended
+         * pts to a line row whenever points were non-null).            */
+        sb.append(" · ").append(num(tr.speedMS)).append(" m/s");
+        break;
       case CamtrackDoc.TYPE_CURVE:
       case CamtrackDoc.TYPE_POLYLINE:
-        sb.append(" · ").append(fmt1(tr.speedMS)).append(" m/s");
+        sb.append(" · ").append(num(tr.speedMS)).append(" m/s");
         if (tr.points != null) {
           sb.append(" · ").append(tr.points.size()).append(" pts");
         }
         break;
       case CamtrackDoc.TYPE_ZIGZAG:
-        sb.append(" · ").append(fmt1(tr.speedMS)).append(" m/s · ")
+        sb.append(" · ").append(num(tr.speedMS)).append(" m/s · ")
             .append(tr.lanes).append(" lanes · ")
-            .append(fmt2(tr.sizeX)).append("×").append(fmt2(tr.sizeZ)).append(" m");
+            .append(r4(tr.sizeX)).append("×").append(r4(tr.sizeZ)).append(" m");
         break;
       case CamtrackDoc.TYPE_CIRCLE:
-        sb.append(" · ").append(fmt1(tr.speedDegS)).append("°/s");
+        sb.append(" · ").append(num(tr.speedDegS)).append("°/s");
         if (tr.arcBounds && tr.arcMaxDeg > tr.arcMinDeg) {
-          sb.append(" · arc ").append(fmt0(tr.arcMinDeg))
-              .append("…").append(fmt0(tr.arcMaxDeg)).append("°");
+          sb.append(" · arc ").append(num(tr.arcMinDeg))
+              .append("…").append(num(tr.arcMaxDeg)).append("°");
         } else {
-          sb.append(" · r").append(fmt2(tr.radiusX));
+          sb.append(" · r").append(num(tr.radiusX));
           if (tr.radiusZ != tr.radiusX) {
-            sb.append("×").append(fmt2(tr.radiusZ));
+            sb.append("×").append(num(tr.radiusZ));
           }
         }
         break;
       case CamtrackDoc.TYPE_SPIRAL:
-        sb.append(" · ").append(fmt1(tr.speedDegS)).append("°/s · ")
-            .append(fmt2(Math.abs(tr.turns))).append(" turns · r ")
-            .append(fmt2(tr.radiusStart)).append("→").append(fmt2(tr.radiusEnd));
+        sb.append(" · ").append(num(tr.speedDegS)).append("°/s · ")
+            .append(num(Math.abs(tr.turns))).append(" turns · r ")
+            .append(num(tr.radiusStart)).append("→").append(num(tr.radiusEnd));
         break;
       case CamtrackDoc.TYPE_FIGURE8:
-        sb.append(" · ").append(fmt1(tr.speedDegS)).append("°/s · ")
-            .append(fmt2(tr.semiX)).append("×").append(fmt2(tr.semiZ)).append(" m");
+        sb.append(" · ").append(num(tr.speedDegS)).append("°/s · ")
+            .append(r4(tr.semiX)).append("×").append(r4(tr.semiZ)).append(" m");
         break;
       default:
-        sb.append(" · yaw ").append(fmt1(tr.yawSpeedDegS)).append("°/s");
+        /* the fixed row (renderTrackList's else, camtrack.html:20582-
+         * 20583): yaw shows the BOUNDS range when bounded (max > min),
+         * else the abs speed (|| 0); the pitch segment only when the
+         * speed is non-zero — the bounds range or the speed (W232-C:
+         * the old form always showed the yaw speed, never pitch).      */
+        sb.append(" · yaw ");
+        if (tr.yawBounds && tr.yawMaxDeg > tr.yawMinDeg) {
+          sb.append(num(tr.yawMinDeg)).append("…").append(num(tr.yawMaxDeg)).append("°");
+        } else {
+          double yaw = Math.abs(tr.yawSpeedDegS);
+          sb.append(num(yaw == 0.0 || Double.isNaN(yaw) ? 0.0 : yaw)).append("°/s");
+        }
+        if (tr.pitchSpeedDegS != 0.0 && !Double.isNaN(tr.pitchSpeedDegS)) {
+          sb.append(" · pitch ");
+          if (tr.pitchBounds) {
+            sb.append(num(tr.pitchMinDeg)).append("…").append(num(tr.pitchMaxDeg)).append("°");
+          } else {
+            sb.append(num(tr.pitchSpeedDegS)).append("°/s");
+          }
+        }
         break;
     }
     return sb.toString();
@@ -250,16 +275,24 @@ public class EditorTrackAdapter
     return String.format(java.util.Locale.ROOT, "%.1f s", t);
   }
 
-  private static String fmt0(double v) {
-    return String.format(java.util.Locale.ROOT, "%.0f", v);
+  /** the reference interpolates raw JS numbers (minimal digits) —
+   *  BigDecimal.valueOf carries Double.toString's canonical digits and
+   *  stripTrailingZeros drops the trailing zeros the JS never prints
+   *  (W232-C: the old fixed-decimal forms padded "2.0 m/s" against the
+   *  twin's "2 m/s", and fmt0's %.0f rounded an authored 45.5 arc to 46) */
+  private static String num(double v) {
+    if (!Double.isFinite(v)) {
+      return String.valueOf(v);
+    }
+    return java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString();
   }
 
-  private static String fmt1(double v) {
-    return String.format(java.util.Locale.ROOT, "%.1f", v);
-  }
-
-  private static String fmt2(double v) {
-    return String.format(java.util.Locale.ROOT, "%.2f", v);
+  /** r4 (camtrack.html:7516): Math.round(v * 10000) / 10000, minimal digits */
+  private static String r4(double v) {
+    if (!Double.isFinite(v)) {
+      return String.valueOf(v);
+    }
+    return num(Math.round(v * 10000.0) / 10000.0);
   }
 
   static class ViewHolder extends RecyclerView.ViewHolder {
