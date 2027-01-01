@@ -219,12 +219,12 @@ public class EditorTrackAdapter
 
   private int modelWeather() {
     /* V53 (W58 F2): the same rule as the editor page — absent -> -1 =
-     * un-authored (camtrack.html:4496/:5862-5863), NOT the old 2 */
+     * un-authored (camtrack.html:5496/:5866), NOT the old 2 */
     return CamtrackDoc.modelWeatherDefault(model != null ? model.env : null);
   }
 
   private static String weatherName(int w) {
-    /* V53 (W58 F2): weatherName(-1), camtrack.html:4553-4562 — a DISTINCT
+    /* V53 (W58 F2): weatherName(-1), camtrack.html:5558-5566 — a DISTINCT
      * label, never "none" (that is the EXPLICIT D0B18(0) weather-off).
      * The old fall-through rendered an authored -1 as "snow w-2". */
     if (w < 0) {
