@@ -238,7 +238,10 @@ public class EditorTrackAdapter
   /** the weather chip: the track's own weather or the model default */
   private String weatherChip(CamtrackDoc.Track tr) {
     int own = tr.weatherTarget != null ? tr.weatherTarget : modelWeather();
-    return weatherName(own) + (tr.weatherTarget != null ? "" : " ⌄");
+    /* the badge law (renderTrackList, camtrack.html:20594): the inherited
+     * weather is marked with the literal " (default)" — not a glyph
+     * (W232-C: the old " \u2304" caret read as a dropdown affordance)   */
+    return weatherName(own) + (tr.weatherTarget != null ? "" : " (default)");
   }
 
   private int modelWeather() {
@@ -255,7 +258,10 @@ public class EditorTrackAdapter
       return "un-authored (boot recipe)";
     }
     if (w == 0) {
-      return "none";
+      /* the TRACK LIST badge's own 0 label (camtrack.html:20593) — the
+       * props panel's weatherName (:5561) spells 0 "none"; the badge does
+       * not (W232-C: the old hybrid matched neither reference surface)  */
+      return "no weather";
     }
     if (w < 5) {
       return "snow w" + (w - 1);
