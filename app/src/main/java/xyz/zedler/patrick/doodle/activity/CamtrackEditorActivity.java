@@ -312,6 +312,18 @@ public class CamtrackEditorActivity extends AppCompatActivity
       if (playing) {
         if (lastFrameNs > 0 && frameTimeNs > lastFrameNs) {
           double dt = (frameTimeNs - lastFrameNs) / 1.0e9;
+          /* W230 (E1): the dt cap — the same law as the reference
+             editor's frame() (camtrack.html:20421,
+             `const dt = Math.min(clock.getDelta(), 0.1)`) and the C
+             twin's playback_step (sh1_playback_selfview.c:601-602,
+             `if (dt > 0.1) dt = 0.1`). Without it a single stall (a heavy
+             commit, a GC pause, the first frame after this activity
+             covered something) advanced the chrome clock by the whole
+             gap in one frame while the engine twin never advances more
+             than 0.1 s per step. */
+          if (dt > 0.1) {
+            dt = 0.1;
+          }
           advanceClock(dt);
         }
       }
@@ -329,6 +341,17 @@ public class CamtrackEditorActivity extends AppCompatActivity
   @Override
   protected void onResume() {
     super.onResume();
+    /* W230 (E1): rebase the chrome clock before the first resumed doFrame
+       — onPause removed the callback, so lastFrameNs still holds the LAST
+       PRE-PAUSE frame timestamp and the first resumed frame would feed
+       advanceClock the whole backgrounded gap. The cap (frameTick's
+       dt law, camtrack.html:20421 + sh1_playback_selfview.c:601-602)
+       already bounds that lurch to 0.1 s; the rebase makes a pause of ANY
+       length cost the clock nothing — the frame timestamps and
+       System.nanoTime() share the same timebase (AOSP Choreographer), so
+       the next doFrame's strict `frameTimeNs > lastFrameNs` guard stays
+       exact. */
+    lastFrameNs = System.nanoTime();
     // restart the chrome clock after a pause (no-op when already pending,
     // e.g. the initial post from onCreate)
     postFrameTick();
