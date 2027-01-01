@@ -1974,6 +1974,16 @@ public class Sh1WallpaperService extends WallpaperService {
       Sh1Native.start(Sh1Storage.engineDataPath(context),
           bootPreset, bootWeather, glb, track, res[0], res[1], fps, wobble,
           dither, getBootBackend(prefs), cutscene[0], cutscene[1]);
+      /* W230 (E5): same boot-state re-assert as beginEditorPreview — this
+         is the endEditorPreview handback: endEditorPreview's stop can
+         kill the preview engine inside the same stop->start gap, and an
+         editor pause posted into that gap (the pending slot survives —
+         process-static) would boot the WALLPAPER paused with no UI to
+         un-pause it (only the editor ever writes these slots). The
+         wallpaper boots playing at 1x like every native boot
+         (sh1_main.c:7816). */
+      Sh1Native.setPaused(false);
+      Sh1Native.setRate(1.0);
       sEngineStarted = true;
       sUserCap = fps;
       sAppliedEnv = bootPreset;
@@ -2303,6 +2313,24 @@ public class Sh1WallpaperService extends WallpaperService {
    * thread; the engine restart itself is serialized on the executor.
    */
   private void randomizeScene() {
+    /* W230 (E4): re-check at the write — the randomizer must never fire
+       during a Camtrack editor preview session. The caller-side gates
+       (checkScheduledRandomizer / checkIntervalRandomizer / the
+       SCREEN_OFF RANDOM_LOCK arm) each re-check sEditorSession too, but
+       they run on this same main thread with the session flag flipping
+       on the executor: this entry guard is the last choke point before
+       BOTH mutations — the PREF.SH1_SCENE/SH1_TRACK write below and the
+       drawNext bag poll (which perturbs the randomizer bag sequence, see
+         the refillBagLocked note above). Without it a mid-session pick
+       silently REPLACED the user's wallpaper selection: restartEngine
+       defers during the session (v9.7), so the written prefs were what
+       endEditorPreview's deferred restart booted when the editor
+       closed — the same W228/C-2 class the scheduleObserver guards fix
+         (the sEditorSession re-checks at :2445/:2474). */
+    if (sEditorSession) {
+      Log.i(TAG, "randomizer deferred: camtrack editor session active");
+      return;
+    }
     SharedPreferences prefs = getPrefs(this);
     Sh1Camdat camdat = Sh1Camdat.load(this);
     if (!camdat.isValid()) {
@@ -2332,7 +2360,13 @@ public class Sh1WallpaperService extends WallpaperService {
   /** daily/hourly anchors + the custom-interval schedule, on TIME_TICK */
   private void checkScheduledRandomizer(SharedPreferences prefs) {
     int mode = prefs.getInt(PREF.SH1_RANDOMIZER, DEF.SH1_RANDOMIZER);
-    if (mode == SH1.RANDOM_OFF || !sEngineStarted) {
+    /* W230 (E4): defer while the Camtrack editor preview owns the engine
+       — sEngineStarted is TRUE during a session (beginEditorPreview set
+       it), so the old gate passed and a daily/hourly/interval anchor
+       fired mid-edit. The anchor prefs are not advanced either, so the
+       randomization happens at the first tick AFTER the session ends
+       (deferred, not lost). */
+    if (mode == SH1.RANDOM_OFF || !sEngineStarted || sEditorSession) {
       return;
     }
     java.util.Calendar now = java.util.Calendar.getInstance();
@@ -2367,7 +2401,9 @@ public class Sh1WallpaperService extends WallpaperService {
   private void checkIntervalRandomizer() {
     SharedPreferences prefs = getPrefs(this);
     int mode = prefs.getInt(PREF.SH1_RANDOMIZER, DEF.SH1_RANDOMIZER);
-    if (mode == SH1.RANDOM_INTERVAL && sEngineStarted) {
+    /* W230 (E4): the same session deferral as checkScheduledRandomizer —
+       sEngineStarted alone is true during an editor preview session. */
+    if (mode == SH1.RANDOM_INTERVAL && sEngineStarted && !sEditorSession) {
       long interval = Math.max(1, prefs.getInt(
           PREF.SH1_RANDOM_INTERVAL, DEF.SH1_RANDOM_INTERVAL));
       long last = prefs.getLong("sh1_random_next", 0);
@@ -2840,8 +2876,12 @@ public class Sh1WallpaperService extends WallpaperService {
             checkScheduledRandomizer(prefs);
             break;
           case Intent.ACTION_SCREEN_OFF:
+            /* W230 (E4): the screen can turn OFF while the editor is in
+               the foreground (its session lives until onDestroy); the
+               RANDOM_LOCK pick defers to the first post-session tick —
+               randomizeScene's own entry guard is the re-check. */
             if (prefs.getInt(PREF.SH1_RANDOMIZER, DEF.SH1_RANDOMIZER)
-                == SH1.RANDOM_LOCK && sEngineStarted) {
+                == SH1.RANDOM_LOCK && sEngineStarted && !sEditorSession) {
               randomizeScene();
             }
             // v7 F16: AOD/ambient freeze contributor (trigger addition —
@@ -3016,6 +3056,24 @@ public class Sh1WallpaperService extends WallpaperService {
       Sh1Native.start(Sh1Storage.engineDataPath(context),
           preset, weather, glb, trackIdx, res[0], res[1], fps, wobble,
           dither, getBootBackend(prefs), null, null);
+      /* W230 (E5): re-assert the BOOT playback state through the seams.
+         The editor's pause/rate pending slots (sh1_android_glue.c:177-193)
+         are PROCESS-static and not generation-tagged: a setPaused/setRate
+         posted during this task's own stop->start window — the editor's
+         ~600 ms commit->reboot debounce fires bootPreview, which queues
+         this task — lands in the slot with NO engine to consume it (the
+         old engine's final quit pass breaks BEFORE the bridge consume,
+         sh1_android_glue.c:585-586, and nothing runs until start()
+         above), so the freshly booted engine's first top-of-loop pass
+         (:640-646) would apply the stale request — booting the preview
+         PAUSED / at a stale rate against bootPreview's declared "a fresh
+         engine boots playing at 1x from t=0". The push overwrites any
+         stale slot value within one loop pass (the engine's own boot
+         defaults are paused=0 / speed=1, sh1_main.c:7816, so this is a
+         no-op when no slot was pending); a user post landing after it
+         is contemporary intent and wins as the last writer. */
+      Sh1Native.setPaused(false);
+      Sh1Native.setRate(1.0);
       sEngineStarted = true;
       sUserCap = fps;
       // v10.1 TASK 4: the preview engine carries the crop state too (the
@@ -3075,6 +3133,11 @@ public class Sh1WallpaperService extends WallpaperService {
       Sh1Native.start(Sh1Storage.engineDataPath(context),
           preset, weather, glb, trackIdx, res[0], res[1], fps, wobble,
           dither, getBootBackend(prefs), null, null);
+      /* W230 (E5): same boot-state re-assert as beginEditorPreview — this
+         is the commit->reboot boot itself (the ~600 ms debounce window's
+         stop->start gap is the finding's race). */
+      Sh1Native.setPaused(false);
+      Sh1Native.setRate(1.0);
       sEngineStarted = true;
       Sh1Native.freeze(false);
       Sh1Native.setFpsCap(-1);

@@ -312,6 +312,18 @@ public class CamtrackEditorActivity extends AppCompatActivity
       if (playing) {
         if (lastFrameNs > 0 && frameTimeNs > lastFrameNs) {
           double dt = (frameTimeNs - lastFrameNs) / 1.0e9;
+          /* W230 (E1): the dt cap — the same law as the reference
+             editor's frame() (camtrack.html:20421,
+             `const dt = Math.min(clock.getDelta(), 0.1)`) and the C
+             twin's playback_step (sh1_playback_selfview.c:601-602,
+             `if (dt > 0.1) dt = 0.1`). Without it a single stall (a heavy
+             commit, a GC pause, the first frame after this activity
+             covered something) advanced the chrome clock by the whole
+             gap in one frame while the engine twin never advances more
+             than 0.1 s per step. */
+          if (dt > 0.1) {
+            dt = 0.1;
+          }
           advanceClock(dt);
         }
       }
@@ -329,6 +341,17 @@ public class CamtrackEditorActivity extends AppCompatActivity
   @Override
   protected void onResume() {
     super.onResume();
+    /* W230 (E1): rebase the chrome clock before the first resumed doFrame
+       — onPause removed the callback, so lastFrameNs still holds the LAST
+       PRE-PAUSE frame timestamp and the first resumed frame would feed
+       advanceClock the whole backgrounded gap. The cap (frameTick's
+       dt law, camtrack.html:20421 + sh1_playback_selfview.c:601-602)
+       already bounds that lurch to 0.1 s; the rebase makes a pause of ANY
+       length cost the clock nothing — the frame timestamps and
+       System.nanoTime() share the same timebase (AOSP Choreographer), so
+       the next doFrame's strict `frameTimeNs > lastFrameNs` guard stays
+       exact. */
+    lastFrameNs = System.nanoTime();
     // restart the chrome clock after a pause (no-op when already pending,
     // e.g. the initial post from onCreate)
     postFrameTick();
@@ -987,7 +1010,13 @@ public class CamtrackEditorActivity extends AppCompatActivity
       }
       double cycle = CamtrackMath.cycleDuration(tr);
       double playable = playableCycle(cycle);
-      if (playable <= 0) {
+      /* W230 (E2): the scrub's own gate mirrors updatePlaybarChrome's
+         setEnabled flip (camtrack.html:14761, `scrub.disabled =
+         !isFinite(T)`) — a non-finite play cycle is not scrubbable; the
+         old `playable <= 0` check alone would map a user drag onto
+         value/1000*Infinity here. A disabled slider emits no user drags,
+         this is the belt to that suspenders. */
+      if (playable <= 0 || !Double.isFinite(playable)) {
         return;
       }
       trackTime = value / 1000.0 * playable;
@@ -1026,11 +1055,15 @@ public class CamtrackEditorActivity extends AppCompatActivity
     return "1x";
   }
 
-  /** playCycle(): the 8 s preview window for static/infinite tracks */
+  /** playCycle(): the 8 s preview window for STATIC tracks only — the
+   *  reference (camtrack.html:14662-14666) maps isFinite(T) && T <= 0 to
+   *  8 and lets a NON-finite cycle pass THROUGH (the label prints "inf",
+   *  camtrack.html:8316; the scrub is disabled, camtrack.html:14761).
+   *  W230 (E2): the old form also folded an infinite cycle into the
+   *  fictional 8 s window, so an unbounded once-circle's clock wrapped
+   *  at 8 s while the engine twin (the isfinite(T) && T>0 gate,
+   *  sh1_playback_selfview.c:607) never wraps it at all. */
   private static double playableCycle(double cycle) {
-    if (Double.isInfinite(cycle)) {
-      return 8;
-    }
     if (Double.isFinite(cycle) && cycle <= 0) {
       return 8;
     }
@@ -1046,20 +1079,23 @@ public class CamtrackEditorActivity extends AppCompatActivity
     double playable = playableCycle(cycle);
     trackTime += dt * rate;
     if (trackTime >= playable) {
-      /* W230 (E3a): a FINITE once track HOLDS at its end (the wrap law's
-         once branch — camtrack.html:14743, `if (tr.loopMode === 'once')
-         state.t = T`; the C twin sh1_playback_selfview.c:628-629) — this
-         is the fragment the Play-restart law above READS: the old
-         unconditional `%= playable` wrapped the once clock back to ~0 at
-         the window end, so trackTime never reached the end state and
-         the restart check could never fire. (The full wrap-law fix — the
-         static/infinite gating — is w230-editor-wraplaw; this branch
-         carries only the once-clamp the restart depends on.) */
-      if (CamtrackDoc.LOOP_ONCE.equals(tr.loopMode)
-          && Double.isFinite(cycle) && cycle > 0) {
-        trackTime = playable;   /* == cycle here: once stops at the end */
-      } else {
-        trackTime %= playable;
+      /* W230 (E2): the wrap law — the reference's tickPlayback
+         (camtrack.html:14741-14746) and the C twin's clamp/wrap block
+         (sh1_playback_selfview.c:607-632), gated on the RAW cycle
+         (finite AND > 0): `once` CLAMPS at T (the end pose holds — no
+         auto-pause since v45 F-5), loop/pingPong wrap modulo T; a
+         STATIC (T <= 0) or INFINITE cycle takes NEITHER branch — t
+         advances unbounded while the constant/one-pass pose holds (the
+         reference prints the static 8 s window / "inf" around the
+         unbounded clock). The old unconditional `%= playable` replayed
+         once tracks in an endless loop and wrapped an infinite cycle
+         at the fictional 8 s window. */
+      if (Double.isFinite(cycle) && cycle > 0) {
+        if (CamtrackDoc.LOOP_ONCE.equals(tr.loopMode)) {
+          trackTime = playable;   /* == cycle here: once stops at the end */
+        } else {
+          trackTime %= playable; /* tickPlayback wrap */
+        }
       }
     }
   }
@@ -1071,9 +1107,19 @@ public class CamtrackEditorActivity extends AppCompatActivity
       return;
     }
     double playable = playableCycle(CamtrackMath.cycleDuration(tr));
+    /* W230 (E2): the duration label follows durText (camtrack.html:8316)
+       — !isFinite(T) prints "inf"; the old "%.1f" printed the fictional
+       8.0 for an infinite cycle. */
+    String dur = Double.isFinite(playable)
+        ? String.format(Locale.ROOT, "%.1f", playable) : "inf";
     binding.textEditorTime.setText(String.format(Locale.ROOT,
-        "%.1f / %.1f s", trackTime, playable));
-    if (!scrubbing) {
+        "%.1f / %s s", trackTime, dur));
+    /* W230 (E2): the scrub law (camtrack.html:14761) — disabled when the
+       play cycle is NOT finite (a static track's 8 s preview window
+       stays scrubbable; an infinite cycle has no window to map a drag
+       onto). Re-evaluated on every chrome pass, both directions. */
+    binding.sliderEditorScrub.setEnabled(Double.isFinite(playable));
+    if (!scrubbing && Double.isFinite(playable)) {
       // v48 WAJ-1: trackTime can exceed the CURRENT track's playable span
       // (a track/model switch or a committed edit that shortens the cycle
       // keeps the old clock running) — BaseSlider only validates a
@@ -2700,8 +2746,8 @@ public class CamtrackEditorActivity extends AppCompatActivity
       String label = (String) pair[2];
       String cite = (String) pair[3];
       // v48 WAJ-4: the adapter matches by VALUE and `a` alone is not a
-      // unique row id ({5,5} and {5,0} share 5, {12,12} and {12,5} share
-      // 12) — the row's position is the unique value, which is exactly
+      // unique row id ({6,3} and {6,6} share 6, {7,4} and {7,7} share 7)
+      // — the row's position is the unique value, which is exactly
       // what the pick callback already indexes `pairs` by
       options.add(new Sh1Option(pos, label, cite));
       if (a == pairSlot(0) && b == pairSlot(1)) {
@@ -2720,17 +2766,20 @@ public class CamtrackEditorActivity extends AppCompatActivity
   private void showWeatherPicker(String title, int current,
       IntConsumer onPick) {
     List<Sh1Option> options = new ArrayList<>();
+    /* W64 (the W63-s5 OBS): the reference model-weather <select> offers
+     * -1 "un-authored (boot recipe)" FIRST, then 0..8 (camtrack.html:
+     * 5865-5876, the -1 option :5866) and its change handler keeps -1
+     * first-class (:6179-6190); mw.value = String(U.modelWeather)
+     * (:6688) highlights the -1 row for the un-authored default. The
+     * rows carry their weather constant, so `current` IS the value to
+     * match and the click maps its position back through the option's
+     * value (the -1 row at position 0 shifts every 0..8 position). */
+    options.add(new Sh1Option(-1, weatherLabel(-1), ""));
     for (int w = 0; w <= 8; w++) {
       options.add(new Sh1Option(w, weatherLabel(w), ""));
     }
-    /* V53 (W58 F2): the PoC model-weather <select> offers ONLY 0..8
-     * (camtrack.html:4836-4846) and shows BLANK for the un-authored -1
-     * (mw.value = "-1" matches no option, :5554) — pass current through:
-     * -1 = no row highlighted (PickerSheet's no-selection value, the
-     * same -1 indexOfTitle already produces). The old Math.max(0, …)
-     * coerced the highlight to "0 — none". */
     PickerSheet.show(getSupportFragmentManager(), title, null, options,
-        current, value -> onPick.accept(value));
+        current, value -> onPick.accept(options.get(value).getValue()));
   }
 
   private void showBootWeatherPicker(String title, int current,
@@ -2989,33 +3038,50 @@ public class CamtrackEditorActivity extends AppCompatActivity
     }
   }
 
-  /** the 24 authentic env pairs with their decomp citations (SHUI's list) */
+  /** the 24 authentic env pairs with their decomp citations — SH_PAIR_LIST
+   * (camtrack.html:667-693, the SHUI panel's grouped list), rows in its
+   * order: map defaults, event calls, load-screen blend targets. Every
+   * cite opened in the decomp; {0,0} is deliberately absent (it is the
+   * load_screen.c:82 WorldEnv_LoadScreenPresetsSet(0,0) boot call, not a
+   * map pair). */
   static final class Sh1Pairs {
     static final Object[][] PAIRS = {
-        {1, 1, "Day {1,1} — THR day street", "map_info.c D_800A9F80"},
-        {3, 3, "Night {3,3}", "event Gfx_MapEnvSet"},
-        {6, 3, "Night {6,3} — early night street", "map0_s01_events.c:920"},
-        {7, 4, "Nightmare {7,4} — later street", "map0_s02_events.c:102"},
-        {6, 6, "Pure night {6,6}", "event Gfx_MapEnvSet"},
-        {5, 5, "Dynamic fog {5,5}", "load-screen blend"},
-        {2, 2, "Interior day {2,2}", "map_info.c D_800A9F84"},
-        {8, 8, "Lightning {8,8}", "event Gfx_MapEnvSet"},
-        {9, 9, "Nowheres {9,9}", "map7_s03"},
-        {10, 10, "Lighter {10,10}", "event Gfx_MapEnvSet"},
-        {11, 11, "Red darkness {11,11}", "map6_s01"},
-        {12, 12, "Interior flash {12,12}", "map_info.c"},
-        {13, 13, "Dusk {13,13}", "map_info.c"},
-        {14, 14, "Rust {14,14}", "map_info.c"},
-        {15, 15, "Dark red {15,15}", "map_info.c"},
-        {16, 16, "Dim {16,16}", "map_info.c"},
-        {17, 17, "Thick fog {17,17}", "map_info.c"},
-        {18, 18, "Spotlight {18,18}", "map_info.c"},
-        {19, 19, "Blue night {19,19}", "map_info.c"},
-        {20, 20, "map1_s06 {20,20}", "map_info.c"},
-        {4, 4, "Nightmare flash {4,4}", "event Gfx_MapEnvSet"},
-        {0, 0, "Fog-off ambient {0,0}", "map_info.c D_800A9F80[0]"},
-        {5, 0, "Blend {5,0}", "load-screen target"},
-        {12, 5, "Blend {12,5}", "load-screen target"}
+        // map defaults (the effects.c:23-32 D_800A9F80..A4 table)
+        {1, 1, "Day street {1,1}", "effects.c:23 D_800A9F80"},
+        {2, 2, "Interior day (enum-2) {2,2}",
+            "effects.c:24 D_800A9F84; map3_s01.c:428"},
+        {6, 3, "Night street {6,3}",
+            "effects.c:25 D_800A9F88; map0_s01_events.c:979"},
+        {7, 4, "Nightmare street {7,4}",
+            "effects.c:26 D_800A9F8C; map0_s02_events.c:118"},
+        {6, 10, "Night + lighter {6,10}", "effects.c:27 D_800A9F90"},
+        {6, 5, "Night + dynamic fog {6,5}", "effects.c:28 D_800A9F94"},
+        {9, 9, "Nowheres rust {9,9}",
+            "effects.c:29 D_800A9F98; map7_s03_3.c:7481"},
+        {6, 6, "Pure night {6,6}",
+            "effects.c:30 D_800A9F9C; map2_s00.c:1429"},
+        {3, 3, "Flashlight pair {3,3}", "effects.c:31 D_800A9FA0"},
+        {5, 5, "Dynamic-fog pair {5,5}", "effects.c:32 D_800A9FA4"},
+        // event WorldEnv_PresetsSet call sites
+        {18, 18, "Bright spotlight pair {18,18}", "map7_s03_3.c:5274"},
+        {4, 4, "Nightmare flashlight {4,4}",
+            "map6_s02_2.c:1087; map3_s01.c:439"},
+        {16, 16, "Dim flashlight pair {16,16}",
+            "map3_s02_2.c:330; map6_s01_2.c:268"},
+        {13, 13, "Dusk street {13,13}",
+            "map0_s02_events.c:183; map2_s00.c:2346"},
+        {6, 12, "Night + interior fl {6,12}", "map4_s05.c:526"},
+        {15, 15, "Dark red flashlight {15,15}", "map4_s04_2.c:335"},
+        {19, 4, "Blue night + nightmare fl {19,4}", "map1_s06.c:92"},
+        {6, 20, "Night + map4_s03 fl {6,20}", "map4_s03.c:1830"},
+        {14, 14, "Rust/brown flashlight {14,14}", "map4_s01_2.c:1185"},
+        // load-screen blend targets (WorldEnv_TransitionStart)
+        {11, 11, "Red darkness {11,11}", "map4_s01_2.c:854 (blend)"},
+        {17, 17, "THICK fog room {17,17}",
+            "map7_s03_3.c:7452 (blend; also :7779)"},
+        {10, 10, "Lighter-equipped {10,10}", "map0_s00_2.c:934 (blend)"},
+        {7, 9, "Thick -> rust mix {7,9}", "map3_s05.c:443 (blend)"},
+        {7, 7, "Night THICK pair {7,7}", "map3_s02_2.c:372 (blend)"}
     };
   }
 }
