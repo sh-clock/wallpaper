@@ -25,7 +25,18 @@ ADAPTER = os.path.join(REPO, "app/src/main/java/xyz/zedler/patrick/doodle/adapte
 UTIL = os.path.join(REPO, "app/src/main/java/xyz/zedler/patrick/doodle/util")
 fails = []
 
+GROUPS = {"G1": "duration", "G2": "duration", "G3": "duration",
+          "G4": "badges", "G5": "badges", "G7": "badges", "G8": "badges",
+          "G8b": "badges", "G9a": "weatherchip", "G9b": "weatherchip",
+          "G9c": "weatherchip", "G9d": "weatherchip",
+          "B1": "locale", "B2": "locale", "B5": "duration", "B6": "duration",
+          "B7": "badges", "B8": "badges", "B9": "badges", "B10": "badges",
+          "B11": "badges", "B3": "weatherchip", "B4": "weatherchip"}
+
 def check(name, ok, note=""):
+    grp = GROUPS.get(name.split()[0], "all")
+    if SET != "all" and grp != SET:
+        return
     print("  %s %s%s" % ("PASS" if ok else "FAIL", name, (" — %s" % note) if note else ""))
     if not ok:
         fails.append(name)
@@ -45,11 +56,16 @@ def extract_method(sig):
         k += 1
     return src[i:k]
 
-methods = "\n\n".join(extract_method(s) for s in [
-    "private String subLine(", "private String weatherChip(",
-    "private int modelWeather(", "private static String weatherName(",
-    "private static String durationText(", "private static String num(",
-    "private static String r4("])
+SET = sys.argv[1] if len(sys.argv) > 1 else "all"
+NEED = ["private String subLine(", "private String weatherChip(",
+        "private int modelWeather(", "private static String weatherName(",
+        "private static String durationText("]
+if "private static String num(" in src:
+    NEED += ["private static String num(", "private static String r4("]
+else:
+    NEED += ["private static String fmt0(", "private static String fmt1(",
+             "private static String fmt2("]
+methods = "\n\n".join(extract_method(s) for s in NEED)
 
 TEST = """package xyz.zedler.patrick.doodle.util;
 
