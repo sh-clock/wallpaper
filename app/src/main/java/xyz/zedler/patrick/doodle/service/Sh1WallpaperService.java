@@ -1974,6 +1974,16 @@ public class Sh1WallpaperService extends WallpaperService {
       Sh1Native.start(Sh1Storage.engineDataPath(context),
           bootPreset, bootWeather, glb, track, res[0], res[1], fps, wobble,
           dither, getBootBackend(prefs), cutscene[0], cutscene[1]);
+      /* W230 (E5): same boot-state re-assert as beginEditorPreview — this
+         is the endEditorPreview handback: endEditorPreview's stop can
+         kill the preview engine inside the same stop->start gap, and an
+         editor pause posted into that gap (the pending slot survives —
+         process-static) would boot the WALLPAPER paused with no UI to
+         un-pause it (only the editor ever writes these slots). The
+         wallpaper boots playing at 1x like every native boot
+         (sh1_main.c:7816). */
+      Sh1Native.setPaused(false);
+      Sh1Native.setRate(1.0);
       sEngineStarted = true;
       sUserCap = fps;
       sAppliedEnv = bootPreset;
@@ -3016,6 +3026,24 @@ public class Sh1WallpaperService extends WallpaperService {
       Sh1Native.start(Sh1Storage.engineDataPath(context),
           preset, weather, glb, trackIdx, res[0], res[1], fps, wobble,
           dither, getBootBackend(prefs), null, null);
+      /* W230 (E5): re-assert the BOOT playback state through the seams.
+         The editor's pause/rate pending slots (sh1_android_glue.c:177-193)
+         are PROCESS-static and not generation-tagged: a setPaused/setRate
+         posted during this task's own stop->start window — the editor's
+         ~600 ms commit->reboot debounce fires bootPreview, which queues
+         this task — lands in the slot with NO engine to consume it (the
+         old engine's final quit pass breaks BEFORE the bridge consume,
+         sh1_android_glue.c:585-586, and nothing runs until start()
+         above), so the freshly booted engine's first top-of-loop pass
+         (:640-646) would apply the stale request — booting the preview
+         PAUSED / at a stale rate against bootPreview's declared "a fresh
+         engine boots playing at 1x from t=0". The push overwrites any
+         stale slot value within one loop pass (the engine's own boot
+         defaults are paused=0 / speed=1, sh1_main.c:7816, so this is a
+         no-op when no slot was pending); a user post landing after it
+         is contemporary intent and wins as the last writer. */
+      Sh1Native.setPaused(false);
+      Sh1Native.setRate(1.0);
       sEngineStarted = true;
       sUserCap = fps;
       // v10.1 TASK 4: the preview engine carries the crop state too (the
@@ -3075,6 +3103,11 @@ public class Sh1WallpaperService extends WallpaperService {
       Sh1Native.start(Sh1Storage.engineDataPath(context),
           preset, weather, glb, trackIdx, res[0], res[1], fps, wobble,
           dither, getBootBackend(prefs), null, null);
+      /* W230 (E5): same boot-state re-assert as beginEditorPreview — this
+         is the commit->reboot boot itself (the ~600 ms debounce window's
+         stop->start gap is the finding's race). */
+      Sh1Native.setPaused(false);
+      Sh1Native.setRate(1.0);
       sEngineStarted = true;
       Sh1Native.freeze(false);
       Sh1Native.setFpsCap(-1);
