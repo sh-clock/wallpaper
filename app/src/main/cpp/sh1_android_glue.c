@@ -484,24 +484,61 @@ void sh1_hw_shutdown(void);
 /* ---- re-homed from sh1_billboard.c:601-620 (the pre-tree's own
  * #ifdef __ANDROID__ gate lines dropped: this sits inside the
  * backend block's gate) — MUST precede its caller below ---- */
-/* v33.8-WP (v10_7 graft): the S32 transition arm (func_8003F170).
- * W74-a5: __ANDROID__-gated — the ONLY caller is live_apply_env_transition
- * (sh1_hud.c, the Android Auto-Mode boundary seam), so a plain host-bench
- * build (bench/build_host_engine.sh, no __ANDROID__) otherwise warns
- * 'sh_env_transition_start defined but not used'. (sh_clz32 +
- * sh_progress_weight stay ungated: sh_env_tick calls them on every
- * platform.) */
+/* W232: the v10_7 graft is RETIRED — the engine now owns the whole
+ * transition law (the W219 #1238 wave): ShEnv carries the real
+ * progressType/progressValPtr/progressStart/progressEnd/envFrom
+ * state, sh1_env.c carries WorldEnv_TransitionStartFromPresets
+ * VERBATIM (effects.c:335-362) + the func_8003F6F0 weight + the
+ * func_8003F838 blend shoulders, and sh_env_update runs the progress
+ * branch every tick. The UI's env switch now arms the ENGINE's own
+ * machinery with the eclipse event's own var law — the model the
+ * v10_7 graft always cited (map2_s00.c:1429): D_800F1A24 starts
+ * Q12(40.0f) (case 0's arm + the (1-cos(0))*60+40 = 40 seed), the
+ * case-1 driver `tmp = Q12(1.0f) - Math_Cos(stepData / 12);
+ * D_800F1A24 = Q12_MULT_PRECISE(tmp, Q12(60.0f)) + Q12(40.0f)`
+ * (:1438-1443), full Q12(100.0f) at the 3 s quarter turn (case 2's
+ * completion write :1454). The old graft conflated the var driver
+ * INTO the progress value with min 0 — it missed the event's own
+ * 40..100 window the engine's normalization sees.
+ * W74-a5: __ANDROID__-gated — the ONLY caller is
+ * live_apply_env_transition (sh1_hud.c, the Auto-Mode boundary), so a
+ * plain host-bench build (no __ANDROID__) otherwise warns 'sh_env_
+ * transition_start defined but not used'. */
+static int32_t g_lp_eclipseVar;   /* the event's D_800F1A24 analog       */
+static int32_t g_lp_eclipseT = -1; /* the event's stepData; -1 = idle    */
 static void sh_env_transition_start(ShEnv *env, int presetIdx0, int presetIdx1) {
-    env->isFlashlightUnavailable = (presetIdx0 == presetIdx1);
-    env->envEC[0] = env->env1C[0];     /* field_EC = field_1C (snapshot)  */
-    env->envEC[1] = env->env1C[1];
-    sh_env_entry_from_preset(&env->env84[0], &SH_MAP_EFFECTS_INFOS[presetIdx0]);
-    sh_env_entry_from_preset(&env->env84[1], &SH_MAP_EFFECTS_INFOS[presetIdx1]);
-    env->primType = 1;                 /* PrimitiveType_S32               */
-    env->progressMin = 0;              /* field_8                         */
-    env->progressMax = 409600;         /* field_C = Q12(100.0f)           */
-    env->progressQ12 = env->progressMin;
-    env->transT = 0;                   /* the event step timer restarts   */
+    g_lp_eclipseVar = 163840;     /* Q12(40.0f) — the event's own start   */
+    g_lp_eclipseT   = 0;
+    /* the engine's own TransitionStart (the verbatim apply — the
+     * from-snapshot + the target pair + the S32 arm); the var rides
+     * the UI's own slot (the engine's carrier array is the corpus's,
+     * varId -1 clears the pointer and we re-point at ours) */
+    sh1_env_cutscene_transition_apply(env, presetIdx0, presetIdx1,
+                                      -1, 0, 409600);
+    env->progressValPtr = &g_lp_eclipseVar;
+}
+
+/* the UI switch's own per-frame var advance — the eclipse event's
+ * case-1 body VERBATIM (map2_s00.c:1438-1443: stepData += g_DeltaTime,
+ * tmp = Q12(1.0f) - Math_Cos(stepData/12), var = tmp*Q12(60)+Q12(40)),
+ * plus case 2's completion clamp (D_800F1A24 = Q12(100.0f), :1454 —
+ * the quarter turn t/12 = 1024 => t = 12288 Q12 = 3.0 s). Called from
+ * the render loop's frame path BEFORE live_advance (the engine's own
+ * order: the case body writes the var, WorldEnv_Update reads it the
+ * same tick). */
+static void lp_eclipse_advance(double dt) {
+    if (g_lp_eclipseT < 0) return;  /* no transition in flight */
+    g_lp_eclipseT += (int32_t)(dt * 4096.0 + 0.5);
+    if (g_lp_eclipseT > 12288) {    /* past the quarter turn */
+        g_lp_eclipseVar = 409600;   /* Q12(100.0f) — case 2's write */
+        g_lp_eclipseT = -1;         /* the driver's own end — the
+                                     * engine's weight>=Q12(1.0)
+                                     * completion clears progressType
+                                     * on its own (effects.c:449-452) */
+        return;
+    }
+    int tmp = 4096 - sh_math_cos(g_lp_eclipseT / 12);
+    g_lp_eclipseVar = (int32_t)(((int64_t)tmp * 245760) >> 12) + 163840;
 }
 
 /* ---- re-homed from sh1_hud.c:219-237 (same gate folding; the
@@ -514,8 +551,9 @@ static void live_apply_env_transition(LiveApp *A, int idx, const char *why) {
     sh_env_transition_start(&A->env, idx, idx);
     const ShEffectsInfo *p = &SH_MAP_EFFECTS_INFOS[idx];
     printf("[env] Gfx_MapEnvUpdate(%d,%d,PrimitiveType_S32) via %s — %s\n"
-           "      gradual blend: %s -> %s over ~3 s (raised-cosine, "
-           "func_8003F6F0 + func_8003F838)\n"
+           "      gradual blend: %s -> %s over ~3 s (the eclipse event's\n"
+           "      own var law, map2_s00.c:1438-1443, through the engine's\n"
+           "      func_8003F6F0 weight + func_8003F838 shoulders)\n"
            "      target spot %d/4096  wLI %d/4096  tint %d/%d/%d  fog %s %d "
            "(%d,%d,%d)  maxB 0x%02X  enum-%d\n",
            idx, idx, why, SH_MODE_NAMES[idx],
@@ -727,6 +765,12 @@ static int run_window_android(LiveApp *A) {
 
         /* v20 whole-tick 30 Hz lockstep - identical to the X11 loop */
         double t_r0 = now_sec();
+        /* W232: the UI env-transition's own var advance — the eclipse
+         * event's per-tick write (map2_s00.c:1438-1443) BEFORE the
+         * engine's frame advance (the case body writes, WorldEnv_Update
+         * reads — the engine's own order). dt=0 (the freeze gate) is a
+         * natural no-op. */
+        lp_eclipse_advance(dt);
         CamPose cp = live_advance(A, dt);
         if (live_done(A)) break;
 
