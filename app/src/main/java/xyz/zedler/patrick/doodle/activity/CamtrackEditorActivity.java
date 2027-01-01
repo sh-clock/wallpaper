@@ -2678,17 +2678,20 @@ public class CamtrackEditorActivity extends AppCompatActivity
   private void showWeatherPicker(String title, int current,
       IntConsumer onPick) {
     List<Sh1Option> options = new ArrayList<>();
+    /* W64 (the W63-s5 OBS): the reference model-weather <select> offers
+     * -1 "un-authored (boot recipe)" FIRST, then 0..8 (camtrack.html:
+     * 5865-5876, the -1 option :5866) and its change handler keeps -1
+     * first-class (:6179-6190); mw.value = String(U.modelWeather)
+     * (:6688) highlights the -1 row for the un-authored default. The
+     * rows carry their weather constant, so `current` IS the value to
+     * match and the click maps its position back through the option's
+     * value (the -1 row at position 0 shifts every 0..8 position). */
+    options.add(new Sh1Option(-1, weatherLabel(-1), ""));
     for (int w = 0; w <= 8; w++) {
       options.add(new Sh1Option(w, weatherLabel(w), ""));
     }
-    /* V53 (W58 F2): the PoC model-weather <select> offers ONLY 0..8
-     * (camtrack.html:4836-4846) and shows BLANK for the un-authored -1
-     * (mw.value = "-1" matches no option, :5554) — pass current through:
-     * -1 = no row highlighted (PickerSheet's no-selection value, the
-     * same -1 indexOfTitle already produces). The old Math.max(0, …)
-     * coerced the highlight to "0 — none". */
     PickerSheet.show(getSupportFragmentManager(), title, null, options,
-        current, value -> onPick.accept(value));
+        current, value -> onPick.accept(options.get(value).getValue()));
   }
 
   private void showBootWeatherPicker(String title, int current,
