@@ -612,3 +612,72 @@ byte-identity true BY CONSTRUCTION (same bytes in, same bytes out).
 
 REMAINS: the Java adapter layer's own surface follows its own
 cadence; the next PoC waves follow.
+
+## SESSION W237 RECORD (2027-01-02) — THE W237 TWIN CARRY (PoC main e2b6d9c2, v33.436 — the post-W236 waves) + THE CORPUS FEED RE-PIN
+
+THE DELTA: the twin's last engine carry was W236 (PoC-main v33.430).
+Since then the PoC landed the W220 HSPTL2 time-gated door SFX finish
+(#1306 — the semSfxPosOff* step-latch fields + sem_sfxpos_offset_tick
+in sh1_dms.c, the offsetQ12/latchOrder columns in sh1_dms_dr_tab.h),
+the GARAGE1 same-fn branch-pair fn fix (#1315 — the fn[] column), the
+SPU REVERB CONVOLVER (#1321 — src/sh1_reverb.h, the NEW verbatim
+swanstation TU + the sh1_audio.c wiring: the once-per-process arm at
+both parse sites, the g_revAcc per-frame voice sum, the wet term
+before the DAC clamp, the depth-persist law, the bed-path reverbOn
+mode-bit fix, the disasm-verified mBASE units law), the ENDBA USA
+env-transition seed (#1314 — sh1_env.c's comment + the regenerated
+row), the W204 cite sweep + the AMUSE1 default-clause AnimReset
+(#1317/#1318 — the sh1_dms.c self-cite re-pins + the sem_npcanimlock
+family row, the v33.436 regen), and the W237 DR_PRIO
+documented-not-emitted comment (sh1_water.c's spray-site law note).
+
+CARRIED: 6 files into app/src/main/cpp/ — 5 byte-copies (md5 == PoC
+main e2b6d9c2: sh1_audio.c, sh1_dms.c, sh1_dms_dr_tab.h, sh1_env.c,
+sh1_water.c) + the NEW sh1_reverb.h (byte-copy; the unity TU picks it
+up via sh1_audio.c's #include, no CMakeLists change). fog_poc.c and
+sh1_main.c NOT touched: the PoC base of both is UNCHANGED since
+v33.430 — the twin's W173 seams verified intact against the new base
+(the W236 context patches wp_main_seam.patch/wp_fog_seam.patch apply
+clean to e2b6d9c2 content and reproduce the twin's files BYTE-EXACT;
+sh1_main.c delta == 11 lines, fog_poc.c delta == 23 lines — the same
+deltas as the W236 carry).
+
+THE CORPUS FEED RE-PIN (the USERPATH W237 audit's #1 owner fix): the
+recorded glbcFingerprint bumped c48d72aec828 -> 8e23caffbaf8 — the
+PoC factory's newest toolchain-cache release (created 2027-01-02
+10:58Z, the first rebuilds since the stale pre-audio era; the feed's
+selection law was already newest-wins, so every build after the
+factory's re-run stages the FRESH corpus: current-main rips whose
+room GLBs carry the SH1X.audio + audio.cutscenes blocks — the
+NURSE1/LAST5 arm surface the audit proved missing on the stale feed).
+The 201-entry manifest needs no change (ERFBFC/ER03FD/HERO/LISA/
+BLISA already listed; the fetch's manifest-coverage check enforces
+it against the new zip at stage time).
+
+PROOFS: bench/build_host_engine.sh BUILD OK; the plain build (gcc
+-O2 -std=c99 -Wall -Wextra -Wno-unused-parameter) md5-IDENTICAL to
+the PoC HEAD (e2b6d9c2) build of the same window
+(2abd05d1a6dc094cf33f00285a274d23 both sides, rc=0) — binary
+identity makes the render byte-identity true BY CONSTRUCTION.
+bench/android_host_compile.sh: gates 2/3/4 PASS (sh1_jni.c 0 errors
+0 warnings; 18/18 sh1_android_ bridges + 7/7 graft statics/HW seam
+on the unity object; 10/10+8/8+10/10 audio/cutscene-XA/bgm exports +
+13/13 nativeAudio + 11/11 nativeBgm + 44/44 Java_ bridges). GATE 1
+HONEST FAIL: the unity TU compiles rc=0, 0 errors, but the gate's
+0-warning check fails on 23 initializer-string warnings — char
+fn[16] vs the long MapEvent_* fn names the PoC's #1315/#1317-regen
+table emits (silent 15-char truncation; all 8 truncated fns stay
+mutually distinct, so the W183-F4 same-fn pair law discriminates
+unharmed). The warnings are the PoC HEAD's OWN: the identical 23
+fire on the PoC e2b6d9c2 build with the same flags (the PoC's CI
+make has no -Werror, so its own 0-warning session-law regressed at
+the v33.436 regen unnoticed). The twin carries the table BYTE-
+IDENTICAL (the md5 proof above) — the truncation is a PoC-side
+follow-up (widen Sh1SemCMsg.fn to the longest corpus fn name + regen
+through gen_driver_semantics -> gen_cutscene_drivers), NOT a twin
+divergence; no hand-fudge applied here (the gate result reported
+as-measured).
+
+REMAINS: the Java adapter layer's own surface follows its own
+cadence; the next PoC waves follow; the fn[16] widening belongs to
+the PoC repo.
