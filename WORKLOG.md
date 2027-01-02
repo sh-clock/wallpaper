@@ -564,3 +564,51 @@ BYTE-IDENTICAL to the PoC HEAD binary's renders.
 
 REMAINS: the Java layer's own surface (the W230 editor wave #397-#404
 landed this same session); the next PoC waves follow.
+
+## SESSION W236 RECORD (2027-01-02) — THE W236 TWIN CARRY (PoC main v33.430 — the post-W232 waves: W233/W234/W234p/W235)
+
+THE DELTA: the twin's last engine carry was W232 (PoC-main 9ac64bb6).
+Since then the PoC landed the W233 fire live-geom-screen law
+(#1275, the per-tick s2C carrier read — FIRE_GEOM_SCREEN only the
+unbooted fallback), the mapdata speed-zone/OBB-region laws
+(#1291/#1292/#1293), the W234 LAST5 black-window close + the chara
+mean-cull + the BGM persist family (#1278/#1279/#1280/#1288 — the
+g_csPersistBgm consult in sh1_main.c's cutscene disarm), the
+storm/envfx residue wave + the weaponfx split (#1290/#1296-class:
+sh1_blood.c boot-reset func_8005E650 + the NEW sh1_weaponfx.c TU —
+families 4-6, riding the blood module's ONE shared particle buffer,
+unity-included after sh1_blood.c in fog_poc.c), the lightning family
+wave (#1299, sh1_lightning.c/.h), the perf counters (#1301,
+sh1_perf.c/.h), the anm/dms cite+law wave (#1302), the bgm express
+row class (#1303), the perf/#1296 TIM header rows, and #1304's
+camtrack.html fire-path port (the JS twin — NOT an engine TU, not
+carried here).
+
+CARRIED: all 24 changed src/ files into app/src/main/cpp/ — 22
+byte-copies (md5 == PoC main v33.430: blood_bld_data.h, sh1_anm.c,
+sh1_audio.c, sh1_bgm.c, sh1_blood.c, sh1_camdat.c, sh1_dms.c,
+sh1_dms_dr_tab.h, sh1_env.c, sh1_fire.c, sh1_lightning.c/.h,
+sh1_mapdata.c, sh1_perf.c/.h, sh1_preview.c, sh1_render.c,
+sh1_scene.c, sh1_smoke.c, sh1_vcam.c [the PoC HEAD carries the same
+ratan2(dx,dz) form as the twin's own #411 fix — the byte-copy
+PRESERVES it], sh1_water.c, + the NEW sh1_weaponfx.c) +
+fog_poc.c and sh1_main.c the PoC base + the twin's documented W173
+seams re-applied via the context patch (fog_poc.c: the graft re-home
+block, delta 23 lines, offset +12 clean; sh1_main.c: the __ANDROID__
+fwd-decl + dispatch arm, delta == 11 lines exactly, offset +19
+clean). No CMakeLists change: fog_poc.c unity-includes sh1_weaponfx.c
+(the PoC Makefile COMPONENTS list addition is PoC-build
+infrastructure; the twin's unity TU picks the include up from the
+stub itself).
+
+PROOFS: bench/android_host_compile.sh ALL 4 GATES PASS (18/18
+sh1_android_ bridges, the HW seam objects, 10/10+8/8+10/10
+audio/bgm surfaces, 13/13+11/11+44 JNI bridges); bench/
+build_host_engine.sh BUILD OK; the plain build (gcc -O2 -std=c99
+-Wall -Wextra -Wno-unused-parameter) md5-IDENTICAL to the PoC HEAD
+build of the same window (78cd6a54f24ed7e64146997bc6ba1e1e both
+sides, rc=0, 0 warnings) — binary identity makes the render
+byte-identity true BY CONSTRUCTION (same bytes in, same bytes out).
+
+REMAINS: the Java adapter layer's own surface follows its own
+cadence; the next PoC waves follow.
