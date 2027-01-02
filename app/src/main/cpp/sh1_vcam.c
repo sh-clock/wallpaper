@@ -3019,7 +3019,7 @@ int vcam_zone_flare_follow(const VcRoadData *roads, v3 posGlb) {
      * vc_main.c:1150-1158). The game receives the player's heading every
      * tick; standing still keeps the last one, so the heading only updates
      * when the subject actually moves (> 1 cm), mirroring the player state.
-     * The glTF motion (dx, dz) -> engine yaw = ratan2(dx, -dz) (the same
+     * The glTF motion (dx, dz) -> engine yaw = ratan2(dx, dz) (the same
      * form vcam_boot resolves Harry's facing in, sh1_vcam.c:2611).           */
     if (!g_zone_has_prev) {
         g_zone_prev_q12[0] = px; g_zone_prev_q12[1] = py; g_zone_prev_q12[2] = pz;
@@ -3030,7 +3030,7 @@ int vcam_zone_flare_follow(const VcRoadData *roads, v3 posGlb) {
          * two large Q12 deltas can overflow int32)                      */
         if ((int64_t)dx * dx + (int64_t)dz * dz >
             (int64_t)VC_Q12F(0.01f) * (int64_t)VC_Q12F(0.01f)) {
-            g_zone_work.chara_mv_ang_y = vc_s16(vc_ratan2(dx, -dz));
+            g_zone_work.chara_mv_ang_y = vc_s16(vc_ratan2(dx, dz));
             g_zone_prev_q12[0] = px; g_zone_prev_q12[1] = py; g_zone_prev_q12[2] = pz;
         }
     }
