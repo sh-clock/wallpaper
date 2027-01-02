@@ -162,12 +162,17 @@ public class EditorTrackAdapter
   /** the v13 renderTrackList sub line: TYPE · dur · speed · geometry */
   private String subLine(CamtrackDoc.Track tr) {
     StringBuilder sb = new StringBuilder();
-    sb.append(tr.type.toUpperCase());
+
+    /* JS toUpperCase() is locale-invariant; Java's no-arg form follows
+     * the default locale (tr/az render "FİXED") — the ROOT form
+     * matches the reference and the file's own fmt convention (W232-C)  */
+    sb.append(tr.type.toUpperCase(java.util.Locale.ROOT));
     /* durText (camtrack.html:8316) rides EVERY row: !isFinite -> "inf",
      * <= 0 -> "static", else toFixed(1) + " s" — the old form dropped the
      * static segment entirely, printed the infinity as a glyph and
      * switched to %.0f at >= 100 s (W232-C).                             */
     sb.append(" · ").append(durationText(CamtrackMath.cycleDuration(tr)));
+
     switch (tr.type) {
       case CamtrackDoc.TYPE_LINE:
         /* the reference's line row carries the speed only — the pts count
